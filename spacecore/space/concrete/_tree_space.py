@@ -24,6 +24,9 @@ from .._capabilities import (
     _space_capabilities,
 )
 
+# ponytail: grows by one entry per distinct tree structure ever built; a WeakValueDictionary if that matters.
+_TREEDEFS: dict[optree.PyTreeSpec, optree.PyTreeSpec] = {}
+
 _TREE_REGISTRY: dict[CapabilitySet, type[TreeSpace]] = {}
 
 
@@ -269,8 +272,12 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
         # Convert leaves to one context; record flat sizes and slices into the coordinate vector.
         uniform_spaces = tuple(space.convert(resolved_ctx) for space in spaces)
-        self._treedef = treespec
+        # Interned: equal structures share one object, so space equality is an `is` test,
+        # which torch.compile can trace (it cannot compare two PyTreeSpec objects).
+        self._treedef = _TREEDEFS.setdefault(treespec, treespec)
         self._leaf_paths = tuple(optree.treespec_paths(treespec))
+        # The structure with leaf indices as leaves, from which a compiled trace rebuilds the spec.
+        self._template = optree.tree_unflatten(treespec, range(treespec.num_leaves))
         self.leaf_spaces = uniform_spaces
         offsets = (0, *accumulate(prod(map(int, s.shape)) for s in uniform_spaces))
         self._slices = tuple(slice(a, b) for a, b in pairwise(offsets))
@@ -306,11 +313,21 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         """Build a tree space from an example Python tree value."""
         return cls(template, leaf_spaces, ctx=ctx, check_level=check_level)
 
+    @property
+    def scalar_field(self):
+        return "real" if any(s.scalar_field == "real" for s in self.leaf_spaces) else "complex"
+
+    @property
+    def _projects_coordinates(self):
+        return any(s._projects_coordinates for s in self.leaf_spaces)
+
     def _eq_algebra(self, other: Any) -> bool:
         # Tier 2: tree structure (treedef) + ordered leaf spaces.
         return (
             super()._eq_algebra(other)
-            and self.treedef == other.treedef
+            # `is` first: specs are interned at construction, and torch.compile cannot run `==`
+            # on them; `==` covers specs restored by unpickling, which are not interned.
+            and (self.treedef is other.treedef or self.treedef == other.treedef)
             and self.leaf_spaces == other.leaf_spaces
         )
 
@@ -353,8 +370,11 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             if value.space != self:
                 raise TypeError("TreeElement is bound to a different TreeSpace.")
             return value.leaves
+        if any(isinstance(s, TreeSpace) for s in self.leaf_spaces):
+            # A block endpoint can itself be a tree. Stop at the declared outer leaves.
+            return tuple(self.treedef.flatten_up_to(value))
         leaves, treespec = optree.tree_flatten(value)
-        if treespec != self.treedef:
+        if treespec != self._spec():
             raise TypeError(
                 f"TreeSpace structure mismatch: expected {self.treedef}, got {treespec}."
             )
@@ -365,7 +385,14 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         leaves_tuple = tuple(leaves)
         if len(leaves_tuple) != self.arity:
             raise ValueError(f"TreeSpace expected {self.arity} leaves, got {len(leaves_tuple)}.")
-        return optree.tree_unflatten(self.treedef, leaves_tuple)
+        return optree.tree_unflatten(self._spec(), leaves_tuple)
+
+    def _spec(self) -> Any:
+        # torch.compile swaps optree for a polyfill that accepts only specs it built itself:
+        # under a torch trace, rebuild the spec from the template (trace time only).
+        if self.ops.family == "torch" and self.ops.is_tracing():
+            return optree.tree_structure(self._template)
+        return self.treedef
 
     def element(self, value: Any) -> TreeElement:
         """Bind a matching Python tree value to this space."""

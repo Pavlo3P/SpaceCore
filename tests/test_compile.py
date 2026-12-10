@@ -41,6 +41,10 @@ CASES = {
     "lazy operator algebra built in the trace": lambda H, A, F: lambda a: (A + 2.0 * A).apply(a),
     "lazy functional algebra, value and gradient": lambda H, A, F: lambda a: ((F + 2.0 * F)(a), F.grad(a)),
     "operator applied to an element": lambda H, A, F: lambda a: (A @ sc.DenseElement(H, a)).array,
+    "cg solve with rescaled right-hand side": lambda H, A, F: lambda a: sc.cg(
+        2.0 * sc.IdentityLinOp(H), a, maxiter=3).x,
+    "exponential action with time-scaled Lanczos": lambda H, A, F: lambda a: sc.expm_multiply(
+        2.0 * sc.IdentityLinOp(H), a, t=0.25, max_iter=3).x,
 }
 
 def _torch_version() -> tuple[int, int]:
@@ -61,11 +65,19 @@ TORCH_MATMUL = pytest.mark.xfail(
 )
 
 
+def _known_torch_gap(backend, case):
+    if backend != "torch":
+        return ()
+    if case == "operator applied to an element":
+        return TORCH_MATMUL
+    return ()
+
+
 @pytest.mark.parametrize("level", CHECK_LEVELS)
 @pytest.mark.parametrize(
     "backend, case",
     [
-        pytest.param(b, c, marks=TORCH_MATMUL if (b, c) == ("torch", "operator applied to an element") else ())
+        pytest.param(b, c, marks=_known_torch_gap(b, c))
         for b in ("jax", "torch")
         for c in CASES
     ],
@@ -100,7 +112,7 @@ def test_eager_checks_ignore_the_traced_level(traced_level):
 @pytest.mark.parametrize(
     "backend, case",
     [
-        pytest.param(b, c, marks=TORCH_MATMUL if (b, c) == ("torch", "operator applied to an element") else ())
+        pytest.param(b, c, marks=_known_torch_gap(b, c))
         for b in ("jax", "torch")
         for c in CASES
     ],

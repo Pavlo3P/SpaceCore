@@ -380,6 +380,83 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         """Whether ``torch.compile`` is tracing; Dynamo folds this to a constant in the graph."""
         return self.torch.compiler.is_compiling()
 
+    def _as_carry(self, leaves: Any, inputs: tuple[Any, ...] = ()) -> tuple[Any, ...]:
+        # torch's loop operators carry tensors only (lift Python counters and flags), and
+        # reject a leaf that aliases an input or another leaf (CG starts with p is r), so
+        # such leaves are cloned: one copy per aliased leaf, none in the common case.
+        seen: list[Any] = list(inputs)
+
+        def own(x: Any) -> Any:
+            if isinstance(x, (bool, int, float, complex)):
+                return self.torch.as_tensor(x)
+            x = x.clone() if any(x is y for y in seen) else x
+            seen.append(x)
+            return x
+
+        return tuple(own(x) for x in leaves)
+
+    def while_loop(self, cond_fun: Callable[[Any], Any], body_fun: Callable[[Any], Any], init_val: Any) -> Any:
+        """Eagerly a Python loop; under ``torch.compile`` torch's native ``while_loop``, one graph."""
+        if not self.torch.compiler.is_compiling():
+            return super().while_loop(cond_fun, body_fun, init_val)
+        from torch.utils import _pytree
+
+        leaves, spec = _pytree.tree_flatten(init_val)
+
+        def body(*xs: Any) -> tuple[Any, ...]:
+            out = body_fun(_pytree.tree_unflatten(list(xs), spec))
+            return self._as_carry(_pytree.tree_flatten(out)[0], xs)
+
+        def cond(*xs: Any) -> Any:
+            # A predicate may return a carried flag unchanged; torch rejects that as aliasing.
+            return self.torch.as_tensor(cond_fun(_pytree.tree_unflatten(list(xs), spec))).clone()
+
+        out = self.torch.while_loop(cond, body, self._as_carry(leaves))
+        return _pytree.tree_unflatten(list(out), spec)
+
+    def take(self, x: DenseArray, indices: DenseArray, axis: int | None = None) -> NativeArray:
+        """NumPy's ``take``: a 0-d index drops ``axis``. ``index_select`` also compiles with a traced index."""
+        t = self.torch
+        indices = t.as_tensor(indices, device=x.device)
+        if axis is None:
+            return t.take(x, indices)
+        out = t.index_select(x, axis, indices.reshape(-1))
+        return out.squeeze(axis) if indices.ndim == 0 else out.reshape(
+            (*x.shape[:axis], *indices.shape, *x.shape[axis + 1:]))
+
+    def index_set(self, x: DenseArray, index: Index, values: Any, *, copy: bool = True) -> NativeArray:
+        """Under ``torch.compile`` a traced scalar row index is written with ``index_copy``."""
+        t = self.torch
+        row = index[0] if isinstance(index, tuple) and len(index) == 1 else index
+        if copy and t.is_tensor(row) and row.ndim == 0 and t.compiler.is_compiling():
+            values = t.as_tensor(values, dtype=x.dtype, device=x.device)
+            return x.index_copy(0, row.reshape(1), values.expand(x.shape[1:]).unsqueeze(0))
+        return super().index_set(x, index, values, copy=copy)
+
+    def fori_loop(self, lower: Any, upper: Any, body_fun: Callable[[Any, Any], Any], init_val: Any) -> Any:
+        """Eagerly a Python ``for``; under ``torch.compile`` a native ``while_loop`` (traced bounds)."""
+        if not self.torch.compiler.is_compiling():
+            return super().fori_loop(lower, upper, body_fun, init_val)
+        _, out = self.while_loop(lambda s: s[0] < upper, lambda s: (s[0] + 1, body_fun(s[0], s[1])),
+                                 (lower, init_val))
+        return out
+
+    def cond(self, pred: Any, true_fun: Callable[..., Any], false_fun: Callable[..., Any], *operands: Any) -> Any:
+        """Eagerly a Python branch; under ``torch.compile`` torch's native ``cond``."""
+        if not self.torch.compiler.is_compiling():
+            return super().cond(pred, true_fun, false_fun, *operands)
+        from torch.utils import _pytree
+
+        def branch(fun: Callable[..., Any]) -> Callable[..., Any]:
+            def run(*xs: Any) -> Any:
+                # A branch may return an operand or a captured outer tensor unchanged; torch.cond
+                # rejects both as aliasing, so every tensor output is cloned (compile path only).
+                leaves, spec = _pytree.tree_flatten(fun(*xs))
+                return _pytree.tree_unflatten(list(self._as_carry(leaves, tuple(leaves))), spec)
+            return run
+
+        return self.torch.cond(self.torch.as_tensor(pred), branch(true_fun), branch(false_fun), operands)
+
     def sparse_matmul(
         self,
         a: SparseArray,

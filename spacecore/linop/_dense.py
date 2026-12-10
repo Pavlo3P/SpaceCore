@@ -67,6 +67,22 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     _fields = ("A", "dom", "cod", "ctx")
     _dynamic = ("A",)
 
+    # The transposes are views made per call, not stored: a torch.compile loop body that
+    # captures two stored views of one buffer is rejected as input-to-input aliasing.
+    @property
+    def _A2T(self) -> Any:
+        return self._A2.T
+
+    @property
+    def _A2H(self) -> Any:
+        return self._A2.T.conj() if self._is_complex else self._A2.T
+
+    def _adjoint_rows(self, v: Any) -> Any:
+        # v @ conj(A2): A^H v for a vector, Y (A^H)^T for rows. Written with method calls
+        # on A2, because torch.compile lifts an attribute view such as A2.T out of a loop
+        # body as a second input aliasing A2, and rejects it.
+        return v @ self._A2.conj() if self._is_complex else v @ self._A2
+
     def _apply_core(self, x: Any) -> Any:
         # Flat or fused: one matvec. Tensor: reshape around it. Else the spaces' flatten/unflatten.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.WEIGHTED_FUSED:
@@ -111,24 +127,24 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     def _euclidean_rapply_core(self, y: Any) -> Any:
         # Plain conjugate transpose A^H, no metric.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT:
-            return self._A2H @ y
+            return self._adjoint_rows(y)
         if self._mode is _DenseMode.EUCLIDEAN_TENSOR:
-            return (self._A2H @ y.reshape((self._cod_size,))).reshape(self.dom.shape)
+            return self._adjoint_rows(y.reshape((self._cod_size,))).reshape(self.dom.shape)
         y1 = self.cod._flatten_core(y)
-        x1 = self._A2H @ y1
+        x1 = self._adjoint_rows(y1)
         return self.dom._unflatten_core(x1)
 
     def _euclidean_rvapply_core(self, ys: Any) -> Any:
         # A batch of rows: Y (A^H)^T.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT:
-            return ys.reshape((-1, self._cod_size)) @ self._A2H.T
+            return self._adjoint_rows(ys.reshape((-1, self._cod_size)))
         if self._mode is _DenseMode.EUCLIDEAN_TENSOR:
             lead = tuple(ys.shape[: len(ys.shape) - len(self.cod.shape)])
             ys2 = ys.reshape((-1, self._cod_size))
-            xs2 = ys2 @ self._A2H.T
+            xs2 = self._adjoint_rows(ys2)
             return xs2.reshape(lead + tuple(self.dom.shape))
         ys_flat = self.codomain._flatten_batch_core(ys)
-        xs_flat = ys_flat @ self._A2H.T
+        xs_flat = self._adjoint_rows(ys_flat)
         return self.domain._unflatten_batch_core(xs_flat)
 
     def __init__(
@@ -181,10 +197,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         self._dom_size = prod(self.dom.shape)
         self._matrix_shape = (self._cod_size, self._dom_size)
         self._A2 = self.A.reshape(self._matrix_shape)
-        dtype = self.ops.get_dtype(self.A)
-        is_complex = self.ops.is_complex_dtype(dtype)
-        self._A2T = self._A2.T
-        self._A2H = self._A2.T.conj() if is_complex else self._A2.T
+        self._is_complex = self.ops.is_complex_dtype(self.ops.get_dtype(self.A))
         self._dom_is_flat = tuple(self.dom.shape) == (self._dom_size,)
         self._cod_is_flat = tuple(self.cod.shape) == (self._cod_size,)
         # Pick the apply strategy once; weighted spaces get a pre-scaled adjoint.
@@ -269,6 +282,10 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         if not cast(Any, self.domain).is_euclidean:  # dom == cod, so cod is too
             return _metric_is_hermitian_by_basis(self)
         try:
-            return bool(self.ops.allclose(self._A2, self._A2H))
+            if self.ops.allclose(self._A2, self._A2H, atol=0):
+                return True
+            if self.domain._projects_coordinates:
+                return _metric_is_hermitian_by_basis(self)
+            return False
         except Exception:
             return None

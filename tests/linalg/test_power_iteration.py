@@ -56,6 +56,21 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(np.abs(to_numpy(result.x)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
         assert bool(to_numpy(result.converged))
 
+    def test_zero_iteration_budget_reports_starting_pair(self):
+        ctx = make_ctx()
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        A = sc.DiagonalLinOp(ctx.asarray([1., 3.]), X, ctx)
+        result = sc.power_iteration(A, x0=ctx.asarray([1., 1.]), maxiter=0)
+        assert result.num_iters == 0
+        np.testing.assert_allclose(result.eigenvalue, 2.)
+        np.testing.assert_allclose(result.residual_norm, 1.)
+
+    def test_zero_start_is_invalid(self):
+        ctx = make_ctx()
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        with pytest.raises(ValueError, match="nonzero"):
+            sc.power_iteration(sc.IdentityLinOp(X), x0=X.zeros())
+
     def test_converges_for_negative_dominant_eigenvalue(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
@@ -74,7 +89,7 @@ class TestDominantEigenpair:
 
         result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-8, maxiter=10)
 
-        assert np.all(np.isfinite(to_numpy(result.x)))
+        np.testing.assert_allclose(space.norm(result.x), 1.)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 0.0, atol=1e-12)
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-12)
         assert bool(to_numpy(result.converged))
@@ -345,6 +360,16 @@ class TestRejections:
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
 class TestJit:
+    def test_zero_start_under_jit(self):
+        import jax
+
+        ctx = make_ctx("jax", jax_real_dtype())
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        A = sc.IdentityLinOp(X)
+        result = jax.jit(lambda x: sc.power_iteration(A, x0=x))(X.zeros())
+        assert not bool(result.converged)
+        assert np.isnan(result.eigenvalue)
+
     def test_jit_compiles_with_operator_argument(self):
         import jax
 

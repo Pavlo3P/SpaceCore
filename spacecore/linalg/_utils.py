@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from math import prod
+from math import isfinite, prod
+from numbers import Real
+from operator import index
 from typing import Any, NamedTuple
 
 from ..linop import LinOp
@@ -54,7 +56,7 @@ def check_maxiter(maxiter: int | None, A: LinOp) -> int:
     """Validate an optional iteration count."""
     if maxiter is None:
         return default_maxiter(A)
-    maxiter = int(maxiter)
+    maxiter = index(maxiter)  # rejects 2.5 instead of truncating it
     if maxiter < 0:
         raise ValueError("maxiter must be nonnegative.")
     return maxiter
@@ -62,10 +64,32 @@ def check_maxiter(maxiter: int | None, A: LinOp) -> int:
 
 def check_interval(interval: int, name: str = "check_every") -> int:
     """Validate a positive integer parameter, such as a convergence-check interval."""
-    interval = int(interval)
+    interval = index(interval)
     if interval < 1:
         raise ValueError(f"{name} must be positive.")
     return interval
+
+
+def check_tol(*tols: Any) -> None:
+    """Reject a negative or non-finite Python tolerance; array tolerances are the caller's to check."""
+    for tol in tols:
+        if isinstance(tol, Real) and not (isfinite(tol) and tol >= 0):
+            raise ValueError(f"Tolerances must be finite and nonnegative, got {tol!r}.")
+
+
+def check_input(space: Any, x: Any) -> None:
+    """Check a solver input: membership, then finite coordinates at ``standard`` (eager only).
+
+    The finiteness check is one reduction per solve. Under tracing, and on spaces without
+    coordinates, finite data is the caller's responsibility.
+    """
+    from ..space.base._coordinate import CoordinateSpace
+
+    space.check_member(x)
+    if (isinstance(space, CoordinateSpace) and space._checks_at_least("standard")
+            and not space.ops.is_tracing()
+            and not bool(space.ops.isfinite(space._flatten_core(x)).all())):
+        raise ValueError("Solver input contains NaN or infinite entries.")
 
 
 def require_hermitian_square(A: Any, name: str, message: str | None = None) -> Any:
@@ -107,6 +131,22 @@ def threshold(norm_b: Any, tol: float, atol: float) -> Any:
 def is_converged(residual_norm: Any, threshold_value: Any) -> Any:
     """Return backend-compatible convergence predicate."""
     return residual_norm <= threshold_value
+
+
+def coordinate_max(space: Any, x: Any) -> Any:
+    """Return ``max_i |x_i|`` (``0`` for an empty member), or ``None`` when ``space`` has no coordinates.
+
+    Solvers that are linear in their data divide by such a scale so that squared norms
+    neither underflow nor overflow for representable inputs.
+    """
+    from ..space.base._coordinate import CoordinateSpace
+
+    if not isinstance(space, CoordinateSpace):
+        return None
+    coords = space._flatten_core(x)
+    if 0 in tuple(coords.shape):
+        return 0.0
+    return space.ops.max(space.ops.abs(coords))
 
 
 def safe_inverse_nonneg(ops: Any, value: Any) -> Any:

@@ -4,6 +4,7 @@ from typing import Any
 
 from ..linop import LinOp
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval
+from ._utils import check_input, check_tol
 from ._utils import LinalgResult
 from ._utils import check_maxiter, is_converged, require_linop
 from ._utils import safe_inverse_nonneg, should_check_iteration, threshold
@@ -89,7 +90,8 @@ def lsqr(
     """
     # Validate once, up front.
     A = require_linop(A)
-    A.codomain.check_member(b)
+    check_input(A.codomain, b)
+    check_tol(tol, atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
     if residual_mode not in {"exact", "recurrence"}:
@@ -104,7 +106,7 @@ def lsqr(
 
     # Golub-Kahan start: beta u = b - A x and alpha v = A.H u.
     x = A.domain.zeros() if x0 is None else x0
-    A.domain.check_member(x)
+    check_input(A.domain, x)
     residual = cod._add_core(b, cod._scale_core(-1.0, apply(x)))
     beta = cod._norm_core(residual)
     u = cod._scale_core(safe_inverse_nonneg(A.ops, beta), residual)

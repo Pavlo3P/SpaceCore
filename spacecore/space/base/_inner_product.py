@@ -101,8 +101,10 @@ class WeightedInnerProduct(InnerProduct):
         # cannot be compared (traced, incompatible shapes) is unequal.
         if type(other) is not type(self):
             return False
+        if self.weights is other.weights:
+            return True  # the same array: equal without a value comparison, which jit cannot do
         try:
-            return bool(_np.allclose(*_np.broadcast_arrays(_np.asarray(self.weights), _np.asarray(other.weights))))
+            return bool((self.weights == other.weights).all())
         except Exception:
             return False
 
@@ -151,22 +153,16 @@ class WeightedInnerProduct(InnerProduct):
                 "WeightedInnerProduct weights must use the same context dtype as the space; "
                 f"got {dtype}, expected {space.dtype}."
             )
-        # Then values, on the host: real, finite, strictly positive.
         if not space._checks_at_least("standard"):
             return
-        try:
-            weights_np = _np.asarray(weights)
-        except Exception as exc:
-            raise TypeError(
-                "WeightedInnerProduct weights must be host-readable for validation."
-            ) from exc
-        if space.ops.is_complex_dtype(dtype):
-            if not _np.allclose(_np.imag(weights_np), 0):
+        ops = space.ops
+        if ops.is_complex_dtype(dtype):
+            if not bool(ops.xp.all(ops.imag(weights) == 0)):
                 raise ValueError("WeightedInnerProduct weights must be real-valued.")
-            weights_np = _np.real(weights_np)
-        if not _np.all(_np.isfinite(weights_np)):
+            weights = ops.real(weights)
+        if not bool(ops.xp.all(ops.isfinite(weights))):
             raise ValueError("WeightedInnerProduct weights must be finite.")
-        if not _np.all(weights_np > 0):
+        if not bool(ops.xp.all(weights > 0)):
             raise ValueError("WeightedInnerProduct weights must be strictly positive.")
 
 

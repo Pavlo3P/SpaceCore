@@ -136,8 +136,10 @@ class TestComplexTime:
             to_numpy(A.domain.norm(result)), to_numpy(A.domain.norm(v)), rtol=1e-10, atol=1e-10
         )
 
-    def test_complex_time_matches_dense_truth(self):
-        ctx = make_ctx(dtype=np.complex128)
+    @pytest.mark.parametrize("backend", ["numpy", "torch"])
+    def test_complex_time_matches_dense_truth(self, backend):
+        dtype = np.complex128 if backend == "numpy" else pytest.importorskip("torch").complex128
+        ctx = make_ctx(backend, dtype)
         matrix = np.array([[1.0, 0.25], [0.25, 2.0]], dtype=np.complex128)
         A = _operator(ctx, matrix)
         v_np = np.array([1.0 - 0.5j, 0.25 + 0.75j])
@@ -191,3 +193,14 @@ def test_expm_multiply_jit_matches_eager():
     compiled = run(A, v)
 
     np.testing.assert_allclose(to_numpy(compiled), to_numpy(eager), rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("s", [1.0, pytest.param(1e-12, marks=pytest.mark.regression("expm-long-time-indicator"))])
+def test_indicator_and_breakdown_depend_only_on_t_times_A(s):
+    """Rescaling A by s and t by 1/s leaves t A, the result and the indicator unchanged."""
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    A = sc.DiagonalLinOp(ctx.asarray([s, -s]), X)
+    r = sc.expm_multiply(A, ctx.asarray([1.0, 1.0]), t=1 / s, max_iter=2, tol=1e-10)
+    np.testing.assert_allclose(r.x, np.exp([1.0, -1.0]), rtol=1e-12)
+    assert int(r.num_iters) == 2 and bool(r.converged) and float(r.residual_norm) <= 1e-10

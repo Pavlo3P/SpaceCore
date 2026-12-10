@@ -7,6 +7,7 @@ from ..linop import LinOp
 from ..linop._metric import _VECTOR_SPACES
 from ..types import DenseArray
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval
+from ._utils import check_input, check_tol
 from ._utils import LinalgResult
 from ._utils import require_hermitian_square
 from ._utils import safe_inverse_nonneg
@@ -23,6 +24,21 @@ class _LanczosBasisResult(NamedTuple):
     initial_norm: Any
     tol: Any
     initial_unit: Any
+
+
+class _TorchTree:
+    """``torch.utils._pytree`` with ``jax.tree_util``'s argument order."""
+
+    def __init__(self) -> None:
+        from torch.utils import _pytree
+
+        self._p = _pytree
+
+    def tree_flatten(self, x: Any) -> Any:
+        return self._p.tree_flatten(x)
+
+    def tree_unflatten(self, structure: Any, leaves: Any) -> Any:
+        return self._p.tree_unflatten(list(leaves), structure)
 
 
 class _KrylovBasis:
@@ -46,6 +62,11 @@ class _KrylovBasis:
         elif self.ops.family == "jax":
             self.tree = self.ops.jax.tree_util
             _, self.structure = self.tree.tree_flatten(example)
+        elif self.ops.family == "torch" and self.ops.is_tracing():
+            # Compiled torch indexes the basis with a traced counter: stack leaves as on JAX.
+            # Eager torch keeps the list below, which never copies the basis.
+            self.tree = _TorchTree()
+            _, self.structure = self.tree.tree_flatten(example)
 
     def allocate(self) -> Any:
         if self.dense:
@@ -61,7 +82,9 @@ class _KrylovBasis:
 
     def get(self, storage: Any, i: Any) -> Any:
         if self.tree is not None:
-            return self.tree.tree_unflatten(self.structure, [leaf[i] for leaf in storage])
+            return self.tree.tree_unflatten(self.structure, [self.ops.take(leaf, i, axis=0) for leaf in storage])
+        if self.dense:
+            return self.ops.take(storage, i, axis=0)  # i may be traced: torch cannot index with it
         return storage[i]
 
     def set(self, storage: Any, i: Any, x: Any) -> Any:
@@ -81,20 +104,28 @@ class _KrylovBasis:
             vectors = self.ops.reshape(storage, (self.capacity, -1))
             coeffs = self.ops.einsum("jn,n->j", self.ops.conj(vectors), self.ops.reshape(x, (-1,)))
             return self.ops.where(self.ops.arange(self.capacity) < count, coeffs, self.ops.zeros_like(coeffs))
-        coeffs = self.ops.zeros((self.capacity,), dtype=self.space.dtype)
+        # Hermitian matrices have complex entries but real expansion coefficients.
+        real_space = self.space.scalar_field == "real"
+        dtype = self.ops.real_dtype(self.space.dtype) if real_space else self.space.dtype
+        inner = self.dom._real_inner_core if real_space else self.dom._inner_core
+        coeffs = self.ops.zeros((self.capacity,), dtype=dtype)
 
         def body(j: Any, values: Any) -> Any:
-            return self.ops.index_set(values, j, self.dom._inner_core(self.get(storage, j), x), copy=True)
+            return self.ops.index_set(values, j, inner(self.get(storage, j), x), copy=True)
 
         return self.ops.fori_loop(0, count, body, coeffs)
 
     def lincomb(self, storage: Any, coeffs: Any, count: Any) -> Any:
         if self.dense:
             vectors = self.ops.reshape(storage, (self.capacity, -1))[:coeffs.shape[0]]
+            if coeffs.dtype != vectors.dtype:
+                dtype = self.ops.xp.result_type(coeffs, vectors)
+                coeffs = self.ops.asarray(coeffs, dtype=dtype)
+                vectors = self.ops.asarray(vectors, dtype=dtype)
             return self.ops.reshape(self.ops.einsum("j,jn->n", coeffs, vectors), self.shape)
 
         def body(j: Any, x: Any) -> Any:
-            return self.dom._axpy_core(coeffs[j], self.get(storage, j), x)
+            return self.dom._axpy_core(self.ops.take(coeffs, j, axis=0), self.get(storage, j), x)
 
         return self.ops.fori_loop(0, count, body, self.space.zeros())
 
@@ -170,7 +201,7 @@ def _lanczos_basis_and_tridiag(
         w = ops.cond(
             i == 0,
             lambda w_in: w_in,
-            lambda w_in: dom._axpy_core(-betas_[i], basis.get(V_, i - 1), w_in),
+            lambda w_in: dom._axpy_core(-ops.take(betas_, i, axis=0), basis.get(V_, i - 1), w_in),
             w,
         )
 
@@ -181,7 +212,7 @@ def _lanczos_basis_and_tridiag(
         # beta_{i+1} = ||w||; below tol the Krylov space is exhausted.
         beta_new = dom._norm_core(w_member)
         betas_ = ops.index_set(betas_, (i + 1,), beta_new, copy=True)
-        breakdown = beta_new < tol_s
+        breakdown = beta_new <= tol_s
         m_true_next = ops.where(breakdown & (m_true == max_iter), i + 1, m_true)
 
         # Store the next unit vector unless breakdown happened.
@@ -189,12 +220,12 @@ def _lanczos_basis_and_tridiag(
             w_unit = dom._scale_core(safe_inverse_nonneg(ops, beta_new), w_member)
             return basis.set(V_in, i + 1, w_unit)
 
-        V_ = ops.cond(beta_new >= tol_s, set_next, lambda V_in: V_in, V_)
+        V_ = ops.cond(~breakdown, set_next, lambda V_in: V_in, V_)
         i_next = i + 1
         # Stop only on check iterations, to keep the loop cheap.
         keep_going_next = ops.cond(
             should_check_iteration(i_next, max_iter, check_every),
-            lambda _: beta_new >= tol_s,
+            lambda _: ~breakdown,
             lambda _: keep_going,
             ops.asarray(0.0, dtype=real_dtype),
         )
@@ -285,17 +316,15 @@ def lanczos_smallest(
     A = require_hermitian_square(A, "lanczos_smallest")
     max_iter = check_interval(max_iter, "max_iter")
     check_every = check_interval(check_every)
-    A.domain.check_member(initial_vector)
+    check_input(A.domain, initial_vector)
+    check_tol(tol)
     ops = A.ops
     ctx = A.ctx
     real_dtype = ops.real_dtype(ctx.dtype)
     idx = ops.arange(max_iter)
     initial_norm = A.domain.norm(initial_vector)
-    try:
-        zero_start = bool(initial_norm == 0)
-    except TypeError:  # JAX traced predicate; report invalid input in the result below.
-        zero_start = False
-    if zero_start:
+    # A traced norm has no value: there, a zero start is reported as converged=False below.
+    if not ops.is_tracing() and bool(initial_norm == 0):
         raise ValueError("lanczos_smallest requires a nonzero initial_vector.")
     basis = _lanczos_basis_and_tridiag(A, initial_vector, max_iter, tol, real_dtype, check_every)
 
@@ -303,8 +332,9 @@ def lanczos_smallest(
     m = basis.krylov_dim
     _eigvals, eigvecs = ops.eigh(basis.T)
     y_full = eigvecs[:, 0]
-    residual_norm = basis.betas[m] * ops.abs(y_full[m - 1])
-    converged = (residual_norm < basis.tol) & (basis.initial_norm > 0)
+    # take, not [m]: m is traced under compile, and torch cannot index with a traced int.
+    residual_norm = ops.take(basis.betas, m, axis=0) * ops.abs(ops.take(y_full, m - 1, axis=0))
+    converged = (residual_norm <= basis.tol) & (basis.initial_norm > 0)
 
     # Ritz vector x = V y, using only the m active basis vectors.
     y_valid = ops.where(idx < m, y_full, ops.zeros_like(y_full))
