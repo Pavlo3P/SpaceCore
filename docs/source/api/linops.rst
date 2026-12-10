@@ -1,9 +1,11 @@
-Linear Operators API
+Linear operators API
 ====================
 
-Linear operators represent typed maps :math:`A : X \to Y`. ``apply`` evaluates
-:math:`A x`; ``rapply`` evaluates the metric adjoint :math:`A^\sharp y`, which
-matches the coordinate conjugate transpose only when both spaces are Euclidean.
+A linear operator has a domain and a codomain, :math:`A : X \to Y`.
+Use ``apply`` for :math:`A x` and ``rapply`` for the metric adjoint
+:math:`A^\sharp y`. For Euclidean spaces the metric adjoint is the
+coordinate conjugate transpose. A different metric requires the adjoint
+in that geometry.
 
 Matrix-backed operators
 -----------------------
@@ -26,8 +28,9 @@ Matrix-free and canonical operators
    spacecore.linop.IdentityLinOp
    spacecore.linop.ZeroLinOp
 
-* ``MatrixFreeLinOp`` wraps forward and metric-adjoint callables exactly as
-  supplied; it does not derive or Riesz-correct matrix-free adjoints.
+Pass both the forward and the metric-adjoint callable to ``MatrixFreeLinOp``.
+It uses each one exactly as supplied, so any Riesz correction belongs in
+the callable.
 
 Algebraic operators
 -------------------
@@ -42,7 +45,8 @@ Algebraic operators
    spacecore.linop.make_composed
    spacecore.linop.make_scaled
 
-* Helper constructors perform the same simplifications used by Python operator overloads.
+The helper constructors apply the same simplifications as the Python operator
+overloads.
 
 Tree and block operators
 ------------------------
@@ -54,20 +58,24 @@ Tree and block operators
    spacecore.linop.BlockDiagonalLinOp
    spacecore.linop.BlockMatrixLinOp
 
-* ``BlockDiagonalLinOp(blocks)`` maps corresponding tree leaves independently
-  and infers both ``TreeSpace`` endpoints from the block domains and codomains.
-* ``BlockMatrixLinOp(block_rows)`` computes row sums for a rectangular matrix
-  of compatible blocks. The container of rows is the codomain tree and each row's
-  container the domain tree; a side written as a plain one-element list or tuple
-  is a single space. So ``BlockMatrixLinOp.stack((A1, A2))`` maps one domain into a
-  tree, ``x -> (A1 x, A2 x)``, and ``BlockMatrixLinOp.from_operators((A1, A2))`` sums
-  a tree into one codomain, ``(x1, x2) -> A1 x1 + A2 x2``; each is the adjoint of
-  the other built from the blocks' adjoints.
+``BlockDiagonalLinOp(blocks)`` maps each tree leaf independently. Its block
+domains and codomains determine the two ``TreeSpace`` endpoints.
 
-Both block classes represent operators over finite direct products. They are
-not tensor-product or Kronecker-product operators. Their ``rapply`` methods use
-the metric adjoint of every block, which differs from a coordinate conjugate
-transpose when a leaf space has a non-Euclidean inner product.
+``BlockMatrixLinOp(block_rows)`` sums each row of a rectangular matrix of
+compatible blocks. The outer container describes the codomain tree. A row's
+container describes the domain tree. On either side, a plain list or tuple
+with one entry denotes a single space.
+
+``BlockMatrixLinOp.stack((A1, A2))`` maps one input into a tree,
+``x -> (A1 x, A2 x)``. The corresponding row operator,
+``BlockMatrixLinOp.from_operators((A1, A2))``, maps a tree into one output,
+``(x1, x2) -> A1 x1 + A2 x2``. Taking the adjoint exchanges these two
+constructions and replaces each block by its adjoint.
+
+Both classes act on finite direct products. Tensor and Kronecker products
+require a different construction. Each ``rapply`` uses the metric adjoint of
+its block. A non-Euclidean leaf metric can therefore change the result from
+the coordinate conjugate transpose.
 
 Autodoc
 -------

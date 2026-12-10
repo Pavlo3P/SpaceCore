@@ -1,7 +1,8 @@
 Design notes
 ============
 
-Rules for geometry, validation, batching, conversion, and backend behavior.
+These notes explain how spaces and backends handle geometry, validation,
+batching and conversion.
 
 .. toctree::
    :maxdepth: 1

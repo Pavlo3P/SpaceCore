@@ -181,7 +181,7 @@ inner product.
                raise ValueError("weights must have the space's shape")
 
        def __eq__(self, other):             # spaces compare their geometries
-           return isinstance(other, Weighted) and np.allclose(self.w, other.w)
+           return isinstance(other, Weighted) and np.array_equal(self.w, other.w)
 
        __hash__ = None
 

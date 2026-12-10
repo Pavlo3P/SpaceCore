@@ -1,16 +1,16 @@
 Tutorials
 =========
 
-Start with the four foundations, then choose a worked example. Each page
-states prerequisites, explains the mathematical choices, and ends with
-checks and a small experiment. Examples use real float64 arrays unless
-stated otherwise.
+The first four tutorials cover the foundations. The worked examples build
+on them. Each page gives its prerequisites, explains the mathematical choices
+and ends with checks and a small experiment. Unless a tutorial specifies
+otherwise, its arrays use real float64 values.
 
 Run the examples
 ----------------
 
-From a checkout of the version you want to learn, create an environment
-with Python 3.11 or newer, then install the package and documentation tools:
+Check out the version you want to use. Create an environment with Python
+3.11 or newer and install SpaceCore with its documentation tools.
 
 .. code-block:: console
 
@@ -18,19 +18,20 @@ with Python 3.11 or newer, then install the package and documentation tools:
    source .venv/bin/activate
    python -m pip install -e ".[docs]"
 
-On Windows, activate with ``.venv\Scripts\activate`` instead. The docs
-extra includes Matplotlib for the plots. Run each page's Python blocks
-from top to bottom in a fresh Python session or notebook. NumPy is the
-baseline; the optional JAX comparison in tutorial 1 is skipped if JAX is
-not installed. To enable it, install ``python -m pip install -e ".[jax]"``.
+On Windows, activate the environment with ``.venv\Scripts\activate``. The docs
+extra includes Matplotlib for the plots. Run a page's Python blocks in order
+in a fresh session or notebook. The examples use NumPy. Tutorial 1 also
+compares JAX when it is installed. To run that comparison, use
+``python -m pip install -e ".[jax]"``.
 
-The examples target the API in this checkout. Check ``spacecore.__version__``
-if an installed release behaves differently. Numerical tolerances matter;
-exact iteration counts, timing results, and final printed digits can vary.
-The explanatory loops use NumPy for plotting and diagnostics and are not
-JIT-ready solvers merely because their operators support other backends.
+The examples use the API from this checkout. If an installed release behaves
+differently, check ``spacecore.__version__``. Use the stated numerical
+tolerances. Iteration counts, timings and the last printed digits can vary.
+The tutorial loops use NumPy for plotting and diagnostics, so the operators'
+backend support alone does not make the loops JIT-ready.
 
-To execute every tutorial and its assertions without opening plot windows:
+Run the examples and their assertions without opening plot windows with the
+following command.
 
 .. code-block:: console
 
@@ -39,30 +40,38 @@ To execute every tutorial and its assertions without opening plot windows:
 Choose a path
 -------------
 
-New to SpaceCore? Follow 1 → 2 → 3 → 4. For inverse problems, continue to 5;
-for smooth constrained optimisation, choose 6 or 7; for primal-dual methods,
-choose 8. Read 9 after you can build and verify an operator expression.
+Start with tutorials 1 through 4 in order. Continue to 5 for inverse
+problems, 6 or 7 for smooth constrained optimisation, or 8 for primal-dual
+methods. Read 9 once you can build and check an operator expression.
 
 Foundations
 -----------
 
-* :doc:`01_backend_and_context` — Why the backend is an explicit ``Context``; one routine on NumPy and JAX; check levels.
-* :doc:`02_linear_algebra` — Spaces with geometry, operators :math:`A:X\to Y`, and a conjugate-gradient solve.
-* :doc:`03_functionals` — Scalar objectives, metric-aware gradients, and gradient descent.
-* :doc:`04_tree_spaces` — Structured unknowns, block operators, and a block solve over a ``TreeSpace``.
+* In :doc:`01_backend_and_context`, run one routine in NumPy and JAX and choose
+  check levels. The example explains why the backend belongs in an explicit ``Context``.
+* In :doc:`02_linear_algebra`, equip spaces with geometry, define an operator
+  :math:`A:X\to Y` and solve a system with conjugate gradients.
+* In :doc:`03_functionals`, use a scalar objective and its metric gradient
+  for gradient descent.
+* In :doc:`04_tree_spaces`, solve a block system with a structured unknown
+  using block operators on a ``TreeSpace``.
 
 Worked examples
 ---------------
 
-* :doc:`05_weighted_tikhonov` — An inverse problem solved with metric adjoints and weighted geometry.
-* :doc:`06_optimal_transport` — Marginalisation as a matrix-free operator; named dual potentials, functional pullbacks, and gradient ascent.
-* :doc:`07_manifold_descent` — An operator-based non-Euclidean geometry and Riemannian gradient descent.
-* :doc:`08_pdhg_conic_program` — A primal--dual solver for a conic program with a Jordan-cone projection.
+* Solve a weighted inverse problem with metric adjoints in :doc:`05_weighted_tikhonov`.
+* Implement marginalisation as a matrix-free operator and use named dual
+  potentials, functional pullbacks and gradient ascent in :doc:`06_optimal_transport`.
+* Run Riemannian gradient descent in an operator-defined non-Euclidean geometry
+  in :doc:`07_manifold_descent`.
+* Use a Jordan-cone projection in a primal-dual solver for a conic program
+  in :doc:`08_pdhg_conic_program`.
 
 Performance and internals
 -------------------------
 
-* :doc:`09_kernels_and_fusion` — Lazy operator algebra and explicit fusion with ``fuse()``.
+Combine operators lazily and fuse the expression explicitly with ``fuse()``
+in :doc:`09_kernels_and_fusion`.
 
 .. toctree::
    :hidden:

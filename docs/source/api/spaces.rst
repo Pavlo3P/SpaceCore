@@ -1,8 +1,8 @@
 Spaces API
 ==========
 
-Spaces describe valid elements, array representation, geometry, flattening, and
-validation.
+A space defines which elements belong to it, how to represent them as arrays,
+and how to validate or flatten them. It also owns their geometry.
 
 Coordinate and vector spaces
 ----------------------------
@@ -28,8 +28,9 @@ Structured spaces
    spacecore.space.TreeSpectralDecomposition
    spacecore.space.StackedSpace
 
-* ``TreeSpace`` is the single structured finite direct-product abstraction. Its
-  Python tree records representation, not a tensor product.
+``TreeSpace`` represents every structured finite direct product with a Python
+tree. Its branches describe the storage of product components. Tensor products
+have a different mathematical structure.
 
 Inner products and geometries
 -----------------------------

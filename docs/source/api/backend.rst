@@ -1,8 +1,8 @@
 Backend API
 ===========
 
-Backend objects implement the numerical operations used by spaces, operators,
-functionals, and solvers.
+Spaces, operators, functionals and solvers call their backend for numerical
+operations. Choose a backend when you construct the context.
 
 Backend families
 ----------------
@@ -15,13 +15,13 @@ Backend families
    spacecore.backend.JaxOps
    spacecore.backend.TorchOps
 
-``NumpyOps`` is always available; ``JaxOps``, ``TorchOps`` and ``CuPyOps`` are exported only
-when their package is installed.
+SpaceCore always exports ``NumpyOps``. It exports ``JaxOps``, ``TorchOps``
+and ``CuPyOps`` when the corresponding package is installed.
 
 Choosing a backend
 ------------------
 
-Users normally choose a backend by constructing a ``Context``:
+Pass the backend and default dtype to ``Context``.
 
 .. code-block:: python
 
@@ -30,16 +30,15 @@ Users normally choose a backend by constructing a ``Context``:
 
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
 
-Backend portability means SpaceCore calls the same abstract operations and keeps
-the same space/operator model. It does not hide backend-specific dtype defaults,
-optional dependency availability, device placement, sparse support, tracing, or
-autograd behavior.
+All backends use the same abstract operations and the same space and operator
+model. Dtype defaults, optional packages, device placement, sparse support,
+tracing and autograd behavior depend on the backend.
 
 Array types and editor hints
 ----------------------------
 
-Concrete backend operations retain their native dense array type. The same is
-true for an explicitly constructed context:
+A concrete backend returns its native dense arrays, including when you pass
+that backend to a context explicitly.
 
 .. code-block:: python
 
@@ -50,21 +49,20 @@ true for an explicitly constructed context:
    z = ctx.asarray([3.0, 4.0])      # numpy.typing.NDArray[Any]
    z.astype(np.float32)             # native NumPy completions
 
-``JaxOps`` yields ``jax.Array`` and ``TorchOps`` yields ``torch.Tensor``.
-Install the corresponding backend in the editor's Python environment to get
-its native completions. SpaceCore ships its typing metadata in the wheel.
+``JaxOps`` returns ``jax.Array`` and ``TorchOps`` returns ``torch.Tensor``.
+The SpaceCore wheel includes the typing metadata. Install the backend in the
+Python environment your editor uses to see its native completions.
 
-For portable code, use ``BackendOps`` and ``DenseArray``. A heterogeneous
-``list[BackendOps]`` exposes the common array protocol. A context resolved from
-a string or ambient state also exposes this common protocol: a registry entry
-can change at runtime, so its native type cannot be inferred safely from its
-name. Space and operator APIs continue to expose their portable representations.
-CuPy and sparse results retain their existing portable protocols.
+Use ``BackendOps`` and ``DenseArray`` for portable code. A heterogeneous
+``list[BackendOps]`` exposes the common array protocol. So does a context
+resolved from a string or from ambient state, because the registry can map
+the name to a different type at runtime. Spaces, operators, CuPy results and
+sparse results expose their portable representations.
 
-These annotations track the array family, not exact shape, dtype, device, sparse
-layout, or gradient state. Runtime space checks still validate those properties.
-``spacecore.ArrayLike`` means an object with array metadata; unlike NumPy's
-``ArrayLike``, it does not include Python lists. Constructors such as
+The annotations identify the array family. Space checks handle exact shape,
+dtype, device, sparse layout and gradient state at runtime.
+``spacecore.ArrayLike`` requires array metadata. Python lists qualify under
+NumPy's ``ArrayLike`` but lack that metadata. Constructors such as
 ``ops.asarray`` accept lists separately.
 
 Autodoc
