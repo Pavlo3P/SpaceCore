@@ -394,3 +394,16 @@ class TestJit:
 
         run = jax.jit(lambda quad, x: sc.power_iteration(quad, x0=x, maxiter=60).eigenvalue)
         np.testing.assert_allclose(to_numpy(run(q, ctx.asarray([1.0, 1.0]))), 5.0, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.regression("power-default-start-in-kernel")
+def test_default_start_is_not_a_laplacian_kernel_vector():
+    # The ones vector is a kernel vector of every difference operator; the default start
+    # must not be, or the dominant eigenvalue of D^# D comes back as 0.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    n = 12
+    Dm = np.diff(np.eye(n), axis=0)
+    X, Z = sc.DenseCoordinateSpace((n,), ctx), sc.DenseCoordinateSpace((n - 1,), ctx)
+    D = sc.DenseLinOp(ctx.asarray(Dm), X, Z, ctx)
+    result = sc.power_iteration(D.H @ D, tol=1e-12, maxiter=20000)
+    np.testing.assert_allclose(result.eigenvalue, np.linalg.norm(Dm, 2) ** 2, rtol=1e-6)

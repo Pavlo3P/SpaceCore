@@ -5,6 +5,8 @@ from numbers import Real
 from operator import index
 from typing import Any, NamedTuple
 
+import numpy as np
+
 from ..linop import LinOp
 from .._repr import summarize_value
 
@@ -173,6 +175,14 @@ def default_initial_vector(A: LinOp) -> Any:
     from ..space._capabilities import probe_element
     from .._errors import CapabilityError
 
+    from ..space.base._coordinate import CoordinateSpace
+
+    if isinstance(A.domain, CoordinateSpace):
+        # Deterministic but generic coordinates. The ones vector spans the kernel of every
+        # Laplacian and difference operator, where power iteration then returned 0.
+        size = prod(map(int, A.domain.shape))
+        generic = 1.0 + 0.5 * np.cos(0.6180339887498949 * np.arange(size))
+        return normalize(A.domain, A.domain.unflatten(A.ops.asarray(generic, dtype=A.dtype)))[0]
     v = probe_element(A.domain, A.ops, A.dtype)
     if v is None:
         raise CapabilityError(

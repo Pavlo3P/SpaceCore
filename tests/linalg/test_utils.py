@@ -183,10 +183,10 @@ class TestStrictCGPreconditions:
 
     def test_strict_rejects_nonpositive_curvature(self):
         ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
-        # Hermitian but indefinite: probe vector lands on zero curvature.
+        # Hermitian but indefinite, with negative curvature along the default probe vector.
         with sc.use_check_level("strict"):
             op = sc.DiagonalLinOp(
-                ctx.asarray([1.0, -1.0]), sc.DenseCoordinateSpace((2,), ctx), ctx
+                ctx.asarray([1.0, -2.0]), sc.DenseCoordinateSpace((2,), ctx), ctx
             )
         with pytest.raises(ValueError, match="positive curvature"):
             _utils.require_strict_cg_preconditions(op)
