@@ -145,7 +145,8 @@ def cg(
         tiny = A.ops.asarray(A.ops.xp.finfo(A.ops.sanitize_dtype(real_dtype)).tiny, dtype=real_dtype)
         s = A.ops.maximum(A.ops.asarray(r_max, dtype=real_dtype), tiny)
         s_b = A.ops.maximum(A.ops.asarray(coordinate_max(cod, b), dtype=real_dtype), tiny)
-        norm_b = s_b * cod._norm_core(cod._scale_core(1.0 / s_b, b))
+        # ||b|| in units of s, ratio first: s_b * ||b / s_b|| can overflow even when x is finite.
+        norm_b = (s_b / s) * cod._norm_core(cod._scale_core(1.0 / s_b, b))
         r = cod._scale_core(1.0 / s, r)
     else:
         norm_b = cod._norm_core(b)
@@ -153,8 +154,8 @@ def cg(
     p = precond(r)
     rs = dom._real_inner_core(r, p)
     residual_norm = dom._norm_core(r)
-    # Stop when ||r|| <= atol + tol ||b||, measured in units of s.
-    threshold_value = threshold(norm_b, tol, atol) / s
+    # Stop when ||r|| <= atol + tol ||b||, measured in units of s (norm_b already is).
+    threshold_value = threshold(norm_b, tol, 0.0) + max(float(atol), 0.0) / s
     # Scalar diagnostics are real even for a complex operator (ADR-015).
 
     def cond_fun(carry: tuple[Any, Any, Any, Any, Any, int, Any]) -> Any:

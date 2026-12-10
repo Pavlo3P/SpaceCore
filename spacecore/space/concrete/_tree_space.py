@@ -321,13 +321,18 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
     def _projects_coordinates(self):
         return any(s._projects_coordinates for s in self.leaf_spaces)
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Unpickling restores a fresh spec; re-intern it so equality stays an `is` test.
+        self.__dict__.update(state)
+        self._treedef = _TREEDEFS.setdefault(self._treedef, self._treedef)
+
     def _eq_algebra(self, other: Any) -> bool:
         # Tier 2: tree structure (treedef) + ordered leaf spaces.
         return (
             super()._eq_algebra(other)
-            # `is` first: specs are interned at construction, and torch.compile cannot run `==`
-            # on them; `==` covers specs restored by unpickling, which are not interned.
-            and (self.treedef is other.treedef or self.treedef == other.treedef)
+            # Interned at construction and on unpickling: `is` is exact, and torch.compile
+            # can trace it (it cannot run `==` on two PyTreeSpec objects).
+            and self.treedef is other.treedef
             and self.leaf_spaces == other.leaf_spaces
         )
 
