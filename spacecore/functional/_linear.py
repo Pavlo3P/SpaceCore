@@ -4,7 +4,7 @@ from abc import abstractmethod
 from typing import Any, Callable
 
 from ._base import Domain, Functional
-from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape
+from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape, _leading_batch_size
 from .._checks import checked_method
 from .._checks import CheckLevel
 from ..contextual import Context
@@ -39,7 +39,7 @@ def _convert_space_element(space: Space, value: Any) -> Any:
         else:
             leaves = space.flatten_tree(value)
             converted = tuple(
-                leaf_space.ctx.asarray(leaf)
+                _convert_space_element(leaf_space, leaf)
                 for leaf_space, leaf in zip(space.leaf_spaces, leaves)
             )
         return space.unflatten_tree(converted)
@@ -68,8 +68,7 @@ class LinearFunctional(Functional[Domain]):
     def _vgrad_core(self, xs: Any) -> Any:
         # A linear functional's gradient is its representer, repeated per batch row.
         dom = self.dom
-        sample = dom.flatten_tree(xs)[0] if isinstance(dom, TreeSpace) else xs
-        n = int(getattr(sample, "shape", (0,))[0])
+        n = _leading_batch_size(dom, xs)
         return _broadcast_space_element(dom, self.representer, n)
 
 
@@ -145,7 +144,7 @@ class InnerProductFunctional(LinearFunctional[Domain]):
         return bool(self.ops.allclose(                          # Tier 3: representer
             self.domain._flatten_core(self._c),
             other.domain._flatten_core(other._c),
-            equal_nan=True,
+            rtol=0, atol=0, equal_nan=True,
         ))
 
 class MatrixFreeLinearFunctional(LinearFunctional[Domain]):

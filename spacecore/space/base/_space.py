@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from numbers import Number
 from typing import Any, ClassVar, Literal
 
 from ..._checks import CheckLevel, check_level_at_least
@@ -92,12 +93,14 @@ class Space(ContextBound):
     def check_scalar(self, a: Any) -> None:
         """Raise if ``a`` is not an admissible multiplier, unless checks are off.
 
-        Only rejects a multiplier that is *provably* inadmissible, so a traced
-        scalar under ``jax.jit`` always passes (see
-        :func:`spacecore._lazy_algebra.is_recognizably_nonreal`).
+        A traced tensor has no value to inspect. A concrete Python multiplier can
+        still be checked during tracing when the trace cap permits it.
         """
-        if self.check_level != "none":
-            self._check_scalar(a)
+        if self.check_level == "none":
+            return
+        if self.ops.is_tracing() and (not isinstance(a, Number) or not self._checks_at_least("cheap")):
+            return
+        self._check_scalar(a)
 
     def __eq__(self, other: Any) -> bool:
         # Tier 1: backend compatibility (type + ops family + dtype, ignoring

@@ -53,13 +53,16 @@ def _metric_is_hermitian_by_basis(op) -> bool | None:
         eye = op.ops.eye(size, dtype=op.dtype)
         apply_cols = []
         adjoint_cols = []
-        for i in range(size):
-            e_i = op.domain._unflatten_core(eye[:, i])
+        probes = eye
+        if op.domain._projects_coordinates and op.ops.is_complex_dtype(op.dtype):
+            probes = op.ops.concatenate((eye, 1j * eye), axis=0)
+        for coords in probes:
+            e_i = op.domain._unflatten_core(coords)
             apply_cols.append(op.domain._flatten_core(op.apply(e_i)))
             adjoint_cols.append(op.domain._flatten_core(op.rapply(e_i)))
         A = op.ops.stack(tuple(apply_cols), axis=1)
         A_sharp = op.ops.stack(tuple(adjoint_cols), axis=1)
-        return bool(op.ops.allclose(A, A_sharp))
+        return bool(op.ops.allclose(A, A_sharp, atol=0))
     except Exception:
         return None
 

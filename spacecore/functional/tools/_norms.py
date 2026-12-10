@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from .._base import Domain
 from ...contextual import Context
+from ...space import TreeSpace
 from ..._checks import CheckLevel
 from ._coordinate import _CoordinateFunctional, lp_coordinate_grad, lp_value
 
@@ -101,10 +102,14 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
 
     def _value_core(self, x: Any) -> Any:
         """``(sum_i |x_i|^p)^{1/p}``."""
-        return lp_value(self.ops, x, self.p)
+        coords = self.domain._flatten_core(x) if isinstance(self.domain, TreeSpace) else x
+        return lp_value(self.ops, coords, self.p)
 
     def _coordinate_grad(self, x: Any) -> Any:
         """Euclidean coordinate gradient of the ``p``-norm (zero at the origin)."""
+        if isinstance(self.domain, TreeSpace):
+            coords = self.domain._flatten_core(x)
+            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p))
         return lp_coordinate_grad(self.ops, x, self.p)
 
 def L1NormFunctional(

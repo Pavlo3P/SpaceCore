@@ -49,6 +49,9 @@ class CoordinateSpace(VectorSpace):
             field = None
         return shape_descriptor(field, self.shape)
 
+    # Whether unflattening can project arbitrary ambient coordinates onto a subspace.
+    _projects_coordinates = False
+
     @property
     def size(self) -> int:
         """Return the flat coordinate dimension of this space."""

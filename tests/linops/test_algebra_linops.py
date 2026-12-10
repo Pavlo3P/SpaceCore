@@ -1003,3 +1003,29 @@ class TestJaxAlgebra:
         np.testing.assert_allclose(
             to_numpy(apply_jit(expr, x)), to_numpy(expr.apply(x)),
         )
+
+
+@pytest.mark.regression("torch-batched-membership")
+@pytest.mark.covers("MatrixFreeLinOp.vapply", "MatrixFreeLinOp.rvapply")
+def test_torch_matrix_free_hermitian_identity_on_a_batch():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.complex128)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    A = sc.MatrixFreeLinOp(lambda x: x, lambda x: x, H, H)
+    hs = ctx.asarray([[[1, 0], [0, 2]], [[0, 1j], [-1j, 0]]])
+    torch.testing.assert_close(A.vapply(hs), hs)
+    torch.testing.assert_close(A.rvapply(hs), hs)
+
+
+@pytest.mark.regression("zero-map-tree-batching")
+@pytest.mark.covers("ZeroLinOp.vapply", "ZeroLinOp.rvapply")
+def test_zero_map_preserves_dictionary_keys_and_batch_axes(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    Z = 0 * sc.IdentityLinOp(T)
+    xs = {"a": np.arange(6.).reshape(3, 2), "b": np.ones((3, 2))}
+    for apply in (Z.vapply, Z.rvapply):
+        out = apply(xs)
+        assert out.keys() == xs.keys()
+        for value in out.values():
+            np.testing.assert_array_equal(value, np.zeros((3, 2)))

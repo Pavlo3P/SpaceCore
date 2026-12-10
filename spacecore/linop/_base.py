@@ -6,6 +6,7 @@ from math import prod
 from typing import Any, Generic, TypeVar
 
 from .._batching import _leading_batch_size, _warn_vmap_fallback_once
+from .._errors import CapabilityError
 from .._checks import CheckLevel
 from .._checks import checked_method
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE, require
@@ -134,12 +135,12 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         # Generic batching: vmap the single-element apply over the leading axis.
         self._require(_CAP_BATCH, "LinOp.vapply")
         _warn_vmap_fallback_once(self, "vapply", _leading_batch_size(self.domain, xs))
-        return self.ops.vmap(self.apply, in_axes=0, out_axes=0)(xs)
+        return self.ops.vmap(self._apply_core, in_axes=0, out_axes=0)(xs)
 
     def _rvapply_core(self, ys: Any) -> Any:
         self._require(_CAP_BATCH, "LinOp.rvapply")
         _warn_vmap_fallback_once(self, "rvapply", _leading_batch_size(self.codomain, ys))
-        return self.ops.vmap(self.rapply, in_axes=0, out_axes=0)(ys)
+        return self.ops.vmap(self._rapply_core, in_axes=0, out_axes=0)(ys)
 
     def __call__(self, x: Any) -> Any:
         """Apply this linear operator to ``x``."""
@@ -164,12 +165,12 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         """
         return None
 
-    @checked_method(in_space="domain", in_batched=True)
+    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
     def vapply(self, xs: Any) -> Any:
         """Apply over a leading batch axis. Input must have shape ``(N,) + domain.shape``; use ``moveaxis`` for other layouts."""
         return self._vapply_core(xs)
 
-    @checked_method(in_space="codomain", in_batched=True)
+    @checked_method(in_space="codomain", out_space="domain", in_batched=True, out_batched=True)
     def rvapply(self, ys: Any) -> Any:
         """Apply the adjoint over a leading batch axis. Input must have shape ``(N,) + codomain.shape``; use ``moveaxis`` for other layouts."""
         return self._rvapply_core(ys)
@@ -240,8 +241,11 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
 
         The returned array has shape
         ``(prod(self.codomain.shape), prod(self.domain.shape))``. The default
-        implementation builds a batch of standard basis vectors and calls
-        :meth:`vapply` once. If a space cannot batch-flatten or batch-unflatten
+        implementation applies the map to coordinate basis probes. Hermitian
+        coordinates use additional imaginary probes so that unflattening the
+        matrix product reproduces the action on every domain element. A real-linear
+        action that cannot be encoded this way raises ``CapabilityError`` (under
+        tracing, unrepresentable columns contain NaNs). If a space cannot batch-flatten or batch-unflatten
         its representation, it falls back to a safe Python loop. This method is
         for small/testing use; concrete storage-backed subclasses should
         override it when they can expose a matrix directly.
@@ -250,15 +254,56 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         # Apply the operator to every basis vector: its images are the matrix columns.
         domain_size = prod(self.domain.shape)
         codomain_size = prod(self.codomain.shape)
+        if not domain_size or not codomain_size:
+            return self.ops.zeros((codomain_size, domain_size), dtype=self.dtype)
         eye = self.ops.eye(domain_size, dtype=self.dtype)
 
-        # Fast path: one batched apply over the whole identity.
+        complex_storage = self.ops.is_complex_dtype(self.dtype)
+
+        def probe(coords, unflatten, flatten, apply, out_flatten, out_unflatten):
+            x = unflatten(coords)
+            a = out_flatten(apply(x))
+            if not complex_storage:
+                return a, None
+
+            # Probe the real and imaginary matrix units independently. A map on
+            # Hermitian inputs extends complex-linearly as A(P E) - i A(P(i E)).
+            ix = unflatten(1j * coords)
+            b = out_flatten(apply(ix))
+            unrestricted = self.ops.xp.all(flatten(ix) == 1j * flatten(x), axis=-1, keepdims=True)
+            col = a
+            if self.codomain._projects_coordinates:
+                # For unrestricted inputs, the anti-Hermitian part of a column
+                # encodes the response to i E, recovered by the output projection.
+                lift = -1j * b
+                col = a + (lift - out_flatten(out_unflatten(lift)))
+            if self.domain._projects_coordinates:
+                col = self.ops.where(unrestricted, col, a - 1j * b)
+
+            # An unrestricted complex output cannot encode conjugation in one
+            # matrix. Check both directions before returning a dense surrogate.
+            prediction = out_flatten(out_unflatten(1j * col))
+            scale = self.ops.max(self.ops.maximum(self.ops.abs(a), self.ops.abs(b)), axis=-1, keepdims=True)
+            valid = ~unrestricted | self.ops.xp.all(
+                self.ops.abs(prediction - b) <= 64 * self.ops.eps(self.dtype) * scale,
+                axis=-1, keepdims=True,
+            )
+            return col, valid
+
+        def checked(col, valid):
+            if valid is None:
+                return col
+            if self.ops.is_tracing():
+                return self.ops.where(valid, col, self.ops.asarray(float("nan"), dtype=self.dtype))
+            if not bool(self.ops.xp.all(valid)):
+                raise CapabilityError("This real-linear action has no single complex coordinate matrix.")
+            return col
+
         try:
-            xs = self.domain._unflatten_batch_core(eye)
-            ys = self.vapply(xs)
-            ys_flat = self.codomain._flatten_batch_core(ys)
-            matrix = self.ops.transpose(ys_flat, (1, 0))
-            return self.ops.reshape(matrix, (codomain_size, domain_size))
+            rows, valid = probe(
+                eye, self.domain._unflatten_batch_core, self.domain._flatten_batch_core,
+                self.vapply, self.codomain._flatten_batch_core, self.codomain._unflatten_batch_core,
+            )
         except (AttributeError, NotImplementedError, TypeError) as exc:
             warnings.warn(
                 (
@@ -271,13 +316,14 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
                 stacklevel=2,
             )
 
-        # Fallback: one apply per basis vector.
-        columns = []
-        for i in range(domain_size):
-            basis_vector = eye[:, i]
-            x = self.domain._unflatten_core(basis_vector)
-            y = self.apply(x)
-            columns.append(self.codomain._flatten_core(y))
+        else:
+            return self.ops.reshape(self.ops.transpose(checked(rows, valid), (1, 0)), (codomain_size, domain_size))
+
+        columns = [
+            checked(*probe(row, self.domain._unflatten_core, self.domain._flatten_core,
+                           self.apply, self.codomain._flatten_core, self.codomain._unflatten_core))
+            for row in eye
+        ]
         return self.ops.stack(tuple(columns), axis=1)
 
     def assert_domain(self, x: Any) -> None:

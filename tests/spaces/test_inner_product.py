@@ -162,3 +162,27 @@ class TestWeightedConversion:
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         converted = geom.convert(numpy_f32_ctx)
         np.testing.assert_allclose(to_numpy(converted.weights), [2.0, 3.0])
+
+
+@pytest.mark.regression("complex-metric-weights")
+@pytest.mark.covers("WeightedInnerProduct.validate_for")
+def test_small_imaginary_weight_is_rejected(numpy_complex_ctx):
+    weights = numpy_complex_ctx.asarray([1e-10 + 1e-9j])
+    with pytest.raises(ValueError, match="real"):
+        sc.DenseCoordinateSpace((1,), numpy_complex_ctx, geometry=sc.WeightedInnerProduct(weights))
+
+
+@pytest.mark.regression("torch-metric-autograd")
+@pytest.mark.covers("WeightedInnerProduct.__eq__", "WeightedInnerProduct.inner")
+def test_positive_torch_weights_remain_differentiable():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    weights = torch.tensor([2.], dtype=torch.float64, requires_grad=True)
+    geometry = sc.WeightedInnerProduct(weights)
+    assert geometry == geometry
+    X = sc.DenseCoordinateSpace((1,), ctx, geometry=geometry)
+    v = ctx.asarray([3.])
+    value = X.inner(v, v)
+    torch.testing.assert_close(value, ctx.asarray(18.))
+    value.backward()
+    torch.testing.assert_close(weights.grad, ctx.asarray([9.]))

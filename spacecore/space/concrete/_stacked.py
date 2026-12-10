@@ -15,13 +15,13 @@ from .._capabilities import (
     _CAP_INNER, _CAP_STAR, _CAP_JORDAN,
     _space_capabilities, registry_key,
 )
-from ..._checks import CheckLevel
+from ..._checks import CheckLevel, effective_check_level
 from ...contextual import resolve_context_priority
 from ...contextual import Context
 from ...backend import BackendOps
 from ...backend import PyTreeNode
 from ...types import DenseArray
-from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck
+from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck, SpaceCheck
 
 _STACKED_FALLBACK_ERRORS = (TypeError, ValueError, AttributeError, IndexError)
 
@@ -62,6 +62,18 @@ def _require_base(base: Space, capability: type, owner: str) -> None:
         raise TypeError(
             f"{owner} requires base to be a {capability.__name__}; base is {type(base).__name__}."
         )
+
+
+class _StackedMembership(SpaceCheck):
+    """Apply base-space constraints over the copy and batch axes."""
+
+    def is_valid(self, space, x):
+        level = effective_check_level(space.check_level, space.ops)
+        return all(check.validate(space.base, x, allow_leading=True)
+                   for check in space.base._checks_for_level(level))
+
+    def error_message(self, space, x):
+        return f"Invalid stacked member of {space.base!r}."
 
 
 class StackedSpace(PyTreeNode, CoordinateSpace):
@@ -118,6 +130,14 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
             (self.count,) + tuple(self.base.shape), ctx, check_level=check_level
         )
 
+    @property
+    def scalar_field(self):
+        return self.base.scalar_field
+
+    @property
+    def _projects_coordinates(self):
+        return self.base._projects_coordinates
+
     def _eq_algebra(self, other: Any) -> bool:
         # Tier 2: count + base. ``base == other.base`` is load-bearing — the
         # __new__ capability dispatch can map different bases onto the same
@@ -136,7 +156,7 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
 
     def _local_checks(self):
         """Return membership checks local to stacked dense coordinate spaces."""
-        return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
+        return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck(), _StackedMembership("copies")
 
     def zeros(self) -> DenseArray:
         """Return the stacked zero element."""
@@ -164,22 +184,24 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
 
     def _flatten_core(self, x: Any) -> DenseArray:
         """Flatten the whole stacked element to one coordinate vector."""
-        return x.reshape((-1,))
+        return self.base._flatten_batch_core(x).reshape((self.size,))
 
     def _unflatten_core(self, v: DenseArray) -> DenseArray:
         """Unflatten one coordinate vector to the stacked element shape."""
         v = self._coerce_dense(v)
-        return v.reshape(self.shape)
+        return self.base._unflatten_batch_core(v.reshape((self.count, self.base.size)))
 
     def _flatten_batch_core(self, xs: DenseArray) -> DenseArray:
         """Flatten a batch of stacked elements to ``(N, count * base.size)``."""
         xs = self._coerce_dense(xs)
-        return xs.reshape((xs.shape[0], -1))
+        rows = xs.reshape((xs.shape[0] * self.count,) + tuple(self.base.shape))
+        return self.base._flatten_batch_core(rows).reshape((xs.shape[0], self.size))
 
     def _unflatten_batch_core(self, vs: DenseArray) -> DenseArray:
         """Unflatten rows to a batch of stacked elements."""
         vs = self._coerce_dense(vs)
-        return vs.reshape((vs.shape[0],) + self.shape)
+        rows = vs.reshape((vs.shape[0] * self.count, self.base.size))
+        return self.base._unflatten_batch_core(rows).reshape((vs.shape[0],) + self.shape)
 
     def stacked(self, count: int) -> StackedSpace:
         """Return a flattened stack of this stack: ``base.stacked(count * k)``."""
@@ -207,6 +229,11 @@ class _StackedHostMixin:
 
 class _StackedInnerProductMixin(_StackedHostMixin):
     """Inner-product operations for stacks whose base supports them."""
+
+    @property
+    def geometry(self):
+        """The per-copy geometry, broadcast across the leading copy axis."""
+        return self.base.geometry
 
     def _inner_core(self, x: Any, y: Any) -> Any:
         """Return ``sum_i base.inner(x[i], y[i])`` as a scalar."""

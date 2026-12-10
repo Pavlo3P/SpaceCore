@@ -102,3 +102,51 @@ def test_linop_rejects_field_codomain_at_construction():
     dom = sc.DenseCoordinateSpace((2,), ctx)
     with pytest.raises(TypeError, match='ADR-010'):
         sc.MatrixFreeLinOp(lambda x: x.sum(), lambda y: np.ones(2) * y, dom, sc.RealField(ctx))
+
+
+@pytest.mark.parametrize("cap", ["none", "cheap"])
+@pytest.mark.regression("torch-traced-check-scalar")
+def test_torch_axpy_accepts_a_dynamic_real_scalar(cap):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float32)
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
+    x = ctx.asarray([2., 4.])
+
+    @torch.compile(backend="eager", fullgraph=True)
+    def update(step, x):
+        return X.axpy(-step, x, x)
+
+    previous = sc.get_traced_check_level()
+    try:
+        sc.set_traced_check_level(cap)
+        for step in (.25, .75):
+            torch.testing.assert_close(update(ctx.asarray(step), x), (1. - step) * x)
+    finally:
+        sc.set_traced_check_level(previous)
+
+    with pytest.raises(sc.SpaceValidationError):
+        X.check_scalar(torch.tensor(1 + 2j))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_unchecked_dynamic_scalar_compiles_without_reading_its_value(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.float32)
+        compile_update = jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float32)
+
+        def compile_update(fn):
+            return torch.compile(fn, fullgraph=True)
+
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+
+    @compile_update
+    def update(step, x):
+        return X.axpy(-step, x, x)
+
+    for step in (.25, .75):
+        x = ctx.asarray([2., 4.])
+        np.testing.assert_allclose(np.asarray(update(ctx.asarray(step), x)), (1. - step) * np.array([2., 4.]))

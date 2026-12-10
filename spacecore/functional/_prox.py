@@ -7,7 +7,7 @@ from typing import Any
 
 from .._errors import CapabilityError
 from ..mapping._base import _find_rule, register
-from ..space import EuclideanInnerProduct, WeightedInnerProduct
+from ..space import EuclideanInnerProduct, TreeSpace, WeightedInnerProduct
 from ._algebra import ConstantFunctional, ScaledFunctional, SumFunctional, ZeroFunctional
 from .tools._norms import LpNormFunctional, SquaredL2NormFunctional
 
@@ -36,7 +36,7 @@ def validate_step(step: Any, owner: Any, operation: str, *, positive: bool = Tru
         raise ValueError(message)
     if not owner.ops.xp.isdtype(step.dtype, ("real floating", "integral")):
         raise ValueError(message)
-    if owner.check_level != "none":
+    if owner._checks_at_least("cheap"):
         try:
             value = float(step)
         except (TypeError, ValueError) as exc:
@@ -56,10 +56,11 @@ def apply_prox(functional: Any, x: Any, step: Any) -> Any:
             f"prox: no closed-form rule for {type(functional).__name__} "
             f"on {type(X).__name__} with {type(geometry).__name__} geometry."
         )
-    if functional.check_level != "none":
+    checked = functional._checks_at_least("cheap")
+    if checked:
         X._check_member(x)
     result = rule(functional, geometry, x, step)
-    if functional.check_level != "none":
+    if checked:
         X._check_member(result)
     return result
 
@@ -71,15 +72,24 @@ def _squared_norm(f, geometry, x, step):
 def _lp(f, geometry, x, step):
     if f.p != 1:
         raise CapabilityError("prox: only p=1 has a registered coordinate Lp rule.")
-    threshold = step / f.ops.real(geometry.weights) if isinstance(geometry, WeightedInnerProduct) else step
-    return _soft_threshold(f.ops, x, threshold)
+    return _l1_prox(f.domain, x, step)
+
+
+def _l1_prox(space, x, step):
+    if isinstance(space, TreeSpace):
+        return space._from_components(space._leafwise(lambda s, v: _l1_prox(s, v, step), x))
+    if isinstance(space.geometry, WeightedInnerProduct):
+        step = step / space.ops.real(space.geometry.weights)
+    elif not space.is_euclidean:
+        raise CapabilityError("L1 prox requires Euclidean or diagonal geometry on every component.")
+    return _soft_threshold(space.ops, x, step)
 
 
 def _constant(f, geometry, x, step):
     if isinstance(f, ConstantFunctional):
         # An infinite constant is not a proper convex objective; an unchecked
         # array constant may be traced, so it is not inspected.
-        if not isinstance(f.constant, numbers.Number) and f.check_level == "none":
+        if not isinstance(f.constant, numbers.Number) and not f._checks_at_least("cheap"):
             return x
         try:
             value = float(f.constant)

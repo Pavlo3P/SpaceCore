@@ -9,6 +9,40 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- CG now handles small positive curvature and small right-hand sides or preconditioners
+  without stopping solely because of their scale.
+- Power iteration preserves a unit vector when the operator maps it to zero, rejects
+  a zero start eagerly, and reports the starting Rayleigh quotient and residual when
+  the iteration budget is zero.
+- Torch now supports complex Lanczos Ritz vectors, complex-time exponential actions
+  on complex Hermitian operators, and Hermitian PSD projection.
+- Checked low-rank elements validate the backend, shape and field of their factors
+  at construction.
+- Proximal operators now honor the configured tracing check level for dynamic steps.
+
+- Dense fusion preserves intermediate Hermitian projections. Materialization probes
+  imaginary directions and detects real-linear actions without a complex matrix representation.
+- Hermitian Lanczos uses real coefficients, and Lanczos and exponential action recognize
+  exact breakdown at zero tolerance. Self-adjointness checks account for coordinate
+  projections and the scale of the operator.
+- Space and mapping equality distinguish numerically different coefficients used in
+  compiled functions. Element application checks the operator's domain geometry.
+- Stacks preserve their base scalar field, membership constraints and coordinate
+  projection. Coordinate L1 proximal steps respect per-copy and per-leaf weights.
+- Block and batched zero maps preserve nested product endpoints. Eager vectorization
+  preserves tree layouts and checks the mapped axis length on every input.
+- Coordinate p-norm values and gradients rescale finite inputs before raising them to powers.
+- Rule lookup for `+`, `*`, `@` and `prox` picks the rule most specific on both operands;
+  two incomparable candidates raise `TypeError` instead of the left operand winning.
+- Scaling a low-rank element by a real scalar with a complex dtype keeps its weights real.
+- `cg` solves for a correction scaled by the largest coordinate of the initial residual, so
+  right-hand sides near the underflow or overflow limits and warm starts stay finite.
+- `expm_multiply` stops on and reports its indicator for `t A`, so it no longer depends on
+  how the time is split between `t` and `A`.
+- All five solvers reject negative or non-finite tolerances, non-integer iteration counts and,
+  from `standard` checks on eager coordinate spaces, NaN or infinite data.
+- Every solver runs under `torch.compile(fullgraph=True)` and `jax.jit` on dense, weighted,
+  complex, Hermitian and tree spaces. Torch uses native `while_loop` and `cond` while compiling.
 - CuPy: `assparse` accepts SciPy sparse input; it is copied to the device as a
   `cupyx.scipy.sparse` matrix instead of failing in `cupy.asarray`.
 - CuPy: `vectorize(..., excluded=...)` uses the portable loop, since

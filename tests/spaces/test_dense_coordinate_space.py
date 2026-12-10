@@ -42,6 +42,7 @@ class TestConstruction:
         assert not hasattr(space, "spectrum")
 
     @pytest.mark.parametrize("shape", [(3,), (2, 3), (1, 1, 4)])
+    @pytest.mark.covers("DenseCoordinateSpace")
     def test_shape_preserved_after_construction(self, numpy_ctx, shape):
         assert sc.DenseCoordinateSpace(shape, numpy_ctx).shape == shape
 
@@ -100,22 +101,26 @@ class TestLocalChecks:
 # zeros / add / scale / inner
 # ===========================================================================
 class TestVectorOperations:
+    @pytest.mark.covers("DenseCoordinateSpace.zeros")
     def test_zeros_is_zero_array(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         z = space.zeros()
         np.testing.assert_allclose(to_numpy(z), np.zeros((2, 3)))
 
+    @pytest.mark.covers("DenseCoordinateSpace.add")
     def test_add_is_elementwise(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, 3.0])
         y = numpy_ctx.asarray([4.0, 5.0, 6.0])
         np.testing.assert_allclose(space.add(x, y), [5.0, 7.0, 9.0])
 
+    @pytest.mark.covers("DenseCoordinateSpace.scale")
     def test_scale_is_elementwise(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, 3.0])
         np.testing.assert_allclose(space.scale(2.0, x), [2.0, 4.0, 6.0])
 
+    @pytest.mark.covers("DenseCoordinateSpace.inner")
     def test_inner_euclidean_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, 3.0])
@@ -127,6 +132,7 @@ class TestVectorOperations:
 # Batched variants
 # ===========================================================================
 class TestBatched:
+    @pytest.mark.covers("DenseCoordinateSpace.add_batch")
     def test_add_batch(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         xs = numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
@@ -134,6 +140,7 @@ class TestBatched:
         out = space.add_batch(xs, ys)
         np.testing.assert_allclose(out, np.asarray([[11, 22, 33], [44, 55, 66]]))
 
+    @pytest.mark.covers("DenseCoordinateSpace.scale_batch")
     def test_scale_batch(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         xs = numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
@@ -156,6 +163,7 @@ class TestConvert:
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         assert space.convert(numpy_ctx) is space
 
+    @pytest.mark.covers("DenseCoordinateSpace.convert")
     def test_convert_dtype_change(self, numpy_ctx, numpy_f32_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         out = space.convert(numpy_f32_ctx)
@@ -187,3 +195,14 @@ class TestConvert:
         out = space.convert(dst)
         assert out.ctx == dst
         assert out.shape == space.shape
+
+
+@pytest.mark.regression("empty-dense-batch")
+@pytest.mark.covers("DenseCoordinateSpace.flatten_batch", "DenseCoordinateSpace.unflatten_batch")
+def test_empty_matrix_batch_preserves_coordinate_width(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2, 2), numpy_ctx)
+    for n in (0, 3):
+        matrices = np.arange(n * 4, dtype=float).reshape(n, 2, 2)
+        rows = np.arange(n * 4, dtype=float).reshape(n, 4)
+        np.testing.assert_array_equal(X.flatten_batch(matrices), rows)
+        np.testing.assert_array_equal(X.unflatten_batch(rows), matrices)

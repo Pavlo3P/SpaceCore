@@ -180,3 +180,13 @@ class TestConvert:
         np.testing.assert_allclose(
             to_numpy(g.value(x)), to_numpy(f.value(numpy_f32_ctx.asarray([3.0, 4.0, -1.0])))
         )
+
+
+@pytest.mark.regression("tree-batch-value-check")
+@pytest.mark.covers("InnerProductFunctional.vvalue")
+def test_dictionary_batch_values_follow_sample_count(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
+    xs = {key: np.stack([v, -v, 2 * v]) for key, v in x.items()}
+    np.testing.assert_array_equal(sc.InnerProductFunctional(x, T).vvalue(xs), [30., -30., 60.])

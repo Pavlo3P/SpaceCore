@@ -249,3 +249,26 @@ class TestConvert:
         H = sc.HermitianSpace(2, ctx=sc.Context(sc.NumpyOps(), dtype=dt))
         K = H.convert(sc.Context(sc.JaxOps(), dtype=dt))
         assert K.ctx.ops.family == "jax"
+
+
+@pytest.mark.regression("torch-psd-projection")
+@pytest.mark.covers("HermitianSpace.psd_proj")
+def test_torch_complex_psd_projection():
+    torch = pytest.importorskip("torch")
+    H = sc.HermitianSpace(2, ctx=sc.Context(sc.TorchOps(), torch.complex128))
+    matrix = H.ctx.asarray([[0, 1j], [-1j, 0]])
+    projected = H.psd_proj(matrix)
+    torch.testing.assert_close(projected, (H.unit() + matrix) / 2)
+
+
+@pytest.mark.regression("hermitian-batching")
+@pytest.mark.covers("HermitianSpace.unflatten_batch", "DenseLinOp.vapply")
+def test_dense_coordinate_batch_projects_each_hermitian_member(numpy_complex_ctx):
+    ctx = numpy_complex_ctx
+    X = sc.DenseCoordinateSpace((2, 2), ctx)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    P = sc.DenseLinOp(ctx.asarray(np.eye(4).reshape((2, 2) * 2)), X, H)
+    x = ctx.asarray([[[0, 1], [0, 0]], [[2j, -3j], [1, 4]]])
+    expected = (x + x.conj().swapaxes(-1, -2)) / 2
+    np.testing.assert_allclose(P.vapply(x), expected)
+    np.testing.assert_allclose(H.unflatten_batch(x.reshape(2, 4)), expected)

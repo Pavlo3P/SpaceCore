@@ -98,3 +98,81 @@ def test_jit_sees_through_elements():
     y = jax.jit(lambda u, v: (u + v) * 2.0)(sc.DenseElement(S, a), sc.DenseElement(S, a))
     assert isinstance(y, sc.DenseElement)
     np.testing.assert_allclose(np.asarray(y.array), 4.0 * np.asarray(a), rtol=1e-6)
+
+
+@pytest.mark.parametrize("shape", [(3,), (2, 3, 1)])
+@pytest.mark.regression("lowrank-validation")
+def test_low_rank_requires_one_matrix(H, shape):
+    with pytest.raises(sc.SpaceValidationError, match="Factors"):
+        sc.LowRankElement(H, np.ones(shape), np.ones(1))
+
+
+@pytest.mark.regression("lowrank-validation")
+def test_low_rank_respects_real_storage():
+    R = sc.HermitianSpace(2, ctx=sc.Context(sc.NumpyOps(), np.float64))
+    with pytest.raises(sc.SpaceValidationError):
+        sc.LowRankElement(R, np.array([[1.], [1j]]), np.ones(1))
+
+
+@pytest.mark.regression("element-domain-geometry")
+def test_operator_rejects_element_from_different_geometry():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    Y = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([1., 2.])))
+    with pytest.raises(sc.SpaceValidationError, match="domain"):
+        sc.IdentityLinOp(X) @ sc.DenseElement(Y, Y.zeros())
+
+
+@pytest.mark.regression("lowrank-real-scalar")
+@pytest.mark.covers("LowRankElement.__rmul__")
+def test_lowrank_scaling_by_complex_typed_real_scalar_keeps_real_weights():
+    """Regression `lowrank-real-scalar`: (2+0j) * x must stay a valid low-rank element."""
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), np.ones(1))
+    y = (2 + 0j) * x
+    assert not np.iscomplexobj(y.d)
+    sc.LowRankElement(H, y.U, y.d)  # reconstructs: the factors are still valid
+    np.testing.assert_allclose(y.densify(), 2 * x.densify())
+
+
+def test_lowrank_unchecked_complex_scaling_is_not_coerced():
+    """At check_level='none' an inadmissible (1+2j) is not silently turned into a real weight."""
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    H = sc.HermitianSpace(2, ctx=ctx, check_level="none")
+    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), np.ones(1))
+    assert ((1 + 2j) * x).d[0] == 1 + 2j
+
+
+def test_lowrank_traced_complex_scaling_is_not_coerced():
+    """Under jax.jit the scalar is not provably real, so its imaginary part is kept."""
+    jax = pytest.importorskip("jax")
+    import numpy as np
+    import spacecore as sc
+
+    cdtype = np.complex128 if jax.config.read("jax_enable_x64") else np.complex64
+    ctx = sc.Context(sc.JaxOps(), cdtype)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), jax.numpy.asarray([1.0]))
+    d = jax.jit(lambda s: (s * x).d)(jax.numpy.asarray(1 + 2j))
+    assert complex(d[0]) == 1 + 2j
+
+
+@pytest.mark.regression("lowrank-validation")
+@pytest.mark.covers("LowRankElement")
+@pytest.mark.parametrize("foreign_factor", ["U", "d"])
+def test_low_rank_rejects_a_factor_from_another_backend(H, foreign_factor):
+    torch = pytest.importorskip("torch")
+    U, d = np.ones((H.n, 1), dtype=complex), np.ones(1)
+    if foreign_factor == "U":
+        U = torch.as_tensor(U)
+    else:
+        d = torch.as_tensor(d)
+    with pytest.raises(sc.SpaceValidationError, match="dense"):
+        sc.LowRankElement(H, U, d)

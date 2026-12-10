@@ -284,7 +284,11 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if not cast(Any, self.domain).is_euclidean:  # dom == cod, so cod is too
             return _metric_is_hermitian_by_basis(self)
         try:
-            return bool(self.ops.allclose_sparse(self.A, self._AH))
+            if self.ops.allclose_sparse(self.A, self._AH, atol=0):
+                return True
+            if self.domain._projects_coordinates:
+                return _metric_is_hermitian_by_basis(self)
+            return False
         except Exception:
             return None
 
@@ -295,7 +299,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             return False
         # Tier 3: sparse values. Note: allclose_sparse has no equal_nan, so a
         # structural NaN compares unequal to itself (rare for sparse storage).
-        return bool(self.ops.allclose_sparse(self.A, other.A))
+        return bool(self.ops.allclose_sparse(self.A, other.A, rtol=0, atol=0))
 
     def _repr_body(self) -> str:
         """Lead with the arrow; add the (cheap) stored non-zero count when known."""

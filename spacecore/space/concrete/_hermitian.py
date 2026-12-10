@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Tuple, Callable, cast
+from typing import Tuple, Callable
 
 from ..checks import HermitianCheck, SquareMatrixCheck
 from ..base import EuclideanJordanAlgebraSpace, StarSpace
@@ -41,6 +41,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     _fields = ("n", "atol", "rtol", "enforce_herm", "ctx")
 
     declared_scalar_field = "real"
+    _projects_coordinates = True
 
     def __init__(
         self,
@@ -142,6 +143,9 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         X = vv.reshape(self.shape)
         return self.symmetrize(X)
 
+    def _unflatten_batch_core(self, vs: DenseArray) -> DenseArray:
+        return self.symmetrize(super()._unflatten_batch_core(vs))
+
     @checked_method(in_space="self")
     def psd_proj(self, x: DenseArray) -> DenseArray:
         """Project onto the PSD cone in Frobenius norm by clipping negative eigenvalues.
@@ -151,7 +155,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         nonnegative diagonal entries are ``max(lambda_i, 0)``.
         """
         evals, evecs = self._spectral_decompose_core(x)
-        evals = self.ops.maximum(evals, cast(Any, 0.0))
+        evals = self.ops.maximum(evals, self.ops.zeros_like(evals))
         return self.eig_to_dense(evals, evecs)
 
     def eig_to_dense(self, evals: DenseArray, evecs: DenseArray) -> DenseArray:

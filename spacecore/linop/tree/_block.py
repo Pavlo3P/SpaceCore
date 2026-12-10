@@ -177,10 +177,14 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         """Build a tuple-structured block-diagonal operator."""
         return cls(tuple(parts))
 
+def _single_endpoint(container: Any) -> bool:
+    return type(container) in (list, tuple) and len(container) == 1
+
+
 def _endpoint(container: Any, spaces: tuple[Any, ...], ctx: Any) -> Any:
     """Return the endpoint space for a row or column container of blocks."""
     # A plain one-element list or tuple is a single space; any other container is a tree.
-    if type(container) in (list, tuple) and len(spaces) == 1:
+    if _single_endpoint(container):
         return spaces[0]
     return TreeSpace(_container_def(container), spaces, ctx=ctx)
 
@@ -190,18 +194,18 @@ def _container_def(container: Any) -> Any:
     return optree.tree_structure(container, is_leaf=lambda node: node is not container)
 
 
-def _split(space: Any, x: Any) -> tuple[Any, ...]:
+def _split(space: Any, x: Any, single: bool) -> tuple[Any, ...]:
     """Return the components of ``x``: the tree leaves, or ``(x,)`` for a single space."""
-    return space._components(x) if isinstance(space, TreeSpace) else (x,)
+    return (x,) if single else space._components(x)
 
 
-def _join(space: Any, parts: tuple[Any, ...]) -> Any:
+def _join(space: Any, parts: tuple[Any, ...], single: bool) -> Any:
     """Inverse of :func:`_split`."""
-    return space._from_components(parts) if isinstance(space, TreeSpace) else parts[0]
+    return parts[0] if single else space._from_components(parts)
 
 
-def _leaf_spaces(space: Any) -> tuple[Any, ...]:
-    return space.leaf_spaces if isinstance(space, TreeSpace) else (space,)
+def _leaf_spaces(space: Any, single: bool) -> tuple[Any, ...]:
+    return (space,) if single else space.leaf_spaces
 
 
 class BlockMatrixLinOp(TreeLinOp[Any, Any]):
@@ -279,6 +283,8 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
         ctx = flat_blocks[0].ctx
         dom = _endpoint(rows[0], tuple(block.domain for block in normalized_rows[0]), ctx)
         cod = _endpoint(block_rows, tuple(row[0].codomain for row in normalized_rows), ctx)
+        self._single_domain = _single_endpoint(rows[0])
+        self._single_codomain = _single_endpoint(block_rows)
         self._row_def = _container_def(block_rows)
         self._column_def = _container_def(rows[0])
         self._row_count = len(normalized_rows)
@@ -291,7 +297,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def _check_layout(self) -> None:
         """Check the row and column incidence against inferred endpoint leaves."""
-        dom_leaves, cod_leaves = _leaf_spaces(self.dom), _leaf_spaces(self.cod)
+        dom_leaves, cod_leaves = _leaf_spaces(self.dom, self._single_domain), _leaf_spaces(self.cod, self._single_codomain)
         if len(dom_leaves) != self._column_count or len(cod_leaves) != self._row_count:
             raise ValueError("BlockMatrixLinOp inferred endpoint arity mismatch.")
         for row in range(self._row_count):
@@ -304,48 +310,48 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def _apply_core(self, x: Any) -> Any:
         # y_i = sum_j A_ij x_j, row by row.
-        x_parts = _split(self.dom, x)
+        x_parts = _split(self.dom, x, self._single_domain)
         y_parts = tuple(
             _sum_values(codomain, tuple(
                 self._apply_parts[row * self._column_count + column](x_parts[column])
                 for column in range(self._column_count)
             ), batched=False)
-            for row, codomain in enumerate(_leaf_spaces(self.cod))
+            for row, codomain in enumerate(_leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts)
+        return _join(self.cod, y_parts, self._single_codomain)
 
     def _rapply_core(self, y: Any) -> Any:
         # x_j = sum_i A_ij* y_i, column by column.
-        y_parts = _split(self.cod, y)
+        y_parts = _split(self.cod, y, self._single_codomain)
         x_parts = tuple(
             _sum_values(domain, tuple(
                 self._rapply_parts[row * self._column_count + column](y_parts[row])
                 for row in range(self._row_count)
             ), batched=False)
-            for column, domain in enumerate(_leaf_spaces(self.dom))
+            for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts)
+        return _join(self.dom, x_parts, self._single_domain)
 
     def _vapply_core(self, x: Any) -> Any:
-        x_parts = _split(self.dom, x)
+        x_parts = _split(self.dom, x, self._single_domain)
         y_parts = tuple(
             _sum_values(codomain, tuple(
                 block._vapply_core(x_part) for block, x_part in zip(row, x_parts)
             ), batched=True)
-            for row, codomain in zip(self.block_rows, _leaf_spaces(self.cod))
+            for row, codomain in zip(self.block_rows, _leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts)
+        return _join(self.cod, y_parts, self._single_codomain)
 
     def _rvapply_core(self, y: Any) -> Any:
-        y_parts = _split(self.cod, y)
+        y_parts = _split(self.cod, y, self._single_codomain)
         x_parts = tuple(
             _sum_values(domain, tuple(
                 self.block_rows[row][column]._rvapply_core(y_parts[row])
                 for row in range(self._row_count)
             ), batched=True)
-            for column, domain in enumerate(_leaf_spaces(self.dom))
+            for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts)
+        return _join(self.dom, x_parts, self._single_domain)
 
     def is_hermitian(self) -> bool | None:
         """Return ``True`` when the block layout is square, ``A_ij# == A_ji`` and every diagonal block is self-adjoint."""

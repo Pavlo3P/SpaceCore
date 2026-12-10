@@ -33,9 +33,10 @@ def _check_scalar_shape(values: Any, shape: tuple[int, ...]) -> None:
 
 def _leading_batch_size(space: Any, xs: Any) -> int:
     """Return the leading batch size for dense-array batches."""
-    # Tuple batches take the size of their first component.
-    if isinstance(xs, tuple) and xs:
-        return _leading_batch_size(getattr(space, "spaces", (space,))[0], xs[0])
+    from .space import TreeSpace
+
+    if isinstance(space, TreeSpace):
+        return _leading_batch_size(space.leaf_spaces[0], space._components(xs)[0])
     shape = tuple(getattr(xs, "shape", ()))
     return int(shape[0]) if shape else 0
 

@@ -184,6 +184,10 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if not (domain.is_euclidean or isinstance(getattr(domain, "geometry", None), WeightedInnerProduct)):
             return _metric_is_hermitian_by_basis(self)
         try:
-            return bool(self.ops.allclose(self.diagonal, self._diag_adjoint))
+            if self.ops.allclose(self.diagonal, self._diag_adjoint, atol=0):
+                return True
+            if self.domain._projects_coordinates:
+                return _metric_is_hermitian_by_basis(self)
+            return False
         except Exception:
             return None

@@ -153,3 +153,30 @@ class TestValidation:
         other_space = sc.DenseCoordinateSpace((1,), numpy_ctx, check_level="cheap")
         with pytest.raises(ValueError, match="check policy"):
             sc.BlockMatrixLinOp(((rows[0][0], sc.IdentityLinOp(other_space)),))
+
+
+@pytest.mark.regression("block-tree-endpoints")
+@pytest.mark.covers(
+    "BlockMatrixLinOp.stack",
+    "BlockMatrixLinOp.apply",
+    "BlockMatrixLinOp.vapply",
+    "BlockMatrixLinOp.H",
+)
+def test_blocks_act_on_tree_valued_arguments(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
+    identity = sc.IdentityLinOp(T)
+    A = sc.BlockMatrixLinOp.stack((identity, 2 * identity))
+    x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
+    xs = {key: np.stack([v, -v]) for key, v in x.items()}
+    for arg, forward, adjoint in [(x, A.apply, A.H.apply), (xs, A.vapply, A.H.vapply)]:
+        y = forward(arg)
+        normal = adjoint(y)
+        for key in x:
+            np.testing.assert_allclose(y[0][key], arg[key])
+            np.testing.assert_allclose(y[1][key], 2 * arg[key])
+            np.testing.assert_allclose(normal[key], 5 * arg[key])
+    zero = (0 * identity).vapply(xs)
+    assert zero.keys() == xs.keys()
+    for key in xs:
+        np.testing.assert_array_equal(zero[key], np.zeros_like(xs[key]))

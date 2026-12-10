@@ -122,9 +122,10 @@ def test_rule_specificity_and_missing_native_initialization():
         sc.cg(K.H @ K, N.zeros())
 
 
-def test_jit_dynamic_steps_and_indicator_pytree():
+@pytest.mark.parametrize("level", ["none", pytest.param("standard", marks=pytest.mark.regression("jax-prox-step"))])
+def test_jit_dynamic_steps_and_indicator_pytree(level):
     jax = pytest.importorskip("jax")
-    X = space("jax", level="none")
+    X = space("jax", level=level)
     f = 1.3 * sc.L1NormFunctional(X)
     g = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
     x = X.ctx.asarray([-2., .1, 3.])
@@ -173,3 +174,29 @@ def test_checked_array_steps_and_missing_membership():
     np.testing.assert_allclose(indicator.prox(X.zeros(), 1.), X.zeros())
     with pytest.raises(sc.CapabilityError, match="membership"):
         indicator(X.zeros())
+
+
+@pytest.mark.regression("stacked-weighted-prox")
+@pytest.mark.covers("LpNormFunctional.prox")
+def test_stacked_l1_prox_uses_per_copy_weights():
+    X = space()
+    S = X.stacked(2)
+    x = np.array([[1., -2., 3.], [-1., 0., 2.]])
+    expected = np.sign(x) * np.maximum(np.abs(x) - 1. / np.array([2., 5., 3.]), 0.)
+    np.testing.assert_allclose(sc.L1NormFunctional(S).prox(x, 1.), expected)
+
+
+@pytest.mark.regression("tree-coordinate-norm")
+@pytest.mark.covers("LpNormFunctional.__call__", "LpNormFunctional.grad", "LpNormFunctional.vvalue")
+def test_tree_norm_gradient_and_prox_match_flat_coordinates():
+    X = space()
+    T = sc.TreeSpace({"pair": (0, 0)}, (X, X))
+    x = {"pair": (np.array([1., 2., -3.]), np.array([-1., 3., 4.]))}
+    f = sc.L1NormFunctional(T)
+    coords = T.flatten(x)
+    w = np.tile([2., 5., 3.], 2)
+    np.testing.assert_allclose(f(x), np.linalg.norm(coords, ord=1))
+    np.testing.assert_allclose(T.flatten(f.grad(x)), np.sign(coords) / w)
+    np.testing.assert_allclose(T.flatten(f.prox(x, .5)), np.sign(coords) * (np.abs(coords) - .5 / w))
+    xs = {"pair": tuple(np.stack([v, -2*v]) for v in x["pair"])}
+    np.testing.assert_allclose(f.vvalue(xs), f(x) * np.array([1., 2.]))

@@ -132,8 +132,8 @@ class Functional(Mapping, Generic[Domain]):
         sums and linear pullbacks do not acquire a prox automatically.
 
         Prox rules assert a proper, lower-semicontinuous convex real objective
-        (also on complex spaces, using the real inner product). At check level
-        ``"none"``, traced steps must be finite and positive; their values are
+        (also on complex spaces, using the real inner product). At effective check level
+        ``"none"`` (the default while tracing), traced steps must be finite and positive; their values are
         the caller's responsibility. Concrete invalid Python steps still raise.
         """
         from ._prox import apply_prox
@@ -237,7 +237,7 @@ class Functional(Mapping, Generic[Domain]):
     def _vmap_vvalue(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element value over the leading axis.
         _warn_vmap_fallback_once(self, "vvalue", _leading_batch_size(self.domain, xs))
-        return self.ops.vmap(self.value, in_axes=0, out_axes=0)(xs)
+        return self.ops.vmap(self._value_core, in_axes=0, out_axes=0)(xs)
 
     def _vgrad_core(self, xs: Any) -> Any:
         """Check-free batched-gradient core."""

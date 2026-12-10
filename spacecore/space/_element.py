@@ -166,21 +166,32 @@ class LowRankElement(Element):
         # U diag(d) U* only means a member of a Hermitian space.
         if not isinstance(space, HermitianSpace):
             raise SpaceValidationError(f"LowRankElement needs a HermitianSpace, got {space!r}.")
-        if space.check_level == "none":
+        if not space._checks_at_least("cheap"):
             return
         # Cheap checks: factor shapes fit, and d is real.
-        if self.U.shape[-2] != space.n or tuple(self.d.shape) != tuple(self.U.shape[-1:]):
+        if not ops.is_dense(self.U) or not ops.is_dense(self.d):
+            raise SpaceValidationError(f"LowRankElement factors must be dense {ops.family} arrays.")
+        if (len(self.U.shape) != 2 or self.U.shape[0] != space.n
+                or tuple(self.d.shape) != (self.U.shape[1],)):
             raise SpaceValidationError(
                 f"Factors U{tuple(self.U.shape)}, d{tuple(self.d.shape)} do not fit {space!r}."
             )
+        if space.field == "real" and ops.is_complex_dtype(ops.get_dtype(self.U)):
+            raise SpaceValidationError("LowRankElement needs real factors U in a real matrix space.")
         if ops.is_complex_dtype(ops.get_dtype(self.d)):
             raise SpaceValidationError("LowRankElement weights d must be real.")
         # Real d makes U diag(d) U* Hermitian by construction; strict still checks the matrix.
-        if space.check_level == "strict":
+        if space._checks_at_least("strict"):
             self.densify()
 
     def _scale(self, s: Any) -> Element:
-        return LowRankElement._make(self.space, self.U, s * self.d)
+        d, ops = s * self.d, self.ops
+        # Only a concrete multiplier the scalar check has seen is proven real; drop the
+        # zero imaginary part of its complex dtype. Unchecked or traced ones are not coerced.
+        if (self.space._checks_at_least("cheap") and not ops.is_tracing()
+                and ops.is_complex_dtype(ops.get_dtype(d))):
+            d = ops.real(d)
+        return LowRankElement._make(self.space, self.U, d)
 
 
 def _same_space(a: Element, b: Element) -> None:

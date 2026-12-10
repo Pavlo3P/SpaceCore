@@ -383,3 +383,31 @@ def test_capability_guard_rejects_a_base_without_the_capability():
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     with pytest.raises(TypeError, match="requires base to be a EuclideanJordanAlgebraSpace"):
         _StackedEuclideanJordanAlgebraSpace(sc.DenseVectorSpace((2,), ctx=ctx), 3)
+
+
+@pytest.mark.regression("product-hermitian-field")
+@pytest.mark.covers(
+    "StackedSpace.check_member",
+    "StackedSpace.scale",
+    "StackedSpace.unflatten",
+    "StackedSpace.unflatten_batch",
+)
+def test_stack_hermitian_membership_and_batch_projection(numpy_complex_ctx):
+    H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
+    S = H.stacked(2)
+    matrices = np.array([[[1, 2j], [0, 3]], [[4j, 1], [2, 0]]])
+    projected = (matrices + matrices.conj().swapaxes(-2, -1)) / 2
+    with pytest.raises(sc.SpaceValidationError):
+        S.check_member(matrices)
+    with pytest.raises(sc.SpaceValidationError):
+        S.scale(1j, projected)
+    np.testing.assert_allclose(S.unflatten(matrices.ravel()), projected)
+    np.testing.assert_allclose(S.unflatten_batch(matrices.reshape(1, -1)), projected[None])
+
+
+@pytest.mark.regression("product-hermitian-field")
+@pytest.mark.covers("StackedSpace.scalar_field", "TreeSpace.scalar_field")
+def test_products_inherit_the_real_scalar_field_of_hermitian_leaves(numpy_complex_ctx):
+    H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
+    assert H.stacked(2).scalar_field == "real"
+    assert sc.TreeSpace.from_leaf_spaces([H]).scalar_field == "real"

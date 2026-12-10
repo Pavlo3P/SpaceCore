@@ -62,3 +62,31 @@ def test_new_family_plugs_in_by_registering_rules():
     assert (a - b).v == 3.0 and (-a).v == -5.0 and sum([a, b]).v == 7.0
     with pytest.raises(TypeError):
         a * 2.0  # only scalar-on-the-left was registered
+
+
+def test_rule_lookup_is_most_specific_on_both_operands():
+    """A rule for a subclass on one side must not shadow a rule for a subclass on the other."""
+    from spacecore.mapping._base import _RULES, _find_rule, _resolve
+
+    class L: ...
+    class L2(L): ...
+    class R: ...
+    class R2(R): ...
+
+    a, b = L2(), R2()
+    added = [("matmul", L, R), ("matmul", L2, R), ("matmul", L, R2), ("matmul", L2, R2)]
+    try:
+        register("matmul", L, R, lambda *_: "generic")
+        assert _find_rule("matmul", a, b)() == "generic"  # fallback
+        register("matmul", L2, R, lambda *_: "left")
+        register("matmul", L, R2, lambda *_: "right")
+        with pytest.raises(TypeError, match="Ambiguous"):  # crossed specializations
+            _find_rule("matmul", a, b)
+        register("matmul", L2, R2, lambda *_: "both")
+        assert _find_rule("matmul", a, b)() == "both"  # the intersection resolves it
+        assert _find_rule("matmul", a, R())() == "left"
+        assert _find_rule("matmul", L(), b)() == "right"
+    finally:
+        for key in added:
+            _RULES.pop(key, None)
+        _resolve.cache_clear()

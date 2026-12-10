@@ -8,7 +8,8 @@ from ..mapping import (
     Scalar, ScaledNode, SumNode, ZeroNode, make_scaled_of, make_sum_of, register,
     same_space_for_algebra as _same_space_for_algebra,
 )
-from ..space import DenseElement, Element
+from ..space import DenseElement, Element, TreeSpace
+from ..space.checks import SpaceValidationError
 from .._checks import CheckLevel, minimum_check_level
 from .._checks import checked_method
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE
@@ -34,9 +35,8 @@ def _compose_chain(op: Any) -> tuple:
 def _leading_shape(space: Any, value: Any) -> tuple[int, ...]:
     """Infer the leading batch dimensions of ``value`` relative to ``space``."""
     # Product spaces: batch shape of the first component. Else strip the trailing space shape.
-    parts = getattr(space, "spaces", None)
-    if parts is not None and isinstance(value, tuple) and value:
-        return _leading_shape(parts[0], value[0])
+    if isinstance(space, TreeSpace):
+        return _leading_shape(space.leaf_spaces[0], space._components(value)[0])
     shape = tuple(getattr(value, "shape", ()))
     base = tuple(space.shape)
     return shape if not base else shape[: len(shape) - len(base)]
@@ -45,9 +45,8 @@ def _leading_shape(space: Any, value: Any) -> tuple[int, ...]:
 def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
     """Return a batched zero element of ``space`` with leading shape ``leading``."""
     # Product spaces get a tuple of per-component zero batches.
-    parts = getattr(space, "spaces", None)
-    if parts is not None:
-        return tuple(_batched_zeros(part, leading) for part in parts)
+    if isinstance(space, TreeSpace):
+        return space.unflatten_tree([_batched_zeros(part, leading) for part in space.leaf_spaces])
     return space.ops.zeros(leading + tuple(space.shape), dtype=space.dtype)
 
 
@@ -403,7 +402,9 @@ class ComposedLinOp(LinOp[Domain, Codomain]):
         # Two dense factors multiply into one matrix; otherwise stay lazy.
         left = self.left.fuse(materialize=materialize)
         right = self.right.fuse(materialize=materialize)
-        if isinstance(left, DenseLinOp) and isinstance(right, DenseLinOp):
+        # A raw matrix product omits flatten(unflatten(.)) in the middle.
+        if (isinstance(left, DenseLinOp) and isinstance(right, DenseLinOp)
+                and not right.codomain._projects_coordinates):
             ops = self.ops
             matrix = ops.matmul(left.to_matrix(), right.to_matrix())
             tensor = ops.reshape(
@@ -502,4 +503,12 @@ register("add", LinOp, LinOp, lambda a, b: make_sum((a, b)))
 register("mul", Scalar, LinOp, make_scaled)
 register("mul", LinOp, Scalar, lambda op, s: make_scaled(s, op))
 register("matmul", LinOp, LinOp, make_composed)
-register("matmul", LinOp, Element, lambda A, x: DenseElement._make(A.codomain, A.apply(x.densify())))
+
+
+def _apply_element(A: LinOp, x: Element) -> DenseElement:
+    if x.space is not A.domain and x.space != A.domain:
+        raise SpaceValidationError("The element's space must match the operator domain.")
+    return DenseElement._make(A.codomain, A.apply(x.densify()))
+
+
+register("matmul", LinOp, Element, _apply_element)

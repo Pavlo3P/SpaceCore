@@ -490,3 +490,15 @@ class TestJaxPytree:
         flat, treedef = jax.tree_util.tree_flatten(tree)
         rebuilt = jax.tree_util.tree_unflatten(treedef, flat)
         assert rebuilt == tree
+
+
+@pytest.mark.regression("nested-tree-round-trip")
+@pytest.mark.covers("TreeSpace.flatten_tree", "TreeSpace.unflatten_tree")
+def test_nested_dictionary_is_one_declared_component(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    inner = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    outer = sc.TreeSpace.from_leaf_spaces([inner])
+    component = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
+    expected = (component,)
+    np.testing.assert_equal(outer.unflatten_tree((component,)), expected)
+    np.testing.assert_equal(outer.flatten_tree(expected), (component,))
