@@ -81,6 +81,10 @@ where = ["."]
 include = ["spacecore*"]
 
 [tool.pytest.ini_options]
+markers = [
+  "covers(*names): public API targets independently asserted by this unit test",
+  "regression(slug): reproduces a named defect in its owning unit suite",
+]
 addopts = [
   "--doctest-modules",
   "--ignore=tests/typing",
