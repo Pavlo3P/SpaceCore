@@ -275,3 +275,19 @@ def test_dense_coordinate_batch_projects_each_hermitian_member(numpy_complex_ctx
     expected = (x + x.conj().swapaxes(-1, -2)) / 2
     np.testing.assert_allclose(P.vapply(x), expected)
     np.testing.assert_allclose(H.unflatten_batch(x.reshape(2, 4)), expected)
+
+
+@pytest.mark.regression("hermitian-default-tolerance-rejects-rounding")
+def test_default_tolerance_accepts_computed_hermitian_products():
+    # K R K^H is Hermitian in exact arithmetic; its rounding asymmetry must not be rejected,
+    # while an explicit zero tolerance stays exact and a non-Hermitian matrix is still rejected.
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    rng = np.random.default_rng(1)
+    K = rng.standard_normal((4, 4)) + 1j * rng.standard_normal((4, 4))
+    product = K @ (K + K.conj().T) @ K.conj().T
+    sc.HermitianSpace(4, ctx=ctx).check_member(ctx.asarray(product))
+    with pytest.raises(sc.SpaceValidationError):
+        sc.HermitianSpace(4, ctx=ctx).check_member(ctx.asarray(K))
+    if np.max(np.abs(product - product.conj().T)) > 0:
+        with pytest.raises(sc.SpaceValidationError):
+            sc.HermitianSpace(4, atol=0.0, rtol=0.0, ctx=ctx).check_member(ctx.asarray(product))

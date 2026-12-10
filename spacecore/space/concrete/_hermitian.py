@@ -23,10 +23,9 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     ----------
     n : int
         Matrix dimension.
-    atol : float, optional
-        Absolute tolerance of the Hermitian check.
-    rtol : float, optional
-        Relative tolerance of the Hermitian check.
+    atol, rtol : float, optional
+        Tolerances of the Hermitian check. When omitted, both are ``sqrt(eps)`` of the
+        real dtype, so computed Hermitian matrices (``K R K^H``) pass despite rounding.
     enforce_herm : bool, optional
         Whether membership checks Hermitian structure at all.
     ctx : Context, str, or None, optional
@@ -46,8 +45,8 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     def __init__(
         self,
         n: int,
-        atol: float = 0.0,
-        rtol: float = 0.0,
+        atol: float | None = None,
+        rtol: float | None = None,
         enforce_herm: bool = True,
         ctx: Context | str | None = None,
         check_level: CheckLevel | None = None,
@@ -80,12 +79,15 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
 
     def _local_checks(self):
         """Return membership checks local to Hermitian spaces."""
-        # Membership: square, and Hermitian within the tolerances.
+        # Membership: square, and Hermitian within the tolerances. The default is sqrt(eps):
+        # exact zero rejected every computed Hermitian product over its rounding error.
+        ops = self.ops
+        default = float(ops.xp.finfo(ops.sanitize_dtype(ops.real_dtype(self.dtype))).eps) ** 0.5
         return (
             SquareMatrixCheck(),
             HermitianCheck(
-                atol=self.atol,
-                rtol=self.rtol,
+                atol=default if self.atol is None else self.atol,
+                rtol=default if self.rtol is None else self.rtol,
                 enforce=self.enforce_herm,
             ),
         )
