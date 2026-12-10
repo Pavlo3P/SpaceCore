@@ -26,6 +26,7 @@ def ops():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("NumpyOps")
 def test_numpy_ops_family_string(ops):
     assert ops.family == "numpy"
 

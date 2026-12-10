@@ -1,13 +1,12 @@
 8 · PDHG for a conic program
 ============================
 
-**Goal:** build a small linear program over the nonnegative orthant from
-SpaceCore spaces, a custom constraint operator and proximal functionals.
-Then solve it with a hand-written primal–dual hybrid gradient (PDHG) loop
-and certify the answer against ``scipy.optimize.linprog``.
+Solve a linear program over the nonnegative orthant with a primal-dual
+hybrid gradient (PDHG) loop. Build the moment operator and proximal
+functionals, then check the answer against ``scipy.optimize.linprog``.
 
-**Before you start:** read :doc:`02_linear_algebra` and :doc:`03_functionals`.
-Run the blocks in order in a fresh session; see :doc:`index` for setup.
+Start with :doc:`02_linear_algebra` and :doc:`03_functionals`. Follow
+:doc:`index` for setup and run the blocks in order in a fresh session.
 
 1 · The program and its spaces
 ------------------------------
@@ -22,9 +21,9 @@ has a cost :math:`c_i`; the mass must sum to one and have mean
    \quad\text{s.t.}\quad Ax=b,\quad x\in\mathcal{K}=\mathbb{R}^n_{\geq0},
    \qquad Ax=\Big(\sum_ix_i,\ \sum_it_ix_i\Big),\quad b=(1,\mu).
 
-This is a conic program with the orthant as cone: a linear program in
-standard form. The primal x lives in :math:`X=\mathbb{R}^n`, the
-multiplier y of the two equalities in :math:`Y=\mathbb{R}^2`.
+The orthant makes this a conic program in standard linear-programming form.
+The primal vector belongs to :math:`X=\mathbb{R}^n`. The two equality
+multipliers form a vector in :math:`Y=\mathbb{R}^2`.
 
 .. code:: python
 
@@ -47,10 +46,9 @@ multiplier y of the two equalities in :math:`Y=\mathbb{R}^2`.
     Y.check_member(b)
     assert grid[0] <= mu <= grid[-1]          # some x >= 0 has mean mu
 
-The last assertion guarantees feasibility: mass split between the end
-points 0 and 1 attains any mean in between. Both spaces carry the
-Euclidean inner product, so the orthant projection below is
-coordinatewise and the adjoint is the transpose.
+Splitting unit mass between the endpoints 0 and 1 gives every mean in that
+interval. Both spaces use the Euclidean inner product, so the orthant
+projection acts coordinatewise and the adjoint is the transpose.
 
 2 · The constraint operator from cores
 --------------------------------------
@@ -63,9 +61,8 @@ The adjoint of A follows from expanding the pairing:
    =\sum_ix_i(y_0+y_1t_i),
    \qquad A^\#y=y_0\mathbf1+y_1t.
 
-A subclass of ``sc.LinOp`` writes these two maps as check-free cores;
-the inherited ``apply``, ``rapply`` and ``A.H`` check their inputs and
-call them.
+Implement the two maps in the cores of an ``sc.LinOp`` subclass. The inherited
+``apply``, ``rapply`` and adjoint view ``A.H`` handle membership checks.
 
 .. code:: python
 
@@ -95,9 +92,9 @@ call them.
     A_dense = np.vstack([np.ones(n), grid])
     np.testing.assert_allclose(A.to_dense(), A_dense)
 
-The first assertion is the adjoint identity on random elements; the
-second compares the materialised operator with the 2 × n matrix written
-by hand. PDHG never uses ``A_dense``; ``linprog`` does in section 6.
+Test the adjoint on random vectors and compare the operator with the
+explicit 2 × n moment matrix. Section 6 passes ``A_dense`` to ``linprog``.
+PDHG uses only the operator.
 
 3 · Objective and constraints as proximal functionals
 -----------------------------------------------------
@@ -167,11 +164,11 @@ The singleton :math:`\{b\}` is not built in, so we write it as a ``Set``.
     np.testing.assert_allclose(F.conjugate_prox(w, sigma), Y.axpy(-sigma, b, w))
     assert F.value(b) == 0.0 and F.value(w) == np.inf
 
-The ``try`` block confirms that SpaceCore refuses the sum rather than
-guessing. The next three assertions are the optimality conditions of
-the shifted prox: :math:`z\geq0`, :math:`g=c+(z-v)/\tau\geq0` and
-:math:`z_ig_i=0`, i.e. :math:`-g\in N_{\mathcal{K}}(z)`. The last two
-check the Moreau formula and the indicator's values.
+The ``try`` block checks that the sum has no registered proximal rule.
+For the shifted prox, the conditions are :math:`z\geq0`,
+:math:`g=c+(z-v)/\tau\geq0` and :math:`z_ig_i=0`. Together they give
+:math:`-g\in N_{\mathcal{K}}(z)`. The remaining assertions check the
+Moreau formula and the values of the indicator.
 
 4 · Step sizes from the operator norm
 -------------------------------------
@@ -189,13 +186,14 @@ and Theorem 1). Since :math:`\|A\|^2` is the top eigenvalue of
     tau = sigma = 0.95 / float(np.sqrt(norm_sq))
     assert tau * sigma * norm_sq < 1
 
-``A.H @ A`` is a lazy composite of the custom operator and its adjoint;
-no 8 × 8 matrix is formed for the estimate.
+Power iteration applies ``A.H @ A`` as a composition, avoiding construction
+of the 8 × 8 normal matrix.
 
 5 · The PDHG loop
 -----------------
 
-One iteration reads
+Take the primal prox step, extrapolate from the new and old primal points,
+then update the multiplier at that extrapolated point.
 
 .. math::
 
@@ -243,17 +241,16 @@ infeasibility :math:`\|Ax-b\|`, dual infeasibility
 
 .. image:: 08_pdhg_conic_program_files/08_pdhg_conic_program_8_0.png
 
-Every primal iterate is nonnegative, because it leaves ``K.prox``; the
-equality constraints and dual feasibility hold only in the limit. The
-loop calls only space operations, the operator and its adjoint, and the
-two prox maps.
+``K.prox`` enforces nonnegativity at each primal step. The two equality
+constraints and dual feasibility are convergence conditions. The loop uses
+the space operations, the forward and adjoint operators, and both proximal
+maps.
 
 6 · Certify against linprog
 ---------------------------
 
-A small gap alone does not certify optimality; it must come with primal
-and dual feasibility. Assert all three, then compare with the HiGHS
-solver in ``linprog`` on the dense matrix.
+Check primal feasibility, dual feasibility and the gap together. Compare the
+result with HiGHS through ``linprog`` using the explicit matrix.
 
 .. code:: python
 
@@ -305,5 +302,5 @@ Check your understanding
   ``contains`` change in the set and ``F.conjugate_prox`` in the loop is
   unchanged; the gap must then use the support function of the box.
 
-**Next:** :doc:`09_kernels_and_fusion` shows when an operator expression
-such as ``A.H @ A`` is worth materialising.
+Continue with :doc:`09_kernels_and_fusion` to examine the cost of materializing
+operator expressions such as ``A.H @ A``.

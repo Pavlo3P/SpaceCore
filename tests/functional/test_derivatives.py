@@ -164,3 +164,51 @@ def test_complex_scaled_real_differential_is_rejected():
     d = sc.SquaredL2NormFunctional(X).derivative_at(np.array([1+2j, 3-1j]))
     with pytest.raises(TypeError, match='real value'):
         1j * d
+
+
+@pytest.mark.parametrize("constant", [0., 2.])
+@pytest.mark.covers("ConstantFunctional.derivative_at", "ConstantFunctional.differential",
+                   "ConstantFunctional.value_and_derivative", "ZeroFunctional.derivative_at",
+                   "ZeroFunctional.differential", "ZeroFunctional.value_and_derivative")
+def test_derivative_of_a_constant_is_zero(constant):
+    X = space()
+    f = sc.make_constant_functional(X, constant)
+    x, h = X.ctx.asarray([1., 2.]), X.ctx.asarray([-3., 1.])
+    value, derivative = f.value_and_derivative(x)
+    assert value == constant and derivative(h) == 0 and f.derivative_at(x)(h) == 0
+    np.testing.assert_array_equal(f.differential(x), np.zeros(2))
+
+
+@pytest.mark.covers("MatrixFreeLinearFunctional", "MatrixFreeLinearFunctional.derivative_at",
+                   "MatrixFreeLinearFunctional.differential", "MatrixFreeLinearFunctional.value_and_derivative",
+                   "MatrixFreeLinearFunctional.grad", "MatrixFreeLinearFunctional.vgrad",
+                   "MatrixFreeLinearFunctional.value_and_grad", "MatrixFreeLinearFunctional.representer")
+def test_matrix_free_directional_derivative_uses_only_values():
+    X = space()
+    f = sc.MatrixFreeLinearFunctional(lambda v: v[0] - 2*v[1], X)
+    x = X.ctx.asarray([2., 5.])
+    h = X.ctx.asarray([4., 1.])
+    assert f.derivative_at(x) is f
+    value, derivative = f.value_and_derivative(x)
+    assert value == -8 and derivative(h) == 2
+    for operation, arg in ((f.grad, x), (f.differential, x), (f.value_and_grad, x), (f.vgrad, x[None, :])):
+        with pytest.raises(NotImplementedError, match="representer"):
+            operation(arg)
+    with pytest.raises(NotImplementedError, match="representer"):
+        _ = f.representer
+
+
+@pytest.mark.covers("ComposedFunctional.derivative_at", "ComposedFunctional.differential",
+                   "ComposedFunctional.value_and_derivative", "make_functional_composed")
+def test_composed_differential_matches_transposed_matrix_action():
+    X = space()
+    A = sc.DenseLinOp(np.array([[1., 2.], [0., -1.]]), X, X)
+    f = sc.ComposedFunctional(sc.SquaredL2NormFunctional(X), A)
+    x, h = X.ctx.asarray([3., -2.]), X.ctx.asarray([-1., 4.])
+    M = A.to_matrix()
+    expected = M.T @ (M @ x)
+    value, derivative = f.value_and_derivative(x)
+    np.testing.assert_allclose(value, .5*np.vdot(M @ x, M @ x))
+    np.testing.assert_allclose(f.differential(x), expected)
+    np.testing.assert_allclose([f.derivative_at(x)(h), derivative(h)], [expected @ h]*2)
+    np.testing.assert_allclose(sc.make_functional_composed(sc.SquaredL2NormFunctional(X), A)(x), value)

@@ -159,6 +159,7 @@ class TestPytreeAndConvert:
         assert restored.vvalue_fn is vvalue_fn
         assert restored == f
 
+    @pytest.mark.covers("MatrixFreeLinearFunctional.convert")
     def test_convert_preserves_callable_and_converts_domain(
         self, numpy_f32_ctx, numpy_ctx
     ):

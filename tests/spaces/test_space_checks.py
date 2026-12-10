@@ -20,6 +20,7 @@ Plus the tree-leaf-path check tests (``_TreeStructureCheck`` / ``_TreeLeafCheck`
 """
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,6 +28,8 @@ import pytest
 
 import spacecore as sc
 from spacecore.space.checks._base import _run_checks
+from tests.generators import jordan_space_cases, vector_space_law_cases
+from tests.generators._protocol import GeneratedCase
 
 
 # ===========================================================================
@@ -38,6 +41,7 @@ class TestSpaceValidationError:
         assert issubclass(sc.SpaceValidationError, ValueError)
         assert issubclass(sc.SpaceValidationError, TypeError)
 
+    @pytest.mark.covers("SpaceValidationError")
     def test_message_round_trip(self):
         err = sc.SpaceValidationError("custom message")
         assert str(err) == "custom message"
@@ -392,3 +396,76 @@ class TestHermitianSpaceKnobs:
         assert loose_check.rtol == 0.0
         assert loose_check.enforce is True
         assert disabled_check.enforce is False
+
+@pytest.mark.parametrize("case", [
+    GeneratedCase(check, {"bad": bad, "core": core, "reason": reason}, id=check.name)
+    for check, bad, core, reason in (
+        (sc.BackendCheck(), [1.0], (), "dense array"),
+        (sc.DTypeCheck(), np.eye(2, dtype=np.int32), (), "dtype"),
+        (sc.FieldCheck(), np.eye(2, dtype=np.complex128), (), "real scalar field"),
+        (sc.ShapeCheck(), np.zeros((2, 3)), (2, 2), "shape"),
+        (sc.SquareMatrixCheck(), np.zeros((2, 3)), (2, 2), "square matrix"),
+        (sc.HermitianCheck(), np.array([[1., 2.], [0., 1.]]), (2, 2), "Hermitian"),
+    )
+])
+@pytest.mark.covers("SpaceCheck", "SpaceCheck.__call__", "SpaceCheck.__eq__", "SpaceCheck.__hash__",
+                   "SpaceCheck.validate", "SpaceCheck.is_valid", "SpaceCheck.leading_dims",
+                   "SpaceCheck.core_shape", "SpaceCheck.error_message", "SpaceCheck.validation_message")
+def test_public_membership_diagnostics(case, numpy_ctx):
+    check, ref = case.obj, case.reference
+    space = sc.DenseCoordinateSpace((2, 2), numpy_ctx)
+    good = numpy_ctx.asarray(np.eye(2))
+    batch = np.stack([good] * 3)
+    bad = ref["bad"]
+    assert check.is_valid(space, good) and not check.is_valid(space, bad)
+    assert check.validate(space, batch, allow_leading=True)
+    assert check.core_shape(space) == ref["core"]
+    assert check.leading_dims(batch, space) == ((3,) if ref["core"] else (3, 2, 2))
+    assert check(space, good) is None
+    assert ref["reason"] in check.error_message(space, bad)
+    with pytest.raises(sc.SpaceValidationError) as caught:
+        check(space, bad)
+    assert str(caught.value) == check.validation_message(space, bad, allow_leading=False)
+    assert {check: "stored"}[type(check)()] == "stored"
+    assert check != type(check)(name="another check")
+
+
+SPACE_CASES = (*vector_space_law_cases(), *jordan_space_cases(check_level="standard"))
+
+
+@pytest.mark.parametrize("case", SPACE_CASES, ids=lambda case: case.id)
+@pytest.mark.covers("Space", "Space.field", "Space.scalar_field", "Space.member_checks", "Space.check_member",
+                   "Space.check_scalar", "ContextBound", "ContextBound.ctx", "ContextBound.ops",
+                   "ContextBound.dtype", "ContextBound.check_level", "ContextBound.same_math",
+                   "ContextBound.convert", "Space.__eq__", "Space.__hash__", "PyTreeNode",
+                   "PyTreeNode.tree_flatten", "PyTreeNode.tree_unflatten")
+def test_rebuilt_space_preserves_member_and_scalar_policy(case):
+    space, x = case.obj, case.reference["x"]
+    if hasattr(space, "tree_flatten"):
+        children, aux = space.tree_flatten()
+        rebuilt = type(space).tree_unflatten(aux, children)
+    else:
+        rebuilt = copy(space)
+    assert type(rebuilt) is type(space)
+    assert rebuilt == space and {space: True}[rebuilt]
+    assert space.same_math(rebuilt) and not space.same_math(object())
+    assert space.ctx.dtype == space.dtype and space.ops.family == "numpy"
+    assert space.check_level == "standard"
+    field = "complex" if np.issubdtype(space.dtype, np.complexfloating) else "real"
+    assert space.field == field
+    assert space.scalar_field == ("real" if isinstance(space, sc.HermitianSpace) else field)
+    assert space.check_scalar(2.) is None
+    if space.scalar_field == "real":
+        with pytest.raises(sc.SpaceValidationError):
+            space.check_scalar(1j)
+    else:
+        assert space.check_scalar(1j) is None
+    assert rebuilt.check_member(x) is None
+    with pytest.raises(sc.SpaceValidationError):
+        space.check_member(object())
+    checks = space.member_checks()
+    assert checks and all(isinstance(check, sc.SpaceCheck) for check in checks)
+    target_dtype = np.complex64 if field == "complex" else np.float32
+    target = sc.Context(sc.NumpyOps(), target_dtype)
+    converted = space.convert(target)
+    assert converted.ctx == target and converted.scalar_field == space.scalar_field

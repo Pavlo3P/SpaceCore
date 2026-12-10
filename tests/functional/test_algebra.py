@@ -228,6 +228,8 @@ class TestShifted:
         np.testing.assert_allclose(to_numpy((10.0 - F).value(x)), 10.0 - to_numpy(F.value(x)))
         np.testing.assert_allclose(to_numpy((10.0 - F).grad(x)), -to_numpy(F.grad(x)))
 
+    @pytest.mark.covers("make_shifted_functional")
+    @pytest.mark.covers("SumFunctional.terms")
     def test_zero_offset_and_sum_with_constant(self, numpy_ctx):
         _, F, x = _dense(numpy_ctx)
         assert (F + 0.0) is F
@@ -252,10 +254,12 @@ class TestZero:
         np.testing.assert_allclose(to_numpy(Z.value(x)), 0.0)
         np.testing.assert_allclose(to_numpy(Z.grad(x)), 0.0)
 
+    @pytest.mark.covers("make_scaled_functional")
     def test_zero_scalar_makes_zero(self, numpy_ctx):
         _, F, _ = _dense(numpy_ctx)
         assert isinstance(sc.make_scaled_functional(0.0, F), sc.ZeroFunctional)
 
+    @pytest.mark.covers("make_functional_sum")
     def test_zero_is_additive_identity(self, numpy_ctx):
         X, F, _ = _dense(numpy_ctx)
         assert sc.make_functional_sum([F, sc.ZeroFunctional(X, numpy_ctx)]) is F
@@ -299,6 +303,7 @@ class TestConstant:
         np.testing.assert_allclose(to_numpy(v), 2.5)
         np.testing.assert_allclose(to_numpy(g), 0.0)
 
+    @pytest.mark.covers("make_constant_functional")
     def test_factory_collapses_zero_to_zero_functional(self, numpy_ctx):
         """The additive identity keeps a single representation."""
         X, _, _ = _dense(numpy_ctx)
@@ -375,6 +380,7 @@ class TestProduct:
             2.0 * to_numpy(F.value(x)) * to_numpy(X.flatten(F.grad(x))),
         )
 
+    @pytest.mark.covers("make_functional_product")
     def test_constant_factor_folds_to_a_scaled_functional(self, numpy_ctx):
         """Multiplying by a constant *is* scaling — the product node is not built."""
         X, F, x = _dense(numpy_ctx)

@@ -1,20 +1,21 @@
 6 · Optimal transport: build the dual from functionals
 ======================================================
 
-**Goal:** construct the entropic OT dual as a linear functional minus an
-exponential functional pulled back through an adjoint. Then maximise it
-with gradient ascent, using named potentials ``u`` and ``v``.
+Construct the entropy-regularized transport dual and maximize it by
+gradient ascent in the named potentials ``u`` and ``v``. The dual subtracts
+an exponential functional pulled back through the marginal adjoint from
+a linear functional.
 
-**Before you start:** read :doc:`03_functionals` and :doc:`04_tree_spaces`.
-Run the blocks in order in a fresh session; see :doc:`index` for setup.
+Start with :doc:`03_functionals` and :doc:`04_tree_spaces`. Follow
+:doc:`index` for setup and run the blocks in order in a fresh session.
 
 1 · Plans, marginals, and potentials live in spaces
 ---------------------------------------------------
 
-A plan P sends mass from n source bins to m target bins: ``P[i, j]`` is
-the amount sent from i to j. Its row sums must equal the source marginal
-and its column sums must equal the target marginal. These vectors may
-have different sizes, so their product space is a ``TreeSpace``.
+A plan has n source bins and m target bins. Entry ``P[i, j]`` carries mass
+from i to j. The prescribed source masses are its row sums and the target
+masses are its column sums. A ``TreeSpace`` holds these two vectors even
+when their lengths differ.
 
 Use the same named structure for the dual potentials and the prescribed
 marginals. The field ``u`` refers to the source block, and ``v`` to the
@@ -49,11 +50,9 @@ their Riesz representers in this product space.
     np.testing.assert_allclose(ops.sum(marginals.u), ops.sum(marginals.v))
     assert np.all(marginals.u > 0) and np.all(marginals.v > 0)
 
-``z.u`` and ``z.v`` are the two potential vectors. ``marginals.u`` and
-``marginals.v`` are the prescribed masses. Both are members of
-``dual_space``; they have different mathematical roles, not different
-storage layouts. The space's inner product pairs corresponding blocks
-and adds their dot products.
+``z.u`` and ``z.v`` store the potentials. ``marginals.u`` and ``marginals.v``
+store the corresponding masses. Both belong to ``dual_space``, whose inner
+product adds the source dot product to the target dot product.
 
 2 · The marginal operator and its adjoint
 -----------------------------------------
@@ -65,7 +64,7 @@ space into the dual-variable space. Its adjoint goes the other way:
 
    A^\#(u,v)_{ij}=u_i+v_j.
 
-To derive this, expand the pairing:
+Expanding the pairing gives the coefficient of each plan entry.
 
 .. math::
 
@@ -73,8 +72,8 @@ To derive this, expand the pairing:
    =\sum_i u_i\sum_jP_{ij}+\sum_jv_j\sum_iP_{ij}
    =\sum_{ij}P_{ij}(u_i+v_j).
 
-Thus the adjoint of summation is broadcasting. In SpaceCore, ``A.H``
-is :math:`A^\#`.
+The marginal adjoint :math:`A^\#` broadcasts the potentials and adds them.
+Use ``A.H`` to apply it.
 
 .. code:: python
 
@@ -99,10 +98,9 @@ is :math:`A^\#`.
         atol=1e-12,
     )
 
-``euclidean_adjoint=False`` explicitly says the supplied callable already
-is the adjoint for the declared geometries. Here both geometries are
-Euclidean. We test the identity before using this pair in optimisation.
-No matrix representing A is stored.
+``euclidean_adjoint=False`` declares that the supplied callable already
+computes the adjoint for these two Euclidean spaces. The dot test checks
+it. The implementation stores no matrix for A.
 
 3 · Derive the linear-minus-exponential dual
 --------------------------------------------
@@ -116,8 +114,8 @@ primal problem is
    \sum_{ij}C_{ij}P_{ij}
    +\varepsilon\sum_{ij}P_{ij}(\log P_{ij}-1),
 
-where r denotes ``marginals``. The entropy term smooths the transport
-plan; this is not the unregularised transport linear program.
+Here r is ``marginals``. The entropy term regularizes the transport linear
+program and smooths its plan.
 
 Use the Lagrangian with the sign convention
 :math:`L(P,z)=\text{primal objective}+\langle r-AP,z\rangle`.
@@ -128,8 +126,8 @@ Differentiating each positive entry of P gives
    C_{ij}+\varepsilon\log P_{ij}-(A^\#z)_{ij}=0,
    \qquad P(z)=\exp((A^\#z-C)/\varepsilon).
 
-Substitution eliminates P and leaves a concave dual objective to
-**maximise**:
+Substituting the stationary plan eliminates P. Maximize the resulting
+concave function of the potentials.
 
 .. math::
 
@@ -176,10 +174,9 @@ is one this is precisely ``sum(exp(X - C))``.
     pulled_back = exponential @ A.H
     dual = linear - pulled_back
 
-``linear`` and ``pulled_back`` now have the same domain, so subtracting
-them produces a functional on ``dual_space``. Only ``SumExpCost`` needs
-custom code. Composition, subtraction, and their gradient rules come
-from SpaceCore's functional algebra.
+Subtract ``pulled_back`` from ``linear`` on their common domain
+``dual_space``. Implement ``SumExpCost`` for the exponential term. SpaceCore
+supplies composition, subtraction and their gradient rules.
 
 4 · Read the gradient as a marginal mismatch
 --------------------------------------------
@@ -192,9 +189,9 @@ which is A. Consequently,
 
    \nabla D(z)=r-A\exp((A^\#z-C)/\varepsilon)=r-AP(z).
 
-The gradient has named fields too. ``grad.u`` is missing source mass;
-``grad.v`` is missing target mass. Increasing a potential where mass is
-missing raises the corresponding entries of the next plan.
+``grad.u`` gives the signed source-mass deficit, and ``grad.v`` gives the
+target deficit. Raising a potential for a bin with missing mass increases
+the corresponding plan entries.
 
 .. code:: python
 
@@ -218,10 +215,9 @@ missing raises the corresponding entries of the next plan.
     np.testing.assert_allclose(slope, dual_space.inner(grad, direction),
                                rtol=1e-6, atol=1e-8)
 
-The first check tests the composed gradient against the marginal formula;
-the second checks the sign and scale of the derivative by finite differences.
-Unlike a row-normalised parameterisation, this full dual does not impose
-either marginal exactly until convergence. Positivity is automatic.
+The marginal formula checks the computed gradient, and the finite
+difference checks its sign and scale. The exponential keeps every plan
+entry positive. Both marginals are convergence conditions in this full dual.
 
 5 · Maximise the dual with gradient ascent
 ------------------------------------------
@@ -270,15 +266,15 @@ linear prediction :math:`\text{step}\,\|\nabla D\|^2`.
     print("target potential v:", z.v)
     print("maximum marginal error:", error)
 
-Both marginal errors should be below ``1e-8``, and the dual objective
-should be nondecreasing up to rounding. A small transport cost alone
-would not certify feasibility. This loop uses the composed functional's
-gradient; there are no alternating row and column scaling updates.
+Check that both marginal errors fall below ``1e-8`` and that the dual value
+increases up to rounding. Transport cost alone cannot establish feasibility.
+This loop updates both blocks using the gradient of the composed dual,
+without alternating row and column scalings.
 
-Potentials are not unique: adding a constant to u and subtracting it
-from v leaves their pairwise sums unchanged. Equal total marginal mass
-also leaves the linear term unchanged. Thus D and the recovered plan
-are unchanged. Compare plans and marginal errors, not raw potentials.
+Adding a constant to u and subtracting it from v preserves their pairwise
+sums and hence the recovered plan. Equal total marginal masses also preserve
+the linear term and the dual value. Compare runs by plan and marginal errors
+so that this freedom in the potentials does not affect the comparison.
 
 Check your understanding
 ------------------------
@@ -293,5 +289,5 @@ Check your understanding
   and potentially more difficult step selection; retain the feasibility
   and derivative checks.
 
-**Next:** :doc:`07_manifold_descent` constructs gradient steps respecting
-another kind of constraint: membership in a curved manifold.
+Continue with :doc:`07_manifold_descent` to build gradient steps constrained
+to a curved manifold.

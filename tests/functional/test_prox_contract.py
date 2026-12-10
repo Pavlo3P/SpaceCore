@@ -144,6 +144,7 @@ def test_jit_dynamic_steps_and_indicator_pytree(level):
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.covers("L1NormFunctional")
 def test_complex_l1_uses_real_metric_weights(backend):
     base = space(backend)
     dtype = base.ops.complex_dtype(base.dtype)
@@ -200,3 +201,88 @@ def test_tree_norm_gradient_and_prox_match_flat_coordinates():
     np.testing.assert_allclose(T.flatten(f.prox(x, .5)), np.sign(coords) * (np.abs(coords) - .5 / w))
     xs = {"pair": tuple(np.stack([v, -2*v]) for v in x["pair"])}
     np.testing.assert_allclose(f.vvalue(xs), f(x) * np.array([1., 2.]))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("level", [
+    "none",
+    pytest.param("standard", marks=pytest.mark.regression("jax-prox-step")),
+])
+def test_dynamic_step_with_cheap_trace_checks(backend, level):
+    X = space(backend, weighted=False, level=level)
+    f = sc.L1NormFunctional(X, check_level=level)
+    x = X.ctx.asarray([-2., .25, 3.])
+    if backend == "jax":
+        import jax
+        compiled = jax.jit(f.prox)
+    else:
+        import torch
+        compiled = torch.compile(f.prox, fullgraph=True)
+
+    previous = sc.get_traced_check_level()
+    try:
+        sc.set_traced_check_level("cheap")
+        for step in (.125, .75):
+            expected = np.sign([-2., .25, 3.]) * np.maximum(np.abs([-2., .25, 3.]) - step, 0.)
+            np.testing.assert_allclose(array(X, compiled(x, X.ctx.asarray(step))), expected)
+    finally:
+        sc.set_traced_check_level(previous)
+
+    if level == "standard":
+        with pytest.raises(ValueError, match="step"):
+            f.prox(x, X.ctx.asarray(-.25))
+
+
+@pytest.mark.covers("Set", "NonnegativeOrthant", "Set.project", "NonnegativeOrthant.project",
+                   "Set.contains", "NonnegativeOrthant.contains", "CapabilityError")
+def test_optional_projection_and_nonnegative_orthant():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    x = ctx.asarray([-4., 2.])
+    class UnprojectedSet(sc.Set):
+        _fields = ("ambient", "check_level")
+
+    base = UnprojectedSet(X)
+    assert base.contains(x) is None
+    with pytest.raises(sc.CapabilityError, match="projection"):
+        base.project(x)
+    C = sc.NonnegativeOrthant(X)
+    assert not C.contains(x) and C.contains(ctx.asarray([0., 3.]))
+    np.testing.assert_array_equal(C.project(x), [0., 2.])
+
+
+@pytest.mark.covers("Set.ctx", "Set.ops", "Set.dtype", "Set.check_level", "Set.same_math", "Set.convert",
+                   "Set.tree_flatten", "Set.tree_unflatten", "NonnegativeOrthant.ctx", "NonnegativeOrthant.ops",
+                   "NonnegativeOrthant.dtype", "NonnegativeOrthant.check_level", "NonnegativeOrthant.same_math",
+                   "NonnegativeOrthant.convert", "NonnegativeOrthant.tree_flatten", "NonnegativeOrthant.tree_unflatten",
+                   "IndicatorFunctional.__hash__")
+def test_orthant_roundtrip_moves_the_metric_and_keeps_the_projection():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2., 4.])))
+    C = sc.NonnegativeOrthant(X)
+    children, aux = C.tree_flatten()
+    rebuilt = type(C).tree_unflatten(aux, children)
+    assert C.same_math(rebuilt) and rebuilt.ambient == X
+    assert C.ctx == ctx and C.ops.family == "numpy" and C.dtype == np.float64 and C.check_level == "standard"
+    target = sc.Context(sc.NumpyOps(), np.float32)
+    converted = rebuilt.convert(target)
+    assert converted.ctx == target and converted.ambient.dtype == np.float32
+    np.testing.assert_array_equal(converted.ambient.geometry.weights, [2., 4.])
+    np.testing.assert_allclose(converted.project(target.asarray([-2., 3.])), [0., 3.])
+    f = sc.IndicatorFunctional(C)
+    assert {f: "indicator"}[f] == "indicator"
+
+
+@pytest.mark.covers("IndicatorFunctional.derivative_at", "IndicatorFunctional.differential",
+                   "IndicatorFunctional.value_and_derivative", "IndicatorFunctional.grad",
+                   "IndicatorFunctional.vgrad", "IndicatorFunctional.value_and_grad")
+def test_indicator_reports_its_missing_derivative_capability():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    f = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
+    x = ctx.asarray([1., 2.])
+    for operation in (f.derivative_at, f.differential, f.value_and_derivative, f.grad, f.value_and_grad):
+        with pytest.raises(NotImplementedError):
+            operation(x)
+    with pytest.raises(NotImplementedError):
+        f.vgrad(np.stack((x, x)))

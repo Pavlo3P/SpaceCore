@@ -63,6 +63,7 @@ class TestIdentityLinOp:
         op = sc.IdentityLinOp(X, numpy_ctx)
         np.testing.assert_allclose(to_numpy(op.to_dense()), np.eye(3))
 
+    @pytest.mark.covers("IdentityLinOp.is_hermitian")
     def test_is_hermitian_true(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         assert sc.IdentityLinOp(X, numpy_ctx).is_hermitian() is True
@@ -111,6 +112,7 @@ class TestZeroLinOp:
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         assert sc.ZeroLinOp(X, X, numpy_ctx).is_hermitian() is True
 
+    @pytest.mark.covers("ZeroLinOp.is_hermitian")
     def test_is_hermitian_false_when_rectangular(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -225,6 +227,7 @@ class TestAlgebraIsHermitian:
         M = numpy_ctx.asarray([[4.0, 1.0, 0.0], [1.0, 3.0, 1.0], [0.0, 1.0, 2.0]])
         return sc.DenseLinOp(M, X, X, numpy_ctx), X
 
+    @pytest.mark.covers("ComposedLinOp.is_hermitian")
     def test_gram_product_left_adjoint_is_true(self, dense_A):
         """A.H @ A is a Gram product, self-adjoint in any geometry."""
         A, _ = dense_A
@@ -256,12 +259,14 @@ class TestAlgebraIsHermitian:
         )
         assert (A @ B).is_hermitian() is None
 
+    @pytest.mark.covers("ScaledLinOp.is_hermitian")
     def test_complex_scaled_hermitian_is_none(self, numpy_complex_ctx):
         """A non-real scalar breaks Hermiticity propagation, so the verdict is None."""
         X = sc.DenseCoordinateSpace((3,), numpy_complex_ctx)
         op = sc.ScaledLinOp(1j, sc.IdentityLinOp(X, numpy_complex_ctx))
         assert op.is_hermitian() is None
 
+    @pytest.mark.covers("SumLinOp.is_hermitian", "MatrixFreeLinOp.is_hermitian", "LinOp.is_hermitian")
     def test_sum_with_unknown_part_is_none(self, dense_A):
         """A SumLinOp containing a matrix-free (None) part is None."""
         A, X = dense_A

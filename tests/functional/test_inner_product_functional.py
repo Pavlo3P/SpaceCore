@@ -62,6 +62,7 @@ class TestValue:
 # representer
 # ===========================================================================
 class TestRepresenter:
+    @pytest.mark.covers("LinearFunctional.representer", "InnerProductFunctional.representer")
     def test_representer_returns_stored_element(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         c = numpy_ctx.asarray([1.0, -2.0, 0.5])

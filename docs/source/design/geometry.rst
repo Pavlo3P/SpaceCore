@@ -1,27 +1,28 @@
-Geometry and Riesz Maps
+Geometry and Riesz maps
 =======================
 
-A space's ``geometry`` (an ``InnerProduct``) defines its inner product and its
-Riesz maps, and algorithms reach it only through the space.
+A space owns its ``geometry``. The ``InnerProduct`` object defines the inner
+product and the Riesz maps. Algorithms access both through the space.
 
-* No solver, operator or functional takes a geometry argument. A different
-  metric is a different space; build operators and functionals on it.
-* A preconditioner is an operator, not a metric: ``cg(A, b, preconditioner=K)``
-  takes ``K`` mapping ``A.domain`` to itself, approximating the inverse of ``A``,
-  self-adjoint and positive definite in ``A.domain``.
-* The generalized eigenproblem ``K x = lambda M x`` is ``lanczos_smallest`` on
-  ``M^{-1} K`` built on the space with metric ``M``, where it is self-adjoint.
-* ``cg``, ``lsqr``, ``power_iteration`` and ``lanczos_smallest`` use
-  ``domain.inner``/``domain.norm`` (``codomain.norm`` for codomain residuals);
-  their Hermitian and positive-definite assumptions refer to those inner
-  products, not to the coordinate matrix.
+* To change the metric, construct another space and build the operators and
+  functionals on it. Solvers, operators and functionals take their geometry from
+  their spaces.
+* In ``cg(A, b, preconditioner=K)``, ``K`` maps ``A.domain`` into itself and
+  approximates the inverse of ``A``. It must be self-adjoint and positive definite
+  in ``A.domain``.
+* Solve ``K x = lambda M x`` by applying ``lanczos_smallest`` to ``M^{-1} K``
+  in the space with metric ``M``. The operator is self-adjoint in this metric.
+* ``cg``, ``lsqr``, ``power_iteration`` and ``lanczos_smallest`` measure products
+  and norms with ``domain.inner`` and ``domain.norm``, or ``codomain.norm`` for
+  codomain residuals. Interpret Hermitian symmetry and positive definiteness
+  in these inner products.
 
 Elements, covectors and gradients
 ---------------------------------
 
-An element and a covector are both coordinate arrays of the space's shape;
-``X.riesz`` maps an element to its covector ``R x`` and ``X.riesz_inverse`` maps
-back.
+In coordinates, an element and a covector each have the shape of the space.
+``X.riesz`` sends an element to the covector ``R x``. ``X.riesz_inverse`` sends
+that covector back to the element.
 
 ==========================  ===================================================
 call                        returns
@@ -36,39 +37,40 @@ call                        returns
 ``F.differential(x)``       the covector :math:`df(x)`, by default ``X.riesz(F.grad(x))``
 ==========================  ===================================================
 
-``X.real_inner(x, y)`` equals ``X.pair(X.riesz(x), y)``. The gradient and the
-differential satisfy
+``X.real_inner(x, y)`` equals ``X.pair(X.riesz(x), y)``. Evaluating the
+differential on a direction gives the same result as pairing the Riesz
+gradient with that direction in the space's real inner product.
 
 .. math::
 
    \operatorname{Re}\langle \nabla f(x), v\rangle_X = Df(x)[v]
    = \langle df(x), v\rangle.
 
-Beck, *First-Order Methods in Optimization*, Remark 3.32, gives the
-real-coordinate formula; expanding ``Re(g^H R v)`` gives the complex case.
+Beck gives the real-coordinate formula in *First-Order Methods in
+Optimization*, Remark 3.32. For complex coordinates, expand ``Re(g^H R v)``.
 
-Metric-free methods (Frank-Wolfe steps, mirror maps, quasi-Newton curvature
-pairs, Sinkhorn) need only ``pair`` and ``differential``.
+Frank-Wolfe steps, mirror maps, quasi-Newton curvature pairs and Sinkhorn
+can work directly with ``pair`` and ``differential``.
 
 Adjoints
 --------
 
-``A.H`` and ``A.rapply`` are the metric adjoint :math:`A^\sharp`,
-:math:`\langle A x, y\rangle_Y = \langle x, A^\sharp y\rangle_X`; ``A.H.apply``
-calls ``A.rapply`` and ``A.H.rapply`` calls ``A.apply``.
+``A.H`` and ``A.rapply`` expose the metric adjoint :math:`A^\sharp`, which satisfies
+:math:`\langle A x, y\rangle_Y = \langle x, A^\sharp y\rangle_X`.
+``A.H.apply`` calls ``A.rapply``, and ``A.H.rapply`` calls ``A.apply``.
 
-* Matrix-backed operators (``DenseLinOp``, ``SparseLinOp``, ``DiagonalLinOp``)
-  compute :math:`A^\sharp = R_X^{-1} A^\dagger R_Y` from the coordinate adjoint
+* ``DenseLinOp``, ``SparseLinOp`` and ``DiagonalLinOp`` compute
+  :math:`A^\sharp = R_X^{-1} A^\dagger R_Y` from the coordinate adjoint
   :math:`A^\dagger` (Trefethen & Bau, *Numerical Linear Algebra*, Lecture 2).
-  On a non-Euclidean space without Riesz maps their constructor raises
-  ``TypeError``.
-* ``MatrixFreeLinOp(apply, rapply, dom, cod)`` stores ``rapply`` as
-  :math:`A^\sharp`. If ``rapply`` is the coordinate adjoint, pass
-  ``euclidean_adjoint=True`` (or use ``MatrixFreeLinOp.from_coordinate_adjoint``)
-  and it is wrapped in the Riesz maps once. Omitting the flag on a
-  non-Euclidean space warns; ``euclidean_adjoint=False`` asserts ``rapply`` is
-  already the metric adjoint. At ``strict`` the adjoint identity is dot-tested
-  at construction.
+  Their constructors raise ``TypeError`` if a non-Euclidean space lacks the
+  necessary Riesz maps.
+* ``MatrixFreeLinOp(apply, rapply, dom, cod)`` treats ``rapply`` as
+  :math:`A^\sharp`. For a coordinate adjoint ``rapply``, set
+  ``euclidean_adjoint=True`` or call ``MatrixFreeLinOp.from_coordinate_adjoint``.
+  The wrapper then applies the Riesz maps. On a non-Euclidean space, omitting
+  the flag emits a warning. Pass ``euclidean_adjoint=False`` when ``rapply``
+  already computes the metric adjoint. At ``strict``, construction includes a
+  dot test of the adjoint identity.
 
 Built-in geometries
 -------------------
@@ -109,9 +111,10 @@ Built-in geometries
 Custom geometry
 ---------------
 
-Subclass ``InnerProduct`` and implement ``inner(ops, x, y)``, ``riesz(ops, x)``
-and ``riesz_inverse(ops, x)`` directly. A geometry is not a checked object; the
-space's public ``inner``/``riesz``/``riesz_inverse`` are the checked wrappers.
+Implement ``inner(ops, x, y)``, ``riesz(ops, x)`` and ``riesz_inverse(ops, x)``
+on an ``InnerProduct`` subclass. The space checks arguments at its public
+``inner``, ``riesz`` and ``riesz_inverse`` methods. The geometry receives the
+validated values.
 
 * The Riesz maps must broadcast over leading batch axes: for ``x`` of shape
   ``(N,) + space.shape``, ``riesz(ops, x)`` returns ``N`` covectors.
@@ -146,5 +149,6 @@ space's public ``inner``/``riesz``/``riesz_inverse`` are the checked wrappers.
    A = sc.DenseLinOp(ctx.asarray(np.arange(9.0).reshape(3, 3)), S, S, ctx)
    print(np.isclose(S.inner(A.apply(x), y), S.inner(x, A.H.apply(y))))
 
-A geometry that stores weights, with equality, conversion and ``validate_for``, on a
-custom space with its own membership check: :doc:`extending`.
+For a geometry that stores weights, defines equality and conversion, and
+implements ``validate_for`` on a space with a custom membership check, see
+:doc:`extending`.

@@ -1,8 +1,8 @@
-Capability Dispatch
+Capability dispatch
 ===================
 
-A space has an operation only if its class carries the capability that defines
-it; test with ``isinstance(X, sc.StarSpace)`` and so on.
+A space's class determines which operations it supports. To check for an
+involution, for example, use ``isinstance(X, sc.StarSpace)``.
 
 ===============================  ===============================================
 Capability                       Adds
@@ -19,15 +19,16 @@ Capability                       Adds
                                  Euclidean inner product
 ===============================  ===============================================
 
-* ``DenseCoordinateSpace``: inner product, no star. ``DenseVectorSpace`` adds
-  star, no Jordan. ``ElementwiseJordanSpace`` adds Jordan.
-* ``ElementwiseJordanSpace(shape, ctx)`` returns an
-  ``EuclideanElementwiseJordanSpace`` when the dtype is real and the geometry
-  Euclidean; constructing the Euclidean class directly with any other geometry
-  raises ``TypeError``.
-* ``TreeSpace`` and ``StackedSpace`` carry exactly the capabilities shared by
-  all their leaves (or their base), and re-select them after ``convert``.
-* A missing capability is a missing attribute (``AttributeError``).
+* ``DenseCoordinateSpace`` provides an inner product and lacks a star
+  operation. ``DenseVectorSpace`` adds star. Jordan operations first appear
+  in ``ElementwiseJordanSpace``.
+* With a real dtype and Euclidean geometry, ``ElementwiseJordanSpace(shape, ctx)``
+  returns an ``EuclideanElementwiseJordanSpace``. Constructing that class
+  directly with another geometry raises ``TypeError``.
+* A ``TreeSpace`` supports the capabilities common to all its leaves.
+  A ``StackedSpace`` takes the capabilities of its base. Both select their
+  capabilities again after ``convert``.
+* Accessing a method for an absent capability raises ``AttributeError``.
 
 .. code-block:: python
 

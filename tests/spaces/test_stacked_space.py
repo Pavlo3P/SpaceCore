@@ -128,6 +128,7 @@ class TestCoreContract:
             np.linalg.norm(to_numpy(x).reshape(-1)),
         )
 
+    @pytest.mark.covers("StackedSpace.ones")
     def test_leafwise_add_scale_zeros_ones(self, numpy_ctx):
         base = sc.DenseCoordinateSpace((3,), numpy_ctx)
         space = sc.StackedSpace(base, 4, numpy_ctx)

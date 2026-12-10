@@ -1,8 +1,9 @@
 Metric proximal operations
 ==========================
 
-``f.prox(x, step)`` returns the closed-form prox in the domain's own metric, or
-raises ``CapabilityError``; SpaceCore never densifies or iterates to get one.
+``f.prox(x, step)`` evaluates the closed-form proximal map in the domain's
+metric. If a rule is unavailable, it raises ``CapabilityError``. Evaluating a
+prox never calls an iterative solver or converts the input to dense form.
 
 .. math::
 
@@ -23,20 +24,22 @@ Functional                               Prox
 ``IndicatorFunctional(C)``               ``C.project(x)``
 =======================================  ============================================================
 
-Any other sum, product or composition ``f @ A`` has no prox.
+The other sums and products have no registered prox. Neither does a general
+composition ``f @ A``.
 
-Steps must be finite real scalars ``> 0``. Python scalars are always checked; at
-``check_level="none"`` a backend scalar is accepted unchecked and its value is the
-caller's responsibility. Scaling coefficients follow the same rule.
+Steps and scaling coefficients must be finite real scalars ``> 0``.
+SpaceCore always checks Python scalars. With ``check_level="none"``, the
+caller supplies a valid backend scalar. During tracing SpaceCore can inspect
+its shape and dtype, and leaves its value to the caller.
 
-A registered prox asserts a proper lower-semicontinuous convex real objective; on a
-complex space the pairing is the real inner product.
+Register a prox only for a proper, lower-semicontinuous, convex real
+objective. On a complex space, use the real inner product for the pairing.
 
 Conjugate prox
 --------------
 
-``f.conjugate_prox(p, step)`` is the Moreau decomposition in the same space; ``p`` is
-a Riesz representer, not a coordinate covector.
+``f.conjugate_prox(p, step)`` uses the Moreau decomposition in the domain's
+metric. The argument ``p`` represents the dual element through the Riesz map.
 
 .. math::
 
@@ -44,14 +47,14 @@ a Riesz representer, not a coordinate covector.
    \operatorname{prox}^{X}_{t f_X^*}(p)
      &= p-t\operatorname{prox}^{X}_{f/t}(p/t).
 
-Example: with diagonal metric
-``W`` and ``f(x) = lam * ||x||_1``, the conjugate is the indicator of
-``|W p| <= lam`` and its prox clips to those bounds.
+With diagonal metric ``W`` and ``f(x) = lam * ||x||_1``, the conjugate is the
+indicator of ``|W p| <= lam``. Its prox clips to these bounds.
 
 Sets and indicators
 -------------------
 
-A ``Set`` has an ``ambient`` space, ``contains(x)`` and ``project(x)``.
+A ``Set`` belongs to an ``ambient`` space and exposes ``contains(x)`` for
+membership and ``project(x)`` for projection.
 
 * ``sc.Set`` has **no cores**: a custom set overrides ``contains`` and ``project``
   directly. ``contains`` may return ``None`` (membership unavailable); ``project``
@@ -66,7 +69,8 @@ A ``Set`` has an ``ambient`` space, ``contains(x)`` and ``project(x)``.
 * ``NonnegativeOrthant(X)``: real ``DenseCoordinateSpace`` with Euclidean or
   diagonal geometry only; projection is ``max(x, 0)``.
 
-There is no intersection-projection solver and no manifold structure.
+Intersection-projection solvers and manifold structures fall outside the set
+interface.
 
 .. code-block:: python
 
@@ -101,8 +105,8 @@ There is no intersection-projection solver and no manifold structure.
 Adding a prox rule
 ------------------
 
-Register ``rule(functional, geometry, x, step)`` with ``spacecore.mapping.register``;
-the rule returns a native domain element.
+Use ``spacecore.mapping.register`` to register
+``rule(functional, geometry, x, step)``. Return a native element of the domain.
 
 .. code-block:: python
 
@@ -130,9 +134,12 @@ the rule returns a native domain element.
    X = sc.DenseCoordinateSpace((2,), ctx)
    HalfSquaredNorm(X).prox(ctx.asarray([2., 4.]), 1.0)     # [1., 2.]
 
-* Lookup walks the functional MRO, then the geometry MRO; the first match wins.
-* Key on ``object`` only for a rule valid in every geometry the functional supports,
-  including native spaces with no geometry object.
-* A subclass that changes the objective inherits its parent's rule: re-register it.
-* Register at setup, before tracing; registering later does not change already
-  compiled functions.
+* Lookup selects the unique most-specific registration across both the functional
+  and geometry types. Incomparable matches raise an ambiguity error. A rule
+  for their intersection resolves it.
+* Use ``object`` for a rule that applies to every geometry supported by the
+  functional, including a native space without a geometry object.
+* A subclass inherits its parent's rule. Register its own rule if it changes
+  the objective.
+* Register rules before tracing. Existing compiled functions retain the rules
+  used to compile them.

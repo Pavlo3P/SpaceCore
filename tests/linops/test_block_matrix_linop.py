@@ -180,3 +180,26 @@ def test_blocks_act_on_tree_valued_arguments(numpy_ctx):
     assert zero.keys() == xs.keys()
     for key in xs:
         np.testing.assert_array_equal(zero[key], np.zeros_like(xs[key]))
+
+
+@pytest.mark.covers("TreeLinOp.from_operators", "BlockDiagonalLinOp.from_operators", "BlockMatrixLinOp.from_operators",
+                   "TreeLinOp.to_dense", "TreeLinOp.to_matrix", "BlockDiagonalLinOp.to_dense",
+                   "BlockDiagonalLinOp.to_matrix", "BlockMatrixLinOp.to_dense", "BlockMatrixLinOp.to_matrix",
+                   "TreeLinOp.is_hermitian", "BlockMatrixLinOp.is_hermitian", "BlockDiagonalLinOp.is_hermitian")
+def test_block_factories_and_materializations_against_independent_blocks(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    one = sc.IdentityLinOp(X)
+    diag = sc.DiagonalLinOp(numpy_ctx.asarray([2., 3.]), X)
+    matrix = np.diag([2., 3.])
+    diagonal = sc.BlockDiagonalLinOp.from_operators((one, diag))
+    row = sc.BlockMatrixLinOp.from_operators((one, diag))
+    square = sc.BlockMatrixLinOp(((one, diag), (diag.H, one)))
+    identity = np.eye(2)
+    for op, expected in (
+        (diagonal, np.diag([1., 1., 2., 3.])), (row, np.hstack((identity, matrix))),
+        (square, np.block([[identity, matrix], [matrix, identity]])),
+    ):
+        np.testing.assert_allclose(op.to_matrix(), expected)
+        np.testing.assert_allclose(op.to_dense().reshape(expected.shape), expected)
+    assert diagonal.is_hermitian() in (True, None)
+    assert row.is_hermitian() is None and square.is_hermitian() is True

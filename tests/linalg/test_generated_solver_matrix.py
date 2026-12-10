@@ -48,6 +48,7 @@ def _ctx(check_level: str):
 # ===========================================================================
 class TestCGCheckLevels:
     @pytest.mark.parametrize("check_level", sc.CHECK_LEVELS)
+    @pytest.mark.covers("cg")
     def test_cg_solves_spd_at_each_check_level(self, check_level):
         ctx = _ctx(check_level)
         space = sc.DenseCoordinateSpace((3,), ctx)
@@ -69,6 +70,7 @@ class TestCGCheckLevels:
 # ===========================================================================
 class TestLSQRCheckLevels:
     @pytest.mark.parametrize("check_level", sc.CHECK_LEVELS)
+    @pytest.mark.covers("lsqr")
     def test_lsqr_solves_rectangular_at_each_check_level(self, check_level):
         ctx = _ctx(check_level)
         domain = sc.DenseCoordinateSpace((3,), ctx)
@@ -93,6 +95,7 @@ class TestLSQRCheckLevels:
 # ===========================================================================
 class TestLanczosCheckLevels:
     @pytest.mark.parametrize("check_level", sc.CHECK_LEVELS)
+    @pytest.mark.covers("lanczos_smallest")
     def test_lanczos_smallest_eigenvalue_at_each_check_level(self, check_level):
         ctx = _ctx(check_level)
         space = sc.DenseCoordinateSpace((3,), ctx)
@@ -115,6 +118,7 @@ class TestLanczosCheckLevels:
 # ===========================================================================
 class TestPowerIterationCheckLevels:
     @pytest.mark.parametrize("check_level", sc.CHECK_LEVELS)
+    @pytest.mark.covers("power_iteration")
     def test_power_iteration_largest_eigenvalue_at_each_check_level(self, check_level):
         ctx = _ctx(check_level)
         space = sc.DenseCoordinateSpace((3,), ctx)

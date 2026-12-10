@@ -1,16 +1,15 @@
 5 · Weighted Tikhonov: an inverse problem with metric adjoints
 ==============================================================
 
-**Goal:** build a weighted Tikhonov objective from functionals on two
-weighted spaces, check its gradient, and minimise it with a hand-written
-gradient descent whose answer matches the metric normal equations.
+Recover a blurred signal with weighted Tikhonov regularization. Build the
+objective on two weighted spaces, check its gradient, and compare your
+gradient-descent solution with the metric normal equations.
 
-**Before you start:** read :doc:`02_linear_algebra` and :doc:`03_functionals`.
-Run the code blocks in order in a fresh session; see :doc:`index` for setup.
+Start with :doc:`02_linear_algebra` and :doc:`03_functionals`. Follow
+:doc:`index` for setup and run the blocks in order in a fresh session.
 
-We deblur a noisy signal: we observe :math:`b \approx A x`, where A is a
-blur and the measurement noise is heteroscedastic. We recover x by
-minimising
+The observations :math:`b \approx A x` come from a blur A with measurement
+noise whose variance varies across the signal. Recover x by minimizing
 
 .. math::
 
@@ -18,9 +17,9 @@ minimising
    \qquad \lVert y\rVert_Y^2=\sum_i y_i^2/\sigma_i^2,\quad
    \lVert x\rVert_X^2=\sum_j m_j x_j^2.
 
-The Y norm weights measurement i by its precision :math:`1/\sigma_i^2`;
-the X norm with weights m is a prior. Both norms are non-Euclidean, and
-that changes the adjoint of A.
+The Y norm assigns measurement i its precision :math:`1/\sigma_i^2`.
+The X norm supplies the prior weights m. These two non-Euclidean metrics
+determine the adjoint of A.
 
 .. code:: python
 
@@ -68,8 +67,8 @@ from 0.015 on the left to about 0.13 on the right.
 
 .. image:: 05_weighted_tikhonov_files/05_weighted_tikhonov_4_0.png
 
-The right-hand measurements visibly scatter more than the left-hand ones;
-the Y weights will discount them.
+The measurements on the right scatter more widely and receive less weight
+in Y.
 
 2 · Weighted spaces and the operator
 ------------------------------------
@@ -92,8 +91,8 @@ same blur matrix M; only its endpoints know about the weights.
     np.testing.assert_allclose(Y.inner(u, u), np.sum(u**2 / sigma**2))
     assert not X.is_euclidean and not Y.is_euclidean
 
-The assertion confirms that ``Y.inner`` is the precision-weighted sum,
-so ``Y.norm(A.apply(x) - b_arr)**2`` is the first term of J.
+``Y.inner`` computes the precision-weighted sum. Half of
+``Y.norm(A.apply(x) - b_arr)**2`` gives the data term in J.
 
 3 · The metric adjoint is not the transpose
 -------------------------------------------
@@ -107,8 +106,9 @@ Writing both inner products with diagonal matrices
    x^\top A^\top G_Y y = x^\top G_X (A^\* y)
    \quad\Longrightarrow\quad A^\* = G_X^{-1}A^\top G_Y.
 
-``A.H`` is this metric adjoint. The coordinate transpose :math:`A^\top`
-satisfies the identity only when both weights are all ones.
+``A.H`` supplies the metric adjoint. The coordinate transpose :math:`A^\top`
+works when the transpose intertwines the two metric matrices. Unit weights
+are one such case. The weights in this example fail that condition.
 
 .. code:: python
 
@@ -123,9 +123,9 @@ satisfies the identity only when both weights are all ones.
     assert abs(lhs - rhs_transpose) > 1e-3 * abs(lhs)
     print(f"<Ax,y>_Y = {lhs:+.4f}   <x,A.H y>_X = {rhs_metric:+.4f}   <x,A^T y>_X = {rhs_transpose:+.4f}")
 
-The first assertion is the defining identity; the second matches ``A.H``
-against the closed form :math:`G_X^{-1}A^\top G_Y`; the third shows that
-the transpose fails the identity by far more than roundoff.
+The dot test checks the defining identity, and ``A.H`` agrees with
+:math:`G_X^{-1}A^\top G_Y`. Using the transpose produces a discrepancy
+larger than roundoff.
 
 4 · Build the objective from functionals
 ----------------------------------------
@@ -174,12 +174,10 @@ the Y geometry is :math:`y-b`, because
     else:
         raise AssertionError("a wrong-shaped input must be rejected")
 
-The class defines only ``_value_core`` and ``_grad_core``; the public
-``value`` and ``grad`` it inherits check membership before calling them,
-which is why the 81-entry input is rejected. ``@`` composes with A, and
-``+`` and ``*`` come from the functional algebra. ``lam = 10`` is the
-regularisation strength used throughout; section 8 compares it with
-other values.
+Implement ``_value_core`` and ``_grad_core``. The inherited ``value`` and ``grad``
+check membership and reject an input with 81 entries. Use ``@`` to compose the
+misfit with A, then ``+`` and ``*`` to assemble the objective. Set ``lam = 10``
+for this solve. Section 8 compares other regularization strengths.
 
 5 · Check the gradient
 ----------------------
@@ -191,9 +189,8 @@ The chain rule applies the metric adjoint of the inner map, so
    \nabla J(x)=A^\*(Ax-b)+\lambda x,\qquad
    dJ(x)=G_X\nabla J(x)=A^\top G_Y(Ax-b)+\lambda G_Xx.
 
-The first object is the Riesz gradient (``objective.grad``), an element
-of X. The second is the coordinate covector that ``X.riesz`` returns; it
-is what a coordinate-wise finite difference sees.
+``objective.grad`` returns the Riesz gradient in X. Applying ``X.riesz``
+gives the coordinate covector measured by coordinate-wise finite differences.
 
 .. code:: python
 
@@ -238,17 +235,16 @@ definite in the X geometry, so ``sc.cg`` applies; multiplying by
     assert X.norm(objective.grad(res.x)) < 1e-8 * X.norm(objective.grad(X.zeros()))
     print("cg iterations:", int(res.num_iters))
 
-``x_hat`` is the reference minimiser: it agrees with an independent
-dense solve, and the composed objective's gradient vanishes there.
+The reference minimizer ``x_hat`` agrees with the independent dense solution.
+Its gradient in the composed objective is zero to the stated tolerance.
 
 7 · Minimise J with hand-written gradient descent
 -------------------------------------------------
 
-J is a quadratic whose Hessian, in the X geometry, is
-:math:`N=A^\*A+\lambda I`. With step :math:`1/L`, where L is the largest
-eigenvalue of N, each step shrinks the error by at least the factor
-:math:`1-\lambda/L`, because the smallest eigenvalue of N is at least λ.
-We estimate L by power iteration in the X inner product.
+In X geometry the Hessian is :math:`N=A^\*A+\lambda I`. With a step
+:math:`1/L` based on its largest eigenvalue L, the error contracts by a factor
+at most :math:`1-\lambda/L` because the least eigenvalue is at least λ.
+Estimate L by power iteration in the X inner product.
 
 .. code:: python
 
@@ -315,18 +311,18 @@ Replace ``A.H`` by the coordinate transpose in the gradient formula:
 
 .. image:: 05_weighted_tikhonov_files/05_weighted_tikhonov_12_0.png
 
-The wrong loop also converges, so convergence alone does not certify the
-gradient; only the checks of section 5 do. Its limit is the unweighted
-solution, and at λ = 10 that solution is heavily over-smoothed: dropping
-the precisions :math:`1/\sigma_i^2\in[57,4444]` from the data term leaves the same λ
-far too strong relative to the misfit.
+The transpose loop converges to the unweighted solution. At λ = 10 the
+result is visibly oversmoothed. Dropping the precisions
+:math:`1/\sigma_i^2\in[57,4444]` gives the penalty much more weight relative
+to the misfit. The derivative checks in section 5 detect the error even
+though the loop converges.
 
 Choosing :math:`\lambda`: the L-curve
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Sweeping λ traces data misfit :math:`\lVert Ax-b\rVert_Y` against
-solution size :math:`\lVert x\rVert_X`. A visible corner suggests a
-compromise; it is a heuristic, not a guarantee of minimum error.
+Plot the data misfit :math:`\lVert Ax-b\rVert_Y` against solution size
+:math:`\lVert x\rVert_X` as λ varies. A corner suggests a compromise.
+This choice is heuristic and may differ from the value that minimizes error.
 
 .. code:: python
 
@@ -349,8 +345,7 @@ compromise; it is a heuristic, not a guarantee of minimum error.
 
 .. image:: 05_weighted_tikhonov_files/05_weighted_tikhonov_15_0.png
 
-The assertion checks the monotone trade-off: larger λ increases the
-misfit and decreases the solution norm.
+Increasing λ in the sweep increases the misfit and reduces the solution norm.
 
 Check your understanding
 ------------------------
@@ -368,6 +363,5 @@ Check your understanding
   :math:`10^6`, so gradient descent no longer reaches the tolerance
   within ``maxiter``, while CG still converges.
 
-**Next:** :doc:`6 · Optimal transport <06_optimal_transport>` builds an
-objective from functionals on a product space and maximises it with
-gradient ascent and backtracking.
+Continue with :doc:`6 · Optimal transport <06_optimal_transport>` to build a
+product-space objective and maximize it with backtracking gradient ascent.

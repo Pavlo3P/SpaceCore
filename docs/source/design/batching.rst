@@ -1,10 +1,9 @@
-Batching and Vectorization
+Batching and vectorization
 ==========================
 
-A space describes one element; a batch is a leading axis handled by the
-``v``-methods, never a different space. For :math:`A : X \to Y`,
-``A.vapply(xs)`` takes shape ``(B,) + X.shape`` and returns
-``(B,) + Y.shape``.
+A space describes one element. Its ``v``-methods handle a batch along the
+leading axis. For :math:`A : X \to Y`, ``A.vapply(xs)`` maps input of shape
+``(B,) + X.shape`` to output of shape ``(B,) + Y.shape``.
 
 .. code-block:: python
 
@@ -33,14 +32,15 @@ Method                      Batched form of
 ``Functional.vgrad``        ``grad``, where the functional implements it
 ==========================  ================================================
 
-* Implement ``_vapply_core`` / ``_rvapply_core`` for a vectorized path. Without
-  one, the base class maps ``apply`` over the batch with the backend's ``vmap``:
-  native on JAX and Torch, a Python loop on NumPy, which emits a
-  ``RuntimeWarning`` once per class for batches larger than 32.
-* Only the leading axis batches; use ``moveaxis`` for other layouts. Every leaf
-  of a ``TreeSpace`` batch has the same batch size.
-* When the stack itself is the mathematical object, use ``StackedSpace(base,
-  count)``: a space of ``count`` copies of ``base``.
-* The solvers (``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration``,
-  ``expm_multiply``) are unbatched; a batched right-hand side fails the
-  membership check. Loop over the batch.
+* Implement ``_vapply_core`` and ``_rvapply_core`` to vectorize an
+  operator. By default the base class maps ``apply`` over the batch using
+  the backend's ``vmap``. JAX and Torch provide native implementations. NumPy
+  uses a Python loop and emits a ``RuntimeWarning`` once per class for
+  batches larger than 32.
+* For data with a different batch axis, put it first with ``moveaxis``.
+  All leaves of a ``TreeSpace`` batch must have the same batch size.
+* Use ``StackedSpace(base,
+  count)`` when one mathematical element consists of ``count`` copies of ``base``.
+* Call ``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration`` and
+  ``expm_multiply`` separately for each right-hand side. A batched right-hand
+  side fails the solver's membership check.

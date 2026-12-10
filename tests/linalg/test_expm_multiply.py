@@ -52,6 +52,7 @@ class TestGroundTruth:
         assert isinstance(result, sc.LinalgResult)
 
     @pytest.mark.parametrize("backend_name,dtype", backend_params(cupy=False))
+    @pytest.mark.covers("expm_multiply")
     def test_matches_dense_ground_truth(self, backend_name, dtype):
         ctx = make_ctx(backend_name, dtype)
         matrix = np.array([[1.0, 0.25, 0.0], [0.25, 2.0, -0.5], [0.0, -0.5, 3.0]])
@@ -136,7 +137,7 @@ class TestComplexTime:
             to_numpy(A.domain.norm(result)), to_numpy(A.domain.norm(v)), rtol=1e-10, atol=1e-10
         )
 
-    @pytest.mark.parametrize("backend", ["numpy", "torch"])
+    @pytest.mark.parametrize("backend", ["numpy", pytest.param("torch", marks=pytest.mark.regression("torch-complex-expm"))])
     def test_complex_time_matches_dense_truth(self, backend):
         dtype = np.complex128 if backend == "numpy" else pytest.importorskip("torch").complex128
         ctx = make_ctx(backend, dtype)

@@ -181,6 +181,7 @@ class TestMakeSum:
         # Only the non-zero term remains; not a SumLinOp.
         assert out is op
 
+    @pytest.mark.covers("make_sum", "make_sum_of", "SumNode")
     def test_flattens_nested_sums(self, numpy_ctx):
         a = self._id(numpy_ctx)
         b = self._id(numpy_ctx)
@@ -222,6 +223,7 @@ class TestMakeScaled:
         assert isinstance(out, sc.ScaledLinOp)
         assert out.scalar == -1
 
+    @pytest.mark.covers("make_scaled", "make_scaled_of", "ScaledNode")
     def test_nested_scaling_folds(self, numpy_ctx):
         op = self._id(numpy_ctx)
         out = make_scaled(2.0, make_scaled(3.0, op))
@@ -274,6 +276,7 @@ class TestMakeComposed:
         out = make_composed(dense, identity)
         assert out is dense
 
+    @pytest.mark.covers("make_composed")
     def test_identity_at_identity_simplifies_to_an_identity(self, numpy_ctx):
         """``I @ I`` returns one of the operands (an IdentityLinOp)."""
         left = self._id(numpy_ctx)

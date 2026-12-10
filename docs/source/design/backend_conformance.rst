@@ -1,40 +1,41 @@
 Backend conformance
 ===================
 
-Every ``BackendOps`` method must match the NumPy reference within its per-op
-tolerance on every backend; the matrix below records what ``tests/backend/``
-checks.
+NumPy defines the reference semantics for ``BackendOps``. The tests in
+``tests/backend/`` compare provider results with native reference operations
+within a tolerance specific to each operation.
 
 How it is checked
 -----------------
 
-* **Harness.** ``tests/_conformance.py`` (re-exported by
-  ``tests/backend/_conformance.py``) holds ``TOLERANCE_TABLE`` and
-  ``assert_matches_reference``. Tolerance is keyed by ``(op, dtype kind)``;
-  the default is ``rtol=1e-6, atol=1e-8``, looser for ``eigh``, ``svd``,
-  complex ``sqrt``, and float32 ``logsumexp`` / ``cholesky`` / ``solve``.
-* **Backends.** The ``backend_ops`` fixture (``tests/backend/conftest.py``)
-  runs each test on NumPy and on each of JAX, Torch, CuPy that is importable.
-* **dtypes.** ``float32``, ``float64``, ``complex64``, ``complex128``. A dtype
-  the backend does not honor is skipped (``backend_supports_dtype``): JAX
-  64-bit without ``jax_enable_x64``, Torch according to its default dtype.
-* **Not checked.** Performance, device placement, sharding, autograd.
-* **Differences.** A result that passes but differs from NumPy in a way users
-  notice (dtype promotion, default precision) is listed in
-  :doc:`backend_deviations`.
+* ``tests/_conformance.py`` defines ``TOLERANCE_TABLE`` and
+  ``assert_matches_reference``. ``tests/backend/_conformance.py`` re-exports
+  them. The key is ``(op, dtype kind)``. The default is ``rtol=1e-6, atol=1e-8``,
+  with looser bounds for ``eigh``, ``svd``, complex ``sqrt`` and float32
+  ``logsumexp``, ``cholesky`` and ``solve``.
+* The ``backend_ops`` fixture in ``tests/backend/conftest.py`` runs on NumPy
+  and on each installed JAX, Torch and CuPy backend.
+* The dtypes are ``float32``, ``float64``, ``complex64`` and ``complex128``.
+  ``backend_supports_dtype`` skips a dtype the backend does not honor, for
+  example JAX 64-bit without ``jax_enable_x64``. Torch cases also account
+  for its default dtype.
+* The suite measures numerical behavior. It leaves performance, device
+  placement, sharding and autograd outside its scope.
+* :doc:`backend_deviations` records user-visible differences that still pass
+  conformance, including default precision and dtype promotion.
 
 Adding a backend
 ----------------
 
-A backend is a ``BackendOps`` subclass registered under a family name. Everything
-the Array API standard covers delegates to the class attribute ``xp``; you write
-only what it does not.
+Register each ``BackendOps`` subclass under its family name. The ``xp`` class
+attribute delegates Array API operations to the namespace. Supply the
+operations the standard leaves to the backend.
 
-1. **Subclass** ``sc.BackendOps`` and set:
+1. Subclass ``sc.BackendOps`` and set these attributes.
 
-   * ``xp`` — an Array API namespace (``array_api_compat.<library>``);
-   * ``_family`` — the registry key, any lowercase string;
-   * ``_allow_sparse`` — whether the backend has sparse arrays.
+   * Set ``xp`` to an Array API namespace (``array_api_compat.<library>``).
+   * Give ``_family`` a lowercase string as its registry key.
+   * Use ``_allow_sparse`` to declare support for sparse arrays.
 
 2. **Implement the abstract methods:** ``dense_array`` and ``sparse_array`` (the
    array types), ``sanitize_dtype`` (``None`` means the default dtype),
@@ -54,7 +55,7 @@ only what it does not.
    ``tests/backend/conftest.py`` so the conformance suite runs against the NumPy
    reference, and add its column to the matrix below.
 
-A complete dense-only backend over NumPy:
+This dense-only backend uses NumPy.
 
 .. code-block:: python
 
@@ -124,11 +125,10 @@ A complete dense-only backend over NumPy:
 Control flow
 ------------
 
-**Library loops go through** ``ops``, **so one solver runs eagerly and compiles under
-``jax.jit``.** ``cg``, ``power_iteration``, ``lanczos_smallest`` and
-``expm_multiply`` never write a Python ``while``; they call ``ops.while_loop``,
-``ops.fori_loop``, ``ops.cond`` and ``ops.scan``. Each backend decides what those
-mean.
+``cg``, ``power_iteration``, ``lanczos_smallest`` and ``expm_multiply`` express
+control flow through ``ops``. They call ``ops.while_loop``, ``ops.fori_loop``,
+``ops.cond`` and ``ops.scan``. The backend implements those calls. The same
+solver can run eagerly or under ``jax.jit`` without a Python ``while`` in the solver.
 
 ========================================================  =====================================================
 Method (``jax.lax`` semantics)                            Eager meaning
@@ -139,22 +139,22 @@ Method (``jax.lax`` semantics)                            Eager meaning
 ``scan(f(carry, x) -> (carry, y), init, xs)``             loop over the leading axis of ``xs``; stack the ``y``
 ========================================================  =====================================================
 
-The two kinds of backend need different implementations:
+Choose the implementation according to whether the loop sees concrete values
+or traced arrays.
 
-* **Tracing** (``JaxOps``): a Python ``while`` cannot test a traced value, a Python
-  ``if`` cannot branch on one, and a Python ``for`` unrolls into the compiled graph.
-  ``JaxOps`` maps the four methods to ``jax.lax.while_loop`` / ``fori_loop`` /
-  ``cond`` / ``scan`` and does not use the mixin.
-* **Eager** (``NumpyOps``, ``TorchOps``, ``CuPyOps`` through ``NumpyOps``): the
-  values are concrete, so plain Python loops are correct. ``EagerControlFlowMixin``
-  is that one implementation, including the tree stacking ``scan`` needs; list it
-  before ``BackendOps`` in the bases so its methods win.
+* ``JaxOps`` maps the four primitives to ``jax.lax.while_loop``, ``fori_loop``,
+  ``cond`` and ``scan``. A Python ``while`` or ``if`` cannot branch on a traced
+  value. A Python ``for`` with static bounds unrolls in the graph. ``JaxOps``
+  therefore supplies its own implementations.
+* For concrete values, ``NumpyOps``, ``TorchOps`` in eager mode and ``CuPyOps``
+  through ``NumpyOps`` use Python loops. ``EagerControlFlowMixin`` implements
+  them, including the tree stacking for ``scan``. List it before ``BackendOps``
+  in the base classes so those methods take precedence.
 
-A new eager backend therefore mixes it in and writes no control flow. A new
-tracing backend implements the four with its own staged primitives, keeping the
-carry structure fixed across iterations and both ``cond`` branches returning the
-same structure, as ``jax.lax`` requires. Code written against ``ops`` follows the
-same rules:
+An eager backend can inherit the mixin's four methods. A tracing backend needs
+staged primitives with the same semantics. Keep the structure of the carry
+fixed across iterations and return the same structure from both ``cond``
+branches, as ``jax.lax`` requires. These rules also apply to code using ``ops``.
 
 .. code-block:: python
 
@@ -182,9 +182,9 @@ same rules:
 Matrix
 ------
 
-``N J T C`` = NumPy, JAX, Torch, CuPy. ``y`` = checked against the reference;
-``s`` = checked, skipped when the library or platform lacks the operation
-(e.g. CuPy without a GPU).
+The columns ``N J T C`` correspond to NumPy, JAX, Torch and CuPy. A ``y`` marks a
+reference check. An ``s`` marks a check that skips when the library or platform
+lacks the operation, for example on a CuPy installation without a GPU.
 
 Metadata and predicates
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -281,10 +281,10 @@ Method                                                                          
 ``inf`` / ``nan`` / ``pi`` / ``e`` / ``eps(dtype)``                             ``np.inf`` / ``np.finfo(dtype).eps``  y y y y
 ==============================================================================  ====================================  =======
 
-``trace`` sums the diagonal over the **trailing two axes**, so a
-``(batch, n, n)`` stack returns one trace per matrix.
+``trace`` sums the diagonal on the last two axes. An input of shape
+``(batch, n, n)`` gives one trace for each matrix.
 
-``is_tracing`` and ``install_pytree_protocol`` have no NumPy reference and are
-not in the matrix.
+The matrix excludes ``is_tracing`` and ``install_pytree_protocol``, which have
+no corresponding NumPy operation.
 
-See :doc:`context_dtype_conversion` for the dtype and conversion contract.
+The dtype and conversion rules appear in :doc:`context_dtype_conversion`.

@@ -1,12 +1,12 @@
 7 · Gradient descent on a manifold with non-Euclidean geometry
 ==============================================================
 
-**Goal:** build the unit sphere of a metric M, a quadratic objective, and its
-tangent projector, then minimise the objective with a hand-written Riemannian
-gradient descent and match the smallest generalized eigenpair of (A, M).
+Minimize a quadratic on the unit sphere of a metric M. Build the tangent
+projector and use it in a Riemannian gradient step, then compare the result
+with the smallest generalized eigenpair of (A, M).
 
-**Before you start:** read :doc:`03_functionals` and :doc:`06_optimal_transport`.
-Run the blocks in order in a fresh session; see :doc:`index` for setup.
+Start with :doc:`03_functionals` and :doc:`06_optimal_transport`. Follow
+:doc:`index` for setup and run the blocks in order in a fresh session.
 
 1 · An ambient space whose geometry is M
 ----------------------------------------
@@ -18,9 +18,9 @@ Fix a symmetric positive-definite matrix M on the coordinates of
 
    \langle x, y\rangle_M = x^\top M y .
 
-The Riesz map of this geometry multiplies by M and its inverse solves with M.
-``OperatorInnerProduct`` takes both maps as operators on the Euclidean
-coordinate space, so the metric is declared once, on the space.
+Multiplying by M applies the Riesz map. Solving a system with M applies
+its inverse. Give both operations to ``OperatorInnerProduct`` as operators
+on the Euclidean coordinate space.
 
 .. code:: python
 
@@ -50,9 +50,8 @@ coordinate space, so the metric is declared once, on the space.
     np.testing.assert_allclose(X.riesz_inverse(X.riesz(u)), u)
     assert not X.is_euclidean
 
-``coords`` is the Euclidean coordinate space that ``OperatorInnerProduct``
-requires as the domain of M. Every later inner product, norm and gradient on
-``X`` uses M without being told again.
+``coords`` provides the Euclidean domain that ``OperatorInnerProduct``
+requires for M. Inner products, norms and gradients on ``X`` now use M.
 
 2 · The M-sphere and its retraction
 -----------------------------------
@@ -65,9 +64,9 @@ The manifold is the unit sphere of this geometry, an ellipsoid in coordinates:
    T_x\mathcal{S}_M=\{v:\langle x,v\rangle_M=0\},\qquad
    R(y)=y/\|y\|_M .
 
-The tangent space is the M-orthogonal complement of x, obtained by
-differentiating the constraint. The retraction R maps any nonzero ambient
-point back to the sphere by normalising in the space norm.
+Differentiate the sphere constraint to obtain the M-orthogonal complement of
+x as its tangent space. Normalizing a nonzero ambient vector in the space
+norm retracts it to the sphere.
 
 .. code:: python
 
@@ -79,9 +78,9 @@ point back to the sphere by normalising in the space norm.
     np.testing.assert_allclose(X.inner(x0, x0), 1.0)
     np.testing.assert_allclose(x0 @ M @ x0, 1.0)
 
-``X.norm`` is the M-norm, so the retracted point has unit M-norm and
-generally not unit Euclidean norm. Points on the manifold are ordinary
-members of ``X``; the constraint is enforced by the retraction, not by the space.
+Normalizing by ``X.norm`` enforces unit M-norm. The Euclidean norm can differ
+from one. Sphere points are ordinary members of ``X``, and retraction enforces
+the extra constraint.
 
 3 · The objective as a custom functional
 ----------------------------------------
@@ -129,10 +128,10 @@ On the sphere, :math:`2f(x)` is the generalized Rayleigh quotient
     slope = (f.value(X.axpy(h, u, x0)) - f.value(X.axpy(-h, u, x0))) / (2 * h)
     np.testing.assert_allclose(slope, X.inner(g, u), rtol=1e-7)
 
-The finite difference is the directional derivative of f along u; it equals
-:math:`\langle\nabla_M f,u\rangle_M`, not the Euclidean dot product of g and u.
-Only the two cores are custom: ``f.value`` and ``f.grad`` are the inherited,
-checked public methods.
+The finite-difference slope along u agrees with
+:math:`\langle\nabla_M f,u\rangle_M`. The Euclidean dot product of g and u
+uses a different metric. Only the two cores require code. ``f.value`` and
+``f.grad`` supply the inherited membership checks.
 
 4 · The tangent projector as a linear operator
 ----------------------------------------------
@@ -175,9 +174,9 @@ the M geometry and its adjoint core is the same map. The Riemannian gradient is
     assert abs(X.inner(x0, rgrad)) < 1e-12
     assert abs(x0 @ rgrad) > 1e-2
 
-The first three assertions are idempotence, M-self-adjointness, and agreement
-of the adjoint view with the forward map. The last two show the Riemannian
-gradient is tangent in the M-inner product but not Euclidean-orthogonal to x.
+The dot tests verify idempotence and M-self-adjointness, and the adjoint
+view agrees with the forward map. The projected gradient is M-orthogonal
+to x. In this example the Euclidean dot product is nonzero.
 
 5 · Check the Riemannian gradient along a retraction curve
 ----------------------------------------------------------
@@ -201,16 +200,16 @@ has :math:`c(0)=x` and :math:`c'(0)=v`. Hence
     curve_slope = (along_curve(h) - along_curve(-h)) / (2 * h)
     np.testing.assert_allclose(curve_slope, X.inner(rgrad, v), rtol=1e-7)
 
-Every point of the curve lies on the sphere, so the finite difference measures
-the derivative of f restricted to the manifold. The ambient gradient ``g``
-would pass the same test, since ``g - rgrad`` is a multiple of x and
-:math:`\langle x_0,v\rangle_M=0`; what singles out ``rgrad`` is that it is
-itself tangent.
+The curve stays on the sphere, so its finite difference tests the
+restricted derivative. The ambient gradient ``g`` gives the same pairing on
+the tangent direction because ``g - rgrad`` is a multiple of x and
+:math:`\langle x_0,v\rangle_M=0`. The separate tangency test identifies ``rgrad``.
 
 6 · Hand-written Riemannian gradient descent
 --------------------------------------------
 
-Each step projects, steps and retracts:
+Project the metric gradient, move along the negative tangent direction and
+retract the result.
 
 .. math::
 
@@ -251,10 +250,10 @@ there is :math:`\lambda_{\min}x`, a normal vector to the sphere.
 7 · What the metric changes
 ---------------------------
 
-Run the same loop with the coordinate derivative ``A @ x`` in place of the
-metric gradient, keeping the M-projector. Its fixed points satisfy
-:math:`Ax=cx`: ordinary eigenvectors of A, M-normalised, which are not
-generalized eigenvectors when A and M do not commute.
+Keep the M-projector and substitute the coordinate derivative ``A @ x``.
+A fixed point now satisfies :math:`Ax=cx`. The loop finds an ordinary
+eigenvector of A normalized in the M-norm. For the noncommuting matrices
+in this example that vector fails the generalized eigenproblem.
 
 .. code:: python
 
@@ -288,10 +287,10 @@ generalized eigenvectors when A and M do not commute.
 
 .. image:: 07_manifold_descent_files/07_manifold_descent_8_0.png
 
-Both runs stay on the ellipsoid and both stop with a tangent residual below
-``1e-10``. Only the metric gradient reaches the minimum; the other run converges
-to a feasible stationary point of the wrong problem, so feasibility and a
-vanishing step do not certify optimality.
+Both runs remain on the ellipsoid and reduce their respective tangent
+residuals below ``1e-10``. The coordinate-derivative run stops at a feasible
+point with a larger objective. Comparing with the smallest generalized
+eigenvalue distinguishes the minimizer.
 
 Check your understanding
 ------------------------
@@ -305,5 +304,5 @@ Check your understanding
 * Raise ``eta`` until :math:`\eta(\lambda_{\max}-\lambda_{\min})>2`. Expect the
   loop to stop converging to the minimiser.
 
-**Next:** :doc:`8 · PDHG for a conic program <08_pdhg_conic_program>`
-— operators, cones, and a primal–dual saddle point.
+Continue with :doc:`8 · PDHG for a conic program <08_pdhg_conic_program>` for
+operators and cones in a primal-dual saddle problem.

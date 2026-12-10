@@ -17,10 +17,37 @@ from spacecore.backend._optional import _OPTIONAL_OPS
 BACKLOG = Path(__file__).with_name("api_coverage_backlog.txt")
 # Operators are callable public interfaces even though their Python names start with "_".
 OPERATORS = {
-    "__add__", "__call__", "__eq__", "__getitem__", "__hash__", "__iter__", "__len__",
+    "__add__", "__call__", "__contains__", "__eq__", "__getitem__", "__hash__", "__iter__", "__len__",
     "__matmul__", "__mul__", "__neg__", "__radd__", "__rmatmul__", "__rmul__",
-    "__rsub__", "__sub__", "__truediv__",
+    "__rsub__", "__rtruediv__", "__setitem__", "__sub__", "__truediv__",
 }
+
+
+EXPORTS = {name: getattr(module, name)
+           for module in (sc, space, linop, functional, linalg, backend, contextual, mapping)
+           for name in module.__all__}
+
+
+def parameterized_targets(names, params):
+    """Bind a shared contract assertion to the concrete provider or generated object in this case."""
+    family_names = {"numpy": "NumpyOps", "jax": "JaxOps", "torch": "TorchOps", "cupy": "CuPyOps"}
+    backend_name = family_names.get(params.get("backend_family"))
+    subject = getattr(params.get("case"), "obj", None)
+    targets = set()
+    for name in names:
+        owner, dot, member = name.partition(".")
+        if backend_name and owner == "BackendOps" and dot:
+            targets.add(f"{backend_name}.{member}")
+        elif subject is not None:
+            base = EXPORTS.get(owner)
+            if isinstance(base, type) and isinstance(subject, base):
+                for cls in type(subject).__mro__:
+                    if EXPORTS.get(cls.__name__) is not cls:
+                        continue
+                    # Product factories expose the actual capabilities of this concrete instance.
+                    if issubclass(cls, base) or (dot and cls in (sc.TreeSpace, sc.StackedSpace)):
+                        targets.add(f"{cls.__name__}.{member}" if dot else cls.__name__)
+    return targets.difference(names)
 
 
 def public_members(cls):
@@ -39,9 +66,7 @@ def public_members(cls):
 
 def public_api():
     """Include inherited wrappers and the capabilities offered by concrete product spaces."""
-    exports = {name: getattr(module, name)
-               for module in (sc, space, linop, functional, linalg, backend, contextual, mapping)
-               for name in module.__all__}
+    exports = EXPORTS
     variants = {sc.TreeSpace: _TREE_REGISTRY.values(), sc.StackedSpace: _STACKED_REGISTRY.values()}
     targets = set()
     for name, obj in exports.items():
@@ -120,3 +145,17 @@ def test_inventory_includes_inherited_operations_properties_and_solvers():
     assert {"DenseCoordinateSpace.add", "HermitianSpace.scale", "LinOp.H", "DenseElement.__add__",
             "TreeSpace.inner", "StackedSpace.spectrum", "BackendOps.vmap", "NumpyOps.vmap",
             "Functional.prox", "cg"} <= public_api()
+
+
+def test_shared_assertions_only_credit_the_exercised_subject():
+    from types import SimpleNamespace
+
+    X = sc.DenseCoordinateSpace((1,), sc.Context(sc.NumpyOps()))
+    case = SimpleNamespace(obj=sc.IdentityLinOp(X))
+    assert parameterized_targets(("LinOp.apply",), {"case": case}) == {"IdentityLinOp.apply"}
+    assert parameterized_targets(("Functional.grad",), {"case": case}) == set()
+    assert parameterized_targets(("LinOp",), {"case": case}) == {"IdentityLinOp"}
+    product = SimpleNamespace(obj=sc.StackedSpace(X, 2))
+    assert "StackedSpace.inner" in parameterized_targets(("InnerProductSpace.inner",), {"case": product})
+    assert not parameterized_targets(("JordanAlgebraSpace.trace",), {"case": product})
+    assert parameterized_targets(("BackendOps.sqrt",), {"backend_family": "torch"}) == {"TorchOps.sqrt"}

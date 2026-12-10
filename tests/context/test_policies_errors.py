@@ -59,6 +59,7 @@ class TestHierarchy:
     def test_unknown_backend_error_subclasses_context_error(self):
         assert issubclass(UnknownBackendError, ContextError)
 
+    @pytest.mark.covers("ContextError", "ContextInferenceError", "ContextConflictError", "UnknownBackendError")
     def test_each_error_is_instantiable_with_message(self):
         for cls in (ContextError, ContextInferenceError,
                     ContextConflictError, UnknownBackendError):

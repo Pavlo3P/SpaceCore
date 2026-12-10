@@ -149,6 +149,7 @@ def test_strict_matrix_free_adjoint_probe_is_strict_only():
         )
 
 
+@pytest.mark.covers("MatrixFreeLinOp.from_coordinate_adjoint")
 def test_strict_matrix_free_coordinate_adjoint_preserves_non_euclidean_metric():
     ctx = _ctx()
     domain = sc.DenseCoordinateSpace(
@@ -195,3 +196,15 @@ def test_linalg_keeps_square_invariant_and_adds_strict_cg_probe():
     )
     with pytest.raises(ValueError, match="positive curvature"):
         sc.cg(strict_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+
+@pytest.mark.covers("get_traced_check_level", "set_traced_check_level")
+def test_validation_cap_restores_the_previous_policy():
+    previous = sc.get_traced_check_level()
+    try:
+        for level in ("none", "cheap"):
+            sc.set_traced_check_level(level)
+            assert sc.get_traced_check_level() == level
+        with pytest.raises(ValueError):
+            sc.set_traced_check_level("unknown")
+    finally:
+        sc.set_traced_check_level(previous)

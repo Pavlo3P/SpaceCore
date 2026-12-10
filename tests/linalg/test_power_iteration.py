@@ -56,6 +56,7 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(np.abs(to_numpy(result.x)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
         assert bool(to_numpy(result.converged))
 
+    @pytest.mark.regression("power-zero-budget")
     def test_zero_iteration_budget_reports_starting_pair(self):
         ctx = make_ctx()
         X = sc.DenseCoordinateSpace((2,), ctx)
@@ -65,6 +66,7 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(result.eigenvalue, 2.)
         np.testing.assert_allclose(result.residual_norm, 1.)
 
+    @pytest.mark.regression("power-zero-start")
     def test_zero_start_is_invalid(self):
         ctx = make_ctx()
         X = sc.DenseCoordinateSpace((2,), ctx)
@@ -82,6 +84,7 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(np.abs(to_numpy(result.x)), [1.0, 0.0], atol=1e-8)
         assert bool(to_numpy(result.converged))
 
+    @pytest.mark.regression("power-kernel-vector")
     def test_zero_operator_does_not_produce_nan(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
@@ -360,6 +363,7 @@ class TestRejections:
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
 class TestJit:
+    @pytest.mark.regression("power-zero-start")
     def test_zero_start_under_jit(self):
         import jax
 

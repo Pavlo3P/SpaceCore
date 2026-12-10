@@ -170,6 +170,7 @@ class TestComposedFunctional:
             to_numpy(restored.value(x)), to_numpy(composed.value(x))
         )
 
+    @pytest.mark.covers("ComposedFunctional.convert", "Mapping.convert")
     def test_convert_preserves_value_across_dtype(self, numpy_f32_ctx, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_f32_ctx)
         Y = sc.DenseCoordinateSpace((2,), numpy_f32_ctx)
@@ -214,6 +215,7 @@ class TestChainRuleGradient:
         return X, Y, A, sc.SquaredL2NormFunctional(Y)
 
     @pytest.mark.parametrize("weighted", [False, True], ids=["euclidean", "weighted"])
+    @pytest.mark.covers("ComposedFunctional.grad")
     def test_matches_the_explicit_formula(self, numpy_ctx, weighted):
         X, Y, A, F = self._setup(numpy_ctx, weighted)
         G = sc.ComposedFunctional(F, A)
@@ -271,6 +273,7 @@ class TestChainRuleGradient:
         np.testing.assert_allclose(to_numpy(value), to_numpy(G.value(x)))
         np.testing.assert_allclose(to_numpy(gradient), to_numpy(G.grad(x)))
 
+    @pytest.mark.covers("ComposedFunctional.value_and_grad")
     def test_value_and_grad_applies_the_operator_once(self, numpy_ctx):
         """The point of the fused path: the base default would apply ``A`` twice."""
         X, Y, A, F = self._setup(numpy_ctx, weighted=False)
@@ -283,6 +286,7 @@ class TestChainRuleGradient:
         sc.ComposedFunctional(F, counting).value_and_grad(numpy_ctx.asarray([1.0, 2.0, -1.0]))
         assert calls == ["apply"]
 
+    @pytest.mark.covers("ComposedFunctional.vgrad")
     def test_batched_gradient(self, numpy_ctx):
         X, Y, A, F = self._setup(numpy_ctx, weighted=True)
         G = sc.ComposedFunctional(F, A)

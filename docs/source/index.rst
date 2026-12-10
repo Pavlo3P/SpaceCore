@@ -5,7 +5,7 @@ SpaceCore supplies spaces, geometry, linear operators, functionals and proximal
 maps for first-order optimization on NumPy, JAX, Torch and CuPy.
 
 Each space defines the inner product for gradients, adjoints and proximal maps.
-The same algorithm can therefore work with a weighted or operator metric and
+An algorithm written against its spaces stays correct with a weighted or operator metric and
 with matrices, Jordan algebras or nested trees. Write the optimization loop
 yourself or use
 `spacecore-optimize <https://github.com/Pavlo3P/spacecore-optimize>`_.
@@ -51,7 +51,7 @@ What is in it
   member of a Jordan algebra, a stack or a tree of these spaces. Spaces
   support Euclidean, weighted and operator metrics.
 * Combine dense, sparse, diagonal, matrix-free and block operators with lazy
-  sums, scaling and composition. ``rapply`` evaluates the metric adjoint.
+  sums, scaling and composition. ``rapply`` always evaluates the metric adjoint.
 * Build objectives from linear, quadratic and norm functionals using sums,
   products and pullbacks. Gradients use the space's geometry. Use ``prox`` and
   ``conjugate_prox`` for proximal operations and sets and indicators for constraints.

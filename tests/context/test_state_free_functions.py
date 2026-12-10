@@ -50,6 +50,7 @@ class TestSetGetContext:
         ctx = sc.get_context()
         assert ctx.ops.family == "numpy"
 
+    @pytest.mark.covers("set_context", "get_context")
     def test_set_context_with_context_object(self, preserve_default_context):
         target = sc.Context(sc.NumpyOps(), dtype=np.float32)
         sc.set_context(target)
@@ -108,6 +109,7 @@ class TestSetGetContext:
 # normalize_ops
 # ===========================================================================
 class TestNormalizeOps:
+    @pytest.mark.covers("normalize_ops")
     def test_accepts_instance(self):
         ops = sc.NumpyOps()
         out = sc.normalize_ops(ops)
@@ -164,6 +166,7 @@ class TestNormalizeContext:
         assert out.ops.family == "numpy"
         assert out.dtype == sc.NumpyOps().sanitize_dtype(None)
 
+    @pytest.mark.covers("normalize_context")
     def test_family_string_with_explicit_dtype(self):
         out = sc.normalize_context("numpy", dtype=np.float32)
         assert out.dtype == np.dtype(np.float32)
@@ -211,6 +214,7 @@ def _make_ephemeral_backend(family_name: str) -> Type[sc.BackendOps]:
 
 
 class TestRegisterOps:
+    @pytest.mark.covers("register_ops")
     def test_register_adds_new_family(self):
 
         family = "test_register_adds_new_family_one"
@@ -277,6 +281,7 @@ class TestResolveContextPriority:
         out = sc.resolve_context_priority(None)
         assert out == ctx
 
+    @pytest.mark.covers("resolve_context_priority")
     def test_explicit_overrides_inferred(self, preserve_default_context):
         sc.set_context(sc.Context(sc.NumpyOps(), dtype=np.float16))
         inferred = sc.Context(sc.NumpyOps(), dtype=np.float32)
@@ -333,3 +338,23 @@ class TestResolveContextPriority:
     def test_accepts_family_string_as_explicit(self):
         out = sc.resolve_context_priority("numpy")
         assert out.ops.family == "numpy"
+
+
+@pytest.mark.covers("OpsRegistry", "OpsRegistry.__contains__", "OpsRegistry.families", "OpsRegistry.classes",
+                   "OpsRegistry.register", "OpsRegistry.unregister", "OpsRegistry.get", "OpsRegistry.get_class",
+                   "OpsRegistry.match", "backend_key", "available_ops", "BackendFamily")
+def test_fresh_ops_registry_recognizes_registered_arrays():
+    from spacecore.backend import OpsRegistry, available_ops, backend_key
+
+    registry = OpsRegistry()
+    assert registry.families() == () and sc.NumpyOps in available_ops()
+    assert registry.register(sc.NumpyOps) is sc.NumpyOps
+    assert "numpy" in registry and object() not in registry
+    assert registry.families() == ("numpy",) and registry.classes() == {"numpy": sc.NumpyOps}
+    assert registry.get_class(BackendFamily.numpy) is sc.NumpyOps
+    assert isinstance(registry.get("numpy"), sc.NumpyOps)
+    assert backend_key(sc.NumpyOps()) == "numpy" and backend_key(BackendFamily.numpy) == "numpy"
+    assert [ops.family for ops in registry.match(np.ones(2))] == ["numpy"]
+    assert registry.match(object()) == []
+    assert registry.unregister("numpy") is sc.NumpyOps and "numpy" not in registry
+    assert registry.unregister("numpy") is None

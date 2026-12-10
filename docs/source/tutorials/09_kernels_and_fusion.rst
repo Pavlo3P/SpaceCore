@@ -1,13 +1,12 @@
 9 · Lazy operator algebra and fusion
 ====================================
 
-**Goal:** build a smoothing operator from a dense blur and a custom
-difference operator with SpaceCore's lazy algebra, collapse its dense part
-with ``fuse()``, and run power iteration on both forms.
+Combine a dense blur with a custom difference operator. Collapse the dense
+part with ``fuse()`` and compare the two representations in power iteration.
 
-**Before you start:** read :doc:`02_linear_algebra` and the custom
-functional in :doc:`03_functionals`. Run the blocks in order in a fresh
-session; see :doc:`index` for setup.
+Start with :doc:`02_linear_algebra` and the custom functional in
+:doc:`03_functionals`. Follow :doc:`index` for setup and run the blocks in
+order in a fresh session.
 
 1 · A custom operator from two cores
 ------------------------------------
@@ -62,13 +61,11 @@ The adjoint follows from summation by parts:
                                atol=1e-12)
     np.testing.assert_allclose(D.to_dense(), D_dense, atol=1e-12)
 
-The class supplies only the check-free cores. The public ``apply`` and
-``rapply`` it inherits check membership and then call them; ``vapply`` and
-``rvapply`` do the same over a leading batch axis, which is why the cores
-index from the end. ``_fields``
-lists the constructor arguments, which gives the operator equality,
-pytree flattening and ``convert``. ``to_dense`` probes ``D`` with basis
-vectors; it exists for tests like this one, not for solvers.
+``apply`` and ``rapply`` check membership and call their cores. The cores index
+the last axis, so ``vapply`` and ``rvapply`` can reuse them on a leading batch.
+Declaring the constructor arguments in ``_fields`` supplies equality, pytree
+flattening and ``convert``. For this reference check, ``to_dense`` applies ``D``
+to the basis vectors.
 
 2 · Build the operator lazily
 -----------------------------
@@ -106,13 +103,12 @@ is real and nonnegative. :math:`D^\#D` is the discrete Neumann Laplacian.
     np.testing.assert_allclose(X.inner(T.apply(x), x2), X.inner(x, T.H.apply(x2)),
                                rtol=1e-12)
 
-Building ``T`` computed nothing: it is a tree whose three summands are a
-composition, a scaled dense leaf and a scaled composition. Its ``apply``
-checks ``x`` once at the root and then calls the children's cores. The
-adjoint of the sum is the sum of the children's adjoints, so ``T.H`` needs
-no extra code.
+``T`` stores a composition, a scaled dense operator and a scaled composition.
+Its ``apply`` checks ``x`` at the root before running the three sets of cores.
+``T.H`` sums the adjoints of the terms. Building the expression does no
+matrix arithmetic.
 
-Some rewrites happen at construction because they are free:
+Construction also simplifies expressions that require no matrix arithmetic.
 
 .. code:: python
 
@@ -123,22 +119,22 @@ Some rewrites happen at construction because they are free:
     assert isinstance(0.0 * K, sc.ZeroLinOp)
     assert len(((K + K) + K).parts) == 3
 
-An identity factor disappears, nested scalars multiply, a zero scalar gives
-the zero map, and nested sums flatten. None of these multiplies matrices.
+Identity factors drop out, nested scalar multipliers combine, scaling by
+zero produces the zero map, and nested sums become one sum.
 
 3 · Fuse the dense part
 -----------------------
 
-``fuse()`` is the explicit, materializing rewrite. It replaces every
-composition of two dense operators by one ``DenseLinOp`` holding the
-product, folds scalars into dense matrices, and adds dense summands:
+Call ``fuse()`` to multiply neighboring dense factors and store their
+product in one ``DenseLinOp``. It also folds in scalar coefficients and adds
+the dense summands.
 
 .. math::
 
    \operatorname{fuse}(T) = \underbrace{(K^2+\tfrac12K)}_{\text{one matrix}}
    + \alpha\,D^\# D .
 
-The custom D holds no matrix, so the Laplacian term stays lazy.
+The custom difference operator D keeps the Laplacian term matrix-free.
 
 .. code:: python
 
@@ -168,10 +164,10 @@ cancel, :math:`R_X^{-1}K^\dagger R_X R_X^{-1}K^\dagger R_X
 4 · Power iteration with both forms
 -----------------------------------
 
-Power iteration repeats :math:`v\leftarrow Tv/\|Tv\|` and reads the
-Rayleigh quotient :math:`\lambda=\langle v,Tv\rangle`. For a symmetric T
-it converges to the largest eigenvalue when the start has a component
-along its eigenvector.
+Iterate :math:`v\leftarrow Tv/\|Tv\|` and compute the Rayleigh quotient
+:math:`\lambda=\langle v,Tv\rangle`. Here T is symmetric and positive
+semidefinite. A start with a component in its dominant eigenspace recovers
+the largest eigenvalue.
 
 .. code:: python
 
@@ -199,12 +195,12 @@ along its eigenvector.
     print(f"largest eigenvalue: {lam_lazy:.10f}  (eigvalsh {lam_exact:.10f})")
     print(f"lazy  loop: {t_lazy * 1e3:6.1f} ms   fused loop: {t_fused * 1e3:6.1f} ms")
 
-Both loops return the same eigenvalue and eigenvector, and both match
-``eigvalsh``. Per apply, the lazy ``T`` does three dense matrix-vector
-products plus the difference cores; the fused ``T`` does one plus the
-same cores. The printed timings depend on the machine and are not
-checked. Fusing pays off only after enough applications to amortize the
-one matrix-matrix product it costs.
+Both loops give the same eigenpair to rounding and match ``eigvalsh`` on the
+eigenvalue. Each application of lazy ``T`` takes three dense matrix-vector
+products plus the difference cores. Fused ``T`` takes one such product and
+the same difference cores. Compare the time saved per call with the cost
+of the initial matrix-matrix product. Timings depend on the machine and
+have no pass threshold.
 
 Check your understanding
 ------------------------
@@ -218,4 +214,4 @@ Check your understanding
 * Drop the two end terms from ``_rapply_core``, keeping ``y[..., :-1] - y[..., 1:]``.
   Which assertion of section 1 fails first?
 
-This is the last tutorial; :doc:`index` lists the full sequence.
+The complete tutorial sequence is in :doc:`index`.

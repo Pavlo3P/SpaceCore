@@ -23,6 +23,7 @@ from tests._helpers import has_jax, jax_real_dtype, to_numpy
 # Construction and access
 # ===========================================================================
 class TestConstruction:
+    @pytest.mark.covers("TreeSpectralDecomposition")
     def test_constructed_from_eigvals_and_frames(self, numpy_ctx):
         eigvals = (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0]))
         frames = (None, None)
@@ -66,6 +67,7 @@ class TestProducedByTreeSpace:
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
 class TestJaxPytree:
+    @pytest.mark.covers("TreeSpectralDecomposition.tree_flatten", "TreeSpectralDecomposition.tree_unflatten")
     def test_round_trip(self):
         import jax
         ctx = sc.Context(sc.JaxOps(), dtype=jax_real_dtype())
@@ -122,6 +124,8 @@ class TestStructuredSpectrum:
 
 
 class TestTreedefShapedDecomposition:
+    @pytest.mark.covers("TreeSpectralDecomposition.to_tree")
+    @pytest.mark.covers("TreeSpace.treedef")
     def test_decomposition_carries_treedef_and_to_tree(self, numpy_ctx):
         space, x = _flat_jordan_tree(numpy_ctx)
         decomp = space.spectral_decompose(x)
@@ -221,3 +225,20 @@ class TestStructuredSpectrumEdges:
         assert decomp.treedef == space.treedef
         rebuilt = space.from_spectrum(decomp)
         np.testing.assert_allclose(to_numpy(space.flatten(rebuilt)), to_numpy(space.flatten(x)))
+
+
+@pytest.mark.covers("TreeSpace.ones", "TreeElement.value", "TreeSpectralDecomposition.__eq__",
+                   "TreeSpectralDecomposition.__hash__")
+def test_tree_members_preserve_the_structure_of_their_leaves(numpy_ctx):
+    leaves = (sc.DenseVectorSpace((2,), numpy_ctx), sc.DenseVectorSpace((1,), numpy_ctx))
+    space = sc.TreeSpace.from_template({"a": 0, "b": 0}, leaves, ctx=numpy_ctx)
+    values = space.element(space.ones()).value
+    assert set(values) == {"a", "b"}
+    np.testing.assert_array_equal(values["a"], [1., 1.])
+    np.testing.assert_array_equal(values["b"], [1.])
+    # Immutable spectral payloads are hashable; native array payloads are not.
+    spectral = sc.TreeSpectralDecomposition((1., 2.), (None, None))
+    rebuilt = type(spectral)((1., 2.), (None, None))
+    assert spectral == rebuilt and {spectral: 3}[rebuilt] == 3
+    with pytest.raises(TypeError):
+        hash(sc.TreeSpectralDecomposition((np.array([1., 2.]),), (None,)))

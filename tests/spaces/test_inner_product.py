@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 import spacecore as sc
+from tests.generators._protocol import GeneratedCase
 
 from tests._helpers import to_numpy
 
@@ -186,3 +187,56 @@ def test_positive_torch_weights_remain_differentiable():
     torch.testing.assert_close(value, ctx.asarray(18.))
     value.backward()
     torch.testing.assert_close(weights.grad, ctx.asarray([9.]))
+
+
+def _geometry_cases():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    coords = sc.DenseCoordinateSpace((2,), ctx)
+    weights = np.array([2., 3.])
+    M = np.array([[2., .5], [.5, 1.]])
+    return [
+        GeneratedCase(geo, {"M": matrix, "space": coords}, id=type(geo).__name__)
+        for geo, matrix in (
+            (sc.EuclideanInnerProduct(), np.eye(2)),
+            (sc.WeightedInnerProduct(weights), np.diag(weights)),
+            (sc.OperatorInnerProduct(sc.DenseLinOp(M, coords, coords),
+                                     sc.DenseLinOp(np.linalg.inv(M), coords, coords)), M),
+        )
+    ]
+
+
+@pytest.mark.parametrize("case", _geometry_cases(), ids=lambda case: case.id)
+@pytest.mark.covers("InnerProduct", "InnerProduct.inner", "InnerProduct.riesz", "InnerProduct.riesz_inverse",
+                   "InnerProduct.has_riesz_maps", "InnerProduct.convert", "InnerProduct.validate_for")
+def test_geometry_representation_agrees_with_its_gram_matrix(case):
+    geo, M, space = case.obj, case.reference["M"], case.reference["space"]
+    x, y = np.array([.5, 1.]), np.array([2., -1.])
+    assert geo.validate_for(space) is None and geo.has_riesz_maps
+    assert geo == geo and geo != object()
+    np.testing.assert_allclose(geo.inner(space.ops, x, y), x @ M @ y)
+    np.testing.assert_allclose(geo.riesz(space.ops, x), M @ x)
+    np.testing.assert_allclose(geo.riesz_inverse(space.ops, y), np.linalg.solve(M, y))
+    ctx = sc.Context(sc.NumpyOps(), np.float32)
+    converted = geo.convert(ctx)
+    assert converted.validate_for(space.convert(ctx)) is None
+    result = converted.riesz(ctx.ops, ctx.asarray(x))
+    assert result.dtype == np.float32
+    np.testing.assert_allclose(result, M @ x, rtol=1e-6)
+
+
+@pytest.mark.covers("EuclideanInnerProduct.__eq__", "OperatorInnerProduct.__eq__", "StackedSpace.geometry",
+                   "HermitianSpace.is_hermitian", "RealField.ones")
+def test_metric_identity_and_space_specific_members(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    identity = sc.IdentityLinOp(X)
+    metric = sc.OperatorInnerProduct(identity, identity)
+    assert metric == sc.OperatorInnerProduct(identity, identity) and metric != sc.OperatorInnerProduct(identity)
+    assert X.geometry == sc.EuclideanInnerProduct() and X.geometry != metric
+    weights = sc.WeightedInnerProduct(numpy_ctx.asarray([2., 4.]))
+    stack = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=weights).stacked(3)
+    assert stack.geometry == weights
+    H = sc.HermitianSpace(2, ctx=numpy_ctx)
+    assert H.is_hermitian(numpy_ctx.asarray([[1., 2.], [2., 3.]]))
+    assert not H.is_hermitian(numpy_ctx.asarray([[1., 2.], [0., 3.]]))
+    one = sc.RealField(numpy_ctx).ones()
+    assert one.shape == () and one.dtype == numpy_ctx.dtype and one == 1

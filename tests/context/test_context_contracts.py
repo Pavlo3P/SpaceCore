@@ -39,6 +39,7 @@ def _ctx(dtype=np.float64, ops=None):
 # __eq__ / __hash__ as a value-object contract
 # ---------------------------------------------------------------------------
 class TestEqualityContract:
+    @pytest.mark.covers("Context", "Context.__eq__")
     def test_full_equality_contract(self):
         assert_equality_contract(
             equal=[_ctx(), _ctx()],
@@ -53,6 +54,7 @@ class TestEqualityContract:
         with pytest.raises(dataclasses.FrozenInstanceError):
             ctx.dtype = np.float32  # type: ignore[misc]
 
+    @pytest.mark.covers("Context.__hash__")
     def test_usable_as_dict_key(self):
         a, b = _ctx(), _ctx()
         assert {a: "v"}[b] == "v"
@@ -115,6 +117,7 @@ class TestCoarseningChain:
         [(a, b, eq, sm, sb) for (_n, a, b, eq, sm, sb) in CASES],
         ids=[n for (n, *_r) in CASES],
     )
+    @pytest.mark.covers("Context.same_backend", "Context.same_math")
     def test_relation_values(self, a, b, eq, sm, sb):
         assert (a == b) is eq
         assert a.same_math(b) is sm

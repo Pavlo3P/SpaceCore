@@ -1,10 +1,10 @@
 Backend deviations
 ==================
 
-These are the places where a backend passes :doc:`backend_conformance` but
-behaves differently from NumPy in a way your code can notice; each row gives
-the workaround. Differences inside the per-op tolerance (eigenvector sign,
-float32 round-off) are not listed.
+A backend can pass :doc:`backend_conformance` and still differ from NumPy
+in dtype, sparse or tracing behavior. The workarounds address differences
+visible to callers. Variations within the tolerance of an operation, such
+as eigenvector sign or float32 round-off, fall outside this list.
 
 .. list-table::
    :header-rows: 1
@@ -37,9 +37,9 @@ float32 round-off) are not listed.
      - Check ``ops.is_complex_dtype(ops.get_dtype(x))`` first.
    * - ``vmap``
      - NumPy, CuPy
-     - Python-loop fallback (``has_native_vmap`` is ``False``). It maps and
-       stacks through nested tuples only; dicts and lists are not walked.
-     - Return tuples from the mapped function, or use JAX/Torch native
+     - Python-loop fallback (``has_native_vmap`` is ``False``). It maps trees of
+       tuples, dictionaries and lists, and stacks corresponding output leaves.
+     - Give all mapped input axes the same length. JAX and Torch supply native
        ``vmap``.
    * - ``jax.jit``
      - NumPy, Torch, CuPy
@@ -47,7 +47,8 @@ float32 round-off) are not listed.
        ``TracerArrayConversionError``).
      - JIT only ``JaxOps`` code.
 
-The Torch workarounds together:
+The Torch example casts a real matrix before multiplying and supplies zeros
+when its real input has no imaginary component.
 
 .. code-block:: python
 
@@ -62,5 +63,5 @@ The Torch workarounds together:
    im = ops.imag(a) if ops.is_complex_dtype(ops.get_dtype(a)) else ops.zeros_like(a)
    assert ops.get_dtype(out) == ops.get_dtype(z) and float(ops.sum(im)) == 0.0
 
-See :doc:`context_dtype_conversion` for dtype promotion and cross-backend
-conversion.
+For dtype promotion and conversion between backends, see
+:doc:`context_dtype_conversion`.

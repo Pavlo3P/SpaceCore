@@ -1,25 +1,23 @@
-1 · Backend and Context
+1 · Backend and context
 =======================
 
-**Goal:** build elements and an operator on a NumPy context, write power
-iteration once against the space's operations, and run it unchanged on JAX
-after converting the operator.
+Build a NumPy operator and use it in a power iteration. Converting the
+operator lets you run the same iteration on JAX.
 
-**Before you start:** basic Python and NumPy arrays.
-Run the code blocks in order in a fresh session; see :doc:`index` for setup.
+You need basic Python and NumPy arrays. Follow :doc:`index` for setup and
+run the blocks in order in a fresh session.
 
-A ``Context`` is a ``BackendOps`` (the array library: ``matmul``, ``exp``,
-``eigh``, ... from NumPy, JAX, Torch or CuPy) plus a default ``dtype``.
-Every space, operator and functional is bound to one context and carries its
-own ``check_level``, which sets how much runtime validation its public
-methods perform.
+A ``Context`` combines a ``BackendOps`` provider with a default ``dtype``.
+The provider supplies operations such as ``matmul``, ``exp`` and ``eigh`` from
+NumPy, JAX, Torch or CuPy. Each space, operator and functional belongs to
+one context and sets its own ``check_level`` for public methods.
 
 1 · A context is a backend plus a dtype
 ---------------------------------------
 
-``NumpyOps`` is always available; ``JaxOps``, ``TorchOps`` and ``CuPyOps``
-need their optional dependency. ``ctx.asarray`` moves Python or NumPy data
-onto the context's backend at the context's dtype.
+``NumpyOps`` comes with SpaceCore. Install the corresponding optional library
+to use ``JaxOps``, ``TorchOps`` or ``CuPyOps``. Call ``ctx.asarray`` on Python or
+NumPy data to create an array with the context's backend and dtype.
 
 .. code:: python
 
@@ -34,24 +32,22 @@ onto the context's backend at the context's dtype.
     assert isinstance(x, np.ndarray) and x.dtype == np.float64
     print("backend:", ops.family, " dtype:", ctx.dtype)
 
-The integer list became a ``float64`` NumPy array because the context fixes
-the dtype of new arrays. The context owns no arrays and holds no checking
-policy; it only describes how arrays are made.
+The list of integers becomes a ``float64`` NumPy array. The context describes
+how to make arrays. The arrays and validation policy belong to other objects.
 
 2 · Build elements of a space
 -----------------------------
 
-A space fixes the shape, the scalar field and the inner product of its
-elements. ``DenseVectorSpace`` holds one-dimensional vectors;
-``DenseCoordinateSpace`` holds arrays of any fixed shape. With the default
-Euclidean geometry,
+Choose ``DenseVectorSpace`` for a one-dimensional vector or ``DenseCoordinateSpace``
+for an array of fixed shape. Each fixes the shape, scalar field and inner
+product. For the real Euclidean spaces here, the inner product and norm are
 
 .. math::
 
    \langle x,y\rangle=\sum_i x_i y_i,\qquad \|x\|=\sqrt{\langle x,x\rangle}.
 
-The norm is induced by the inner product, so both come from the space, not
-from ``numpy``.
+The space supplies both operations, so the same call works with geometry
+other than the one used by ``numpy``.
 
 .. code:: python
 
@@ -70,16 +66,17 @@ from ``numpy``.
     np.testing.assert_allclose(X.inner(x, y), np.dot(x, y))
     np.testing.assert_allclose(X.norm(x), np.linalg.norm(x))
 
-``zeros`` and ``asarray`` produce members; ``check_member`` raises when an
-array is not one. ``axpy``, ``inner`` and ``norm`` agree with the NumPy
-formulas for the Euclidean geometry.
+``zeros`` constructs a member. For data created with ``asarray``, ``check_member``
+checks whether the result belongs to the space. In the Euclidean example,
+``axpy``, ``inner`` and ``norm`` give the NumPy reference values.
 
 3 · ``check_level`` decides what is caught
 ------------------------------------------
 
-Each object takes ``check_level=`` at construction; without it, it uses the
-ambient level (``sc.get_check_level()``, ``"standard"`` unless changed with
-``sc.set_check_level`` or ``with sc.use_check_level(...)``).
+Pass ``check_level=`` when constructing an object or use the ambient level
+returned by ``sc.get_check_level()``. It defaults to ``"standard"``.
+Change the default with ``sc.set_check_level`` or temporarily with
+``with sc.use_check_level(...)``.
 
 ============ ==============================================
 level        meaning
@@ -119,27 +116,25 @@ complex array, and a plain Python list.
         raise AssertionError("a real space accepted a complex multiplier")
     assert X_checked.ctx == X_silent.ctx
 
-Both spaces share one context and differ only in policy. At ``standard``
-every wrong input raises ``SpaceValidationError``, including scaling by
-``1j``, which would leave a space over the reals. At ``none`` the same
-inputs pass; ``none`` skips optional checks, not constructor invariants or
-backend errors.
+The two objects share a context. At ``standard``, each invalid input raises
+``SpaceValidationError``. Scaling by ``1j`` also leaves the real vector space.
+At ``none``, optional checks accept the same inputs. Constructor invariants
+and backend errors still apply at ``none``.
 
 4 · Write an operator: cores, not public methods
 ------------------------------------------------
 
-A ``LinOp`` subclass implements two check-free cores, ``_apply_core`` and
-``_rapply_core``. The inherited public ``apply`` and ``rapply`` check the
-input and output against the domain and codomain, then call the cores. For
-a symmetric matrix M with the Euclidean inner product the adjoint is M
-itself:
+Write ``_apply_core`` and ``_rapply_core`` for the ``LinOp`` subclass.
+The public ``apply`` and ``rapply`` check the input before calling the core
+and the output on return. Here the Euclidean adjoint of the real symmetric
+matrix M is M itself.
 
 .. math::
 
    \langle Mx,y\rangle=\langle x,M^\top y\rangle=\langle x,My\rangle.
 
-The class below stores M and lists its constructor fields; ``_fields`` is
-what lets ``convert`` rebuild it on another backend in section 6.
+Store M and list its constructor fields in ``_fields``. Section 6 uses that
+declaration when ``convert`` rebuilds the operator on another backend.
 
 .. code:: python
 
@@ -177,9 +172,9 @@ what lets ``convert`` rebuild it on another backend in section 6.
     else:
         raise AssertionError("apply accepted a vector of the wrong length")
 
-The adjoint identity holds, and the result matches SpaceCore's own
-``DenseLinOp``. The wrong-length input is rejected by the inherited
-``apply``; ``_apply_core`` contains no check.
+The forward result agrees with ``DenseLinOp`` and the dot test verifies the
+adjoint. The public ``apply`` rejects the vector of the wrong length before
+``_apply_core`` runs.
 
 5 · Power iteration, written once against the space
 ---------------------------------------------------
@@ -192,9 +187,10 @@ Power iteration for a self-adjoint T repeats
    \lambda_k=\langle x_k,Tx_k\rangle,\qquad
    r_k=Tx_k-\lambda_k x_k.
 
-It converges to the eigenvalue of largest *magnitude*. For self-adjoint T
-and unit :math:`x_k`, some eigenvalue lies within :math:`\|r_k\|` of
-:math:`\lambda_k`, so the residual norm is the stopping test.
+With a component in a unique dominant eigendirection, the iteration finds
+the eigenvalue of largest magnitude. For self-adjoint T and a unit
+:math:`x_k`, an eigenvalue lies within :math:`\|r_k\|` of :math:`\lambda_k`.
+Use that residual norm to stop.
 
 .. code:: python
 
@@ -233,20 +229,19 @@ undone afterwards.
     np.testing.assert_allclose(lam_np, eigs[-1], rtol=1e-10)
     print(f"numpy: lambda_max = {lam_np:.12f} after {iters} iterations")
 
-``largest_eigenvalue`` never names ``numpy``: it uses ``T.apply`` and the
-domain's ``scale``, ``inner``, ``norm`` and ``axpy``. The shifted operator
-``B`` comes from operator algebra and still satisfies the adjoint
-identity. The result matches ``np.linalg.eigvalsh`` to ten digits.
+``largest_eigenvalue`` calls ``T.apply`` and the domain's ``scale``, ``inner``,
+``norm`` and ``axpy``. Only the reference calculation uses ``numpy``. The shifted
+operator ``B`` satisfies the adjoint identity, and the result agrees with
+``np.linalg.eigvalsh`` to ten digits.
 
 6 · Move the operator with ``.convert(...)``
 --------------------------------------------
 
-``convert`` accepts a ``Context``, a backend name or a ``BackendFamily``.
-It rebuilds an object from its fields on the new context; arrays such as
-``M`` are moved with the new context's ``asarray``. A JAX context is used
-here in ``float32`` (JAX's default; 64-bit mode is not enabled), so the
-tolerances are those of single precision. Without JAX installed, the block
-falls back to a NumPy ``float32`` context and runs the same code.
+Pass a ``Context``, backend name or ``BackendFamily`` to ``convert``. It rebuilds
+the fields and moves arrays such as ``M`` with the destination's ``asarray``.
+The JAX run uses ``float32`` with 64-bit mode disabled. If JAX is unavailable,
+the example uses a NumPy ``float32`` context and the same single-precision
+tolerances.
 
 .. code:: python
 
@@ -285,14 +280,14 @@ of the float32 space, so the converted operator rejects it at ``standard``.
 7 · Set defaults once for the whole program
 --------------------------------------------
 
-Every object so far received ``ctx`` and ``check_level`` explicitly. You can
-instead set both once, at the top of a script; every space, operator and
-functional built without them picks up the defaults.
+To use the same ``ctx`` and ``check_level`` throughout a script, set defaults
+before constructing the spaces, operators and functionals that should inherit
+them.
 
-* ``sc.set_context("jax", dtype="float32")`` — default backend and dtype.
-* ``sc.set_check_level("cheap")`` — default validation level.
-* ``sc.set_traced_check_level("cheap")`` — the cap while ``jax.jit`` /
-  ``torch.compile`` trace (default ``"none"``: no checks in compiled code).
+* ``sc.set_context("jax", dtype="float32")`` specifies the default backend and dtype.
+* ``sc.set_check_level("cheap")`` sets the default validation level.
+* ``sc.set_traced_check_level("cheap")`` caps checks during ``jax.jit`` and
+  ``torch.compile``. The default ``"none"`` skips optional checks during tracing.
 
 ``with sc.use_context(...)`` and ``with sc.use_check_level(...)`` change the
 defaults only inside a block, for the current thread or task. An explicit
@@ -314,8 +309,8 @@ argument always wins over a default.
     sc.set_check_level(None)
     assert sc.get_check_level() == "standard"
 
-Defaults are read when an object is constructed. Changing them later does not
-touch objects that already exist: ``W`` stays ``float32`` and ``"cheap"``.
+An object reads the defaults at construction, so ``W`` retains ``float32`` and
+``"cheap"`` after the defaults change.
 
 Check your understanding
 ------------------------
@@ -330,5 +325,5 @@ Check your understanding
   :math:`(\lambda_{n-1}+c)/(\lambda_n+c)` of the two largest eigenvalues of
   ``B``; a smaller ratio means fewer iterations.
 
-**Next:** :doc:`2 · Linear algebra <02_linear_algebra>` — build
-spaces and operators and solve a linear system with conjugate gradients.
+Continue with :doc:`2 · Linear algebra <02_linear_algebra>` to build a linear
+system from spaces and operators and solve it with conjugate gradients.

@@ -36,11 +36,9 @@ def validate_step(step: Any, owner: Any, operation: str, *, positive: bool = Tru
         raise ValueError(message)
     if not owner.ops.xp.isdtype(step.dtype, ("real floating", "integral")):
         raise ValueError(message)
-    if owner._checks_at_least("cheap"):
-        try:
-            value = float(step)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{operation}: use check_level='none' for traced steps.") from exc
+    # A traced step has no value to inspect; it is checked when called eagerly.
+    if owner._checks_at_least("cheap") and not owner.ops.is_tracing():
+        value = float(step)
         if not math.isfinite(value) or (value <= 0 if positive else value < 0):
             raise ValueError(message)
 

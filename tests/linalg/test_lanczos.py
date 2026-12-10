@@ -258,6 +258,7 @@ def test_lanczos_smallest_jit_compiles_with_operator_argument():
     np.testing.assert_allclose(np.abs(to_numpy(eigenvector)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
 
 
+@pytest.mark.regression("torch-lanczos-ritz")
 def test_torch_complex_ritz_vector():
     torch = pytest.importorskip("torch")
     ctx = sc.Context(sc.TorchOps(), torch.complex128)
@@ -266,9 +267,11 @@ def test_torch_complex_ritz_vector():
     result = sc.lanczos_smallest(A, ctx.asarray([1, 0]), max_iter=2)
     assert bool(result.converged)
     np.testing.assert_allclose(to_numpy(result.eigenvalue), 1.)
+    np.testing.assert_allclose(np.linalg.norm(to_numpy(result.x)), 1., atol=1e-12)
     np.testing.assert_allclose(to_numpy(A.apply(result.x)), to_numpy(result.x))
 
 
+@pytest.mark.regression("krylov-exact-breakdown")
 def test_exact_breakdown_at_zero_tolerance():
     ctx = make_ctx()
     X = sc.DenseCoordinateSpace((2,), ctx)
@@ -278,9 +281,12 @@ def test_exact_breakdown_at_zero_tolerance():
     assert result.num_iters == 1
     assert result.converged
     assert result.eigenvalue == 2
-    assert sc.expm_multiply(A, v, max_iter=4, tol=0).converged
+    exp_result = sc.expm_multiply(A, v, max_iter=4, tol=0)
+    assert exp_result.num_iters == 1 and exp_result.converged
+    np.testing.assert_allclose(exp_result.x, [np.exp(2.), 0.])
 
 
+@pytest.mark.regression("lanczos-hermitian-space")
 def test_lanczos_stays_in_real_hermitian_space():
     ctx = make_ctx(dtype=np.complex128, check_level="standard")
     H = sc.HermitianSpace(3, ctx=ctx)

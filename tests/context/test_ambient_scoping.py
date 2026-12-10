@@ -52,6 +52,7 @@ class TestNesting:
             assert sc.get_check_level() == "strict"
         assert sc.get_check_level() == outer
 
+    @pytest.mark.covers("use_context")
     def test_context_unwinds_to_each_enclosing_context(self):
         outer = sc.get_context()
         with sc.use_context(_ctx(F32)):
@@ -73,6 +74,7 @@ class TestNesting:
 # ``set_*`` moves the baseline; ``use_*`` installs a scoped override
 # ---------------------------------------------------------------------------
 class TestBaselineVersusOverride:
+    @pytest.mark.covers("set_check_level", "get_check_level", "use_check_level")
     def test_set_check_level_does_not_disturb_an_active_override(self):
         with sc.use_check_level("strict"):
             sc.set_check_level("none")           # moves the baseline only

@@ -39,6 +39,7 @@ def ops():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("TorchOps")
 def test_torch_ops_family_string(ops):
     assert ops.family == "torch"
 
@@ -51,6 +52,7 @@ def test_torch_ops_has_native_vmap_is_true(ops):
     assert ops.has_native_vmap is True
 
 
+@pytest.mark.covers("TorchOps.xp")
 def test_torch_ops_xp_is_array_api_compat_torch():
     import spacecore as sc
 
@@ -193,6 +195,7 @@ def test_torch_ops_sparse_matmul_from_scipy_input(ops):
 # ---------------------------------------------------------------------------
 # index_add: torch implements scatter-assign, not np.add.at-style accumulate.
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("TorchOps.index_add")
 def test_torch_ops_index_add_is_scatter_assign_at_repeated_indices(ops):
     """At repeated indices, TorchOps.index_add behaves as last-write-wins.
 

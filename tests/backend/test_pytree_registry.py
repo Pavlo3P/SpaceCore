@@ -40,6 +40,7 @@ class _Beta:
 # Two-axis back-fill
 # --------------------------------------------------------------------------
 
+@pytest.mark.covers("PyTreeRegistry", "PyTreeRegistry.register_class", "PyTreeRegistry.register_backend", "PyTreeRegistry.is_wired")
 def test_class_then_backend_wires_the_pair():
     """Backend arriving after the class back-fills it (backend loaded late)."""
     reg, rec = PyTreeRegistry(), _Recorder()
@@ -75,6 +76,7 @@ def test_wiring_is_order_independent():
     assert a.registered_classes() == b.registered_classes()
 
 
+@pytest.mark.covers("PyTreeRegistry.backends")
 def test_every_backend_gets_every_class():
     """The registry maintains the full cross-product, not just the last pair."""
     reg = PyTreeRegistry()
@@ -93,6 +95,7 @@ def test_every_backend_gets_every_class():
 # Idempotency
 # --------------------------------------------------------------------------
 
+@pytest.mark.covers("PyTreeRegistry.registered_classes")
 def test_duplicate_class_registration_wires_once():
     reg, rec = PyTreeRegistry(), _Recorder()
     reg.register_backend("fake", rec)

@@ -13,6 +13,7 @@ CASES = inner_product_space_cases()
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("InnerProductSpace.inner", "InnerProductSpace.norm", "InnerProductSpace.riesz", "InnerProductSpace.riesz_inverse")
 def test_generated_inner_product_axioms_and_norm(case):
     space = case.obj
     ref = case.reference
@@ -53,6 +54,7 @@ def test_generated_inner_product_axioms_and_norm(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("InnerProductSpace.convert", "InnerProductSpace.is_euclidean")
 def test_generated_inner_product_conversion_preserves_geometry(case):
     space = case.obj
     ref = case.reference

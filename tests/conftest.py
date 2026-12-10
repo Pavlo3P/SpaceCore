@@ -39,6 +39,13 @@ def pytest_collection_modifyitems(items):
                 raise pytest.UsageError(f"{item.nodeid}: covers belongs on a unit test")
             if not mark.args or not all(isinstance(name, str) for name in mark.args):
                 raise pytest.UsageError(f"{item.nodeid}: covers takes public API names")
+        names = {name for mark in item.iter_markers("covers") for name in mark.args}
+        if names and hasattr(item, "callspec"):
+            from tests.test_api_coverage import parameterized_targets
+
+            extra = parameterized_targets(names, item.callspec.params)
+            if extra:
+                item.add_marker(pytest.mark.covers(*sorted(extra)))
         for mark in item.iter_markers("regression"):
             if len(mark.args) != 1 or not isinstance(mark.args[0], str):
                 raise pytest.UsageError(f"{item.nodeid}: regression takes one report slug")

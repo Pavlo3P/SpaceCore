@@ -19,6 +19,8 @@ HERMITIAN_POLICY_CASES = tuple(
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.jordan", "JordanAlgebraSpace.spectrum")
+@pytest.mark.covers("StarSpace.star")
 def test_generated_jordan_closure_star_and_spectrum(case):
     space = case.obj
     ref = case.reference
@@ -39,6 +41,7 @@ def test_generated_jordan_closure_star_and_spectrum(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.spectral_decompose", "JordanAlgebraSpace.from_spectrum")
 def test_generated_jordan_spectral_roundtrip(case):
     space = case.obj
     ref = case.reference
@@ -64,6 +67,7 @@ def test_generated_strict_hermitian_spectral_input_is_validated(case):
 
 
 @pytest.mark.parametrize("case", case_params(HERMITIAN_POLICY_CASES))
+@pytest.mark.covers("HermitianSpace.check_member")
 def test_generated_hermitian_membership_follows_check_level(case):
     space = case.obj
     invalid = case.reference["invalid_spectral"]

@@ -1,26 +1,26 @@
 2 · Linear algebra: spaces, operators, conjugate gradients
 ==========================================================
 
-**Goal:** build a matrix-free Laplacian operator, assemble new operators
-from it, and solve its linear system with a conjugate-gradient loop you
-write yourself over the space operations.
+Build a matrix-free Laplacian and combine it with other operators. Then
+solve its linear system with a conjugate-gradient loop written using the space.
 
-**Before you start:** :doc:`01_backend_and_context`; dot products and matrix multiplication.
-Run the code blocks in order in a fresh session; see :doc:`index` for setup.
+Start with :doc:`01_backend_and_context` and familiarity with dot products
+and matrix multiplication. Use the setup in :doc:`index` and run the blocks
+in order in a fresh session.
 
 1 · A space carries geometry
 ----------------------------
 
-A space fixes the shape of its elements and the inner product between
-them. ``DenseVectorSpace((n,), ctx)`` uses the dot product; a
-``WeightedInnerProduct(w)`` geometry uses
+``DenseVectorSpace((n,), ctx)`` takes vectors of fixed length and uses the
+dot product. With ``WeightedInnerProduct(w)``, the same vectors have the
+following inner product and Riesz map.
 
 .. math::
 
    \langle x, y\rangle_W = \sum_i w_i\, x_i y_i, \qquad (Rx)_i = w_i x_i.
 
-The second formula is the Riesz map R: it converts a vector into the
-coefficients that pair with it, so that :math:`\langle x, y\rangle_W = (Rx)^\top y`.
+R gives the coefficients that pair with a direction. In these real
+coordinates, :math:`\langle x, y\rangle_W = (Rx)^\top y`.
 
 .. code:: python
 
@@ -44,15 +44,16 @@ coefficients that pair with it, so that :math:`\langle x, y\rangle_W = (Rx)^\top
     np.testing.assert_allclose(X3w.riesz_inverse(X3w.riesz(x)), x)
     assert X3.is_euclidean and not X3w.is_euclidean
 
-The two spaces hold the same arrays but measure them differently: the
-second basis vector has length 2 under the weights. The Riesz map of the
-weighted space is multiplication by w, and ``riesz_inverse`` undoes it.
+The second basis vector has weighted length 2. Its entries are the same in
+both spaces. Multiplying by w gives the weighted Riesz map, and
+``riesz_inverse`` undoes that multiplication.
 
 2 · Operators are typed maps with an adjoint
 --------------------------------------------
 
-A linear operator :math:`A : X \to Y` is bound to its two spaces.
-``A.apply`` is the forward map, and ``A.H`` is the adjoint defined by
+The spaces of a linear map :math:`A : X \to Y` determine its forward and
+adjoint operations. Use ``A.apply`` for the forward map and ``A.H`` for the
+adjoint satisfying
 
 .. math::
 
@@ -79,10 +80,9 @@ On Euclidean spaces with real arrays, :math:`A^\#` is the transpose.
     else:
         raise AssertionError("a wrong-shape input was accepted")
 
-``A.H`` maps ``X2`` back to ``X3``, and the identity holds with each
-inner product taken in its own space. The public ``apply`` checks its
-input against the domain, so a codomain vector is rejected before any
-arithmetic runs.
+``A.H`` takes an ``X2`` vector back to ``X3``. Each side of the dot test uses
+its own space's inner product. Passing a codomain vector to ``apply``
+raises at the domain check before matrix multiplication.
 
 3 · Build a matrix-free Laplacian
 ---------------------------------
@@ -93,16 +93,15 @@ The 1-D Dirichlet Laplacian on n interior grid points is the stencil
 
    (Lx)_i = 2x_i - x_{i-1} - x_{i+1}, \qquad x_0 = x_{n+1} = 0.
 
-L is the tridiagonal matrix with 2 on the diagonal and -1 beside it; it
-is symmetric with eigenvalues :math:`2-2\cos(k\pi/(n+1)) > 0`, so it is positive definite.
+L has diagonal entries 2 and adjacent entries -1. The matrix is symmetric and
+all its eigenvalues :math:`2-2\cos(k\pi/(n+1)) > 0`, so it is positive definite.
 
-A SpaceCore operator is written by implementing the check-free cores
-``_apply_core`` and ``_rapply_core``; the inherited ``apply``, ``rapply``
-and ``A.H`` check inputs and outputs around them. ``_fields`` names the
-constructor keyword (``space``, read from the attribute ``domain``) so
-that equality, conversion and pytree flattening can rebuild the operator.
-For the adjoint use the metric formula :math:`L^\# = R^{-1} L^\top R`;
-on a Euclidean space R is the identity and this is the stencil again.
+Implement ``_apply_core`` and ``_rapply_core``. The inherited ``apply``, ``rapply``
+and adjoint view ``A.H`` run the surrounding checks. In ``_fields``, the
+constructor keyword ``space`` reads the attribute ``domain`` for equality,
+conversion and pytree reconstruction. Use :math:`L^\# = R^{-1} L^\top R`
+for the adjoint. In Euclidean geometry R is the identity, so the forward
+stencil also gives the adjoint.
 
 .. code:: python
 
@@ -147,11 +146,11 @@ on a Euclidean space R is the identity and this is the stencil again.
     np.testing.assert_allclose(lam, 2 - 2 * np.cos(np.arange(1, n + 1) * np.pi / (n + 1)))
     assert lam.min() > 0
 
-``matrix_of`` applies the stencil to every basis vector and recovers the
-tridiagonal matrix built with NumPy; ``L.to_dense()`` does the same through
-the batched ``vapply``, which warns on NumPy unless ``_vapply_core`` is also written. The adjoint identity and the
-eigenvalue formula both hold, and two Laplacians on the same space
-compare equal because their ``_fields`` agree.
+``matrix_of`` reconstructs the NumPy tridiagonal matrix column by column.
+``L.to_dense()`` uses batched ``vapply``, whose NumPy fallback warns unless
+the class implements ``_vapply_core``. The eigenvalue and adjoint checks
+agree with their formulas. Two Laplacians constructed on the same space
+compare equal through ``_fields``.
 
 4 · Assemble operators from the algebra
 ---------------------------------------
@@ -179,9 +178,9 @@ and :math:`\langle Kx,x\rangle = \|Lx\|^2 > 0` for :math:`x \ne 0`.
     np.testing.assert_allclose(X.inner(S.apply(u), z), X.inner(u, S.H.apply(z)))
     print(type(S).__name__, type(K).__name__)
 
-No new class was written: ``S`` and ``K`` are lazy nodes whose ``apply``
-calls the Laplacian's cores, and ``S.H`` is assembled from ``L.H`` by the
-rule :math:`(L+\sigma I)^\# = L^\# + \sigma I`.
+``S`` and ``K`` store the operator expressions. Calling ``apply`` uses the
+Laplacian cores. For ``S.H``, SpaceCore combines ``L.H`` with the shift using
+:math:`(L+\sigma I)^\# = L^\# + \sigma I`.
 
 5 · Write conjugate gradients
 -----------------------------
@@ -247,15 +246,15 @@ to below 3 and CG on a random load needs less than half the iterations.
 6 · Geometry lives in the space, not in the operator
 ----------------------------------------------------
 
-Put the same stencil on a weighted space. The forward map is unchanged,
-but the adjoint must satisfy the identity in the weighted inner product:
+On the weighted space, keep the forward stencil and compute its adjoint with
+the weighted inner product.
 
 .. math::
 
    L_W^\# = W^{-1} L^\top W \ne L^\top \quad\text{unless } w \text{ is constant}.
 
-The core ``_rapply_core`` already applies :math:`R^{-1}` and R, so nothing
-new is written; only the space changes.
+``_rapply_core`` already applies R and :math:`R^{-1}`. Construct the same class
+on the weighted space to use those maps.
 
 .. code:: python
 
@@ -272,10 +271,9 @@ new is written; only the space changes.
     assert Lw != L
     print("transpose misses the weighted identity by", gap)
 
-The weighted adjoint is not the transpose, and the transpose fails the
-identity by a visible margin. Since :math:`L_W^\# \ne L_W`, the Laplacian
-is not self-adjoint on ``Xw``, so CG's hypothesis fails there; the
-geometry, not the stored data, decides which algorithms apply.
+Substituting the transpose in the weighted dot test gives a nonzero gap.
+Since :math:`L_W^\# \ne L_W`, the Laplacian on ``Xw`` fails the self-adjointness
+assumption required by CG.
 
 Check your understanding
 ------------------------
@@ -289,5 +287,5 @@ Check your understanding
 * With a constant load CG finishes in about n/2 steps rather than n.
   Which symmetry of the problem halves the Krylov space?
 
-**Next:** :doc:`3 · Functionals <03_functionals>` — scalar
-objectives, metric-aware gradients, and gradient descent.
+Continue with :doc:`3 · Functionals <03_functionals>` for scalar objectives,
+metric gradients and gradient descent.

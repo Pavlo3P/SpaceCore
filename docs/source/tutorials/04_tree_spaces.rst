@@ -1,14 +1,12 @@
 4 · Tree spaces: structured elements and block operators
 ========================================================
 
-**Goal:** solve a coupled 2×2 block system whose unknown keeps its
-names and its block shapes. Build the block operator, write the energy
-it minimises as a functional, and solve by block Gauss–Seidel, updating
-``x.u`` and ``x.p`` by name.
+Solve a coupled system of two blocks with a named unknown. Assemble its
+block operator and energy, then use block Gauss-Seidel to update ``x.u``
+and ``x.p`` while preserving their shapes.
 
-**Before you start:** read :doc:`02_linear_algebra` and
-:doc:`03_functionals`. Run the blocks in order in a fresh session; see
-:doc:`index` for setup.
+Start with :doc:`02_linear_algebra` and :doc:`03_functionals`. Use the
+setup in :doc:`index` and run the blocks in order in a fresh session.
 
 1 · A space made of named blocks
 --------------------------------
@@ -51,10 +49,9 @@ The inner product is the sum of the leaf inner products, so
     np.testing.assert_allclose(T.flatten(x), [1.0, 2.0, 3.0, 1.0, -1.0])
     assert T.unflatten(T.flatten(x)).p.tolist() == [1.0, -1.0]
 
-``zeros``, ``axpy`` and ``unflatten`` all return a ``State``, so a block
-is read as ``x.p`` rather than ``x[1]``. ``flatten`` concatenates the
-leaves in field order, each in C order; this is the bridge to a dense
-reference used in section 5.
+``zeros``, ``axpy`` and ``unflatten`` return a ``State``. Read its second block
+as ``x.p`` or by position as ``x[1]``. For the dense comparison in section 5,
+``flatten`` concatenates the leaves in field order and reads each in C order.
 
 2 · A coupled block operator
 ----------------------------
@@ -70,9 +67,9 @@ and :math:`D:\mathbb R^2\to\mathbb R^2`, and a coupling
     \begin{pmatrix}u\\p\end{pmatrix}
    =\begin{pmatrix}Au+B^\#p\\ Bu+Dp\end{pmatrix}.
 
-Row :math:`i` of the block matrix produces output block :math:`i`.
-Unlike a KKT saddle-point matrix, this K has a positive definite lower
-block, and the choice below makes K positive definite.
+Row :math:`i` computes output block :math:`i`. The lower diagonal block is
+positive definite. With the blocks chosen here, K itself is positive
+definite, which distinguishes this example from a KKT saddle-point system.
 
 .. code:: python
 
@@ -98,17 +95,15 @@ block, and the choice below makes K positive definite.
     np.testing.assert_allclose(Cx.u, B.H.apply(x.p))
     np.testing.assert_allclose(Cx.p, B.apply(x.u))
 
-The outer ``State`` lists the rows and each inner ``State`` lists one
-row's blocks, so both endpoints of K are ``T`` with named fields.
-``BlockDiagonalLinOp`` keeps only A and D. Subtracting it from K with
-operator algebra leaves the off-diagonal coupling, which mixes the
-blocks: ``Cx.u`` depends only on ``x.p`` and ``Cx.p`` only on ``x.u``.
+The outer ``State`` holds the block rows. Each inner ``State`` holds the
+operators in one row. Both endpoints of K are the named space ``T``.
+``BlockDiagonalLinOp`` contains A and D. Subtract it from K to isolate the
+coupling. Then ``Cx.u`` depends only on ``x.p`` and ``Cx.p`` only on ``x.u``.
 
 3 · The adjoint in the tree inner product
 -----------------------------------------
 
-The adjoint of a block operator is the transposed block matrix of the
-block adjoints:
+Transpose the block layout and take the adjoint of each block.
 
 .. math::
 
@@ -133,10 +128,9 @@ The second equality uses :math:`A^\#=A`, :math:`D^\#=D` and
     assert eigenvalues.min() > 0.5
     print("eigenvalues of K:", np.round(eigenvalues, 3))
 
-``K.H`` is assembled block by block, never from a matrix. ``to_matrix``
-is used only for checks: it is the 5×5 matrix of K in the flattened
-coordinates, and its smallest eigenvalue, about 0.51, certifies that K
-is positive definite.
+``K.H`` uses these block adjoints directly. For comparison, ``to_matrix``
+expresses K as a 5 × 5 matrix in flattened coordinates. Its smallest
+eigenvalue is about 0.51, so K is positive definite.
 
 4 · The energy as a custom tree functional
 ------------------------------------------
@@ -153,8 +147,8 @@ The gradient formula uses :math:`K^\#=K`; it is the metric gradient in
 T, itself a tree element. Its blocks are the two residuals
 :math:`Au+B^\#p-f` and :math:`Bu+Dp-g`, where :math:`b=(f,g)`.
 
-Write E with the two check-free cores. The inherited public ``value``
-and ``grad`` check that their argument belongs to T before calling them.
+Supply two check-free cores for E. The inherited ``value`` and ``grad`` first
+check that the input belongs to T.
 
 .. code:: python
 
@@ -199,17 +193,15 @@ and ``grad`` check that their argument belongs to T before calling them.
     else:
         raise AssertionError("a 2-vector u should not be a member of T")
 
-The first two checks match the gradient's named fields to the block
-residuals. The central difference along ``y`` matches
-:math:`\langle\nabla E(x),y\rangle_T`, which tests sign and scale. The
-last check comes from the inherited ``value``: the cores never test
-shapes, yet a ``u`` of length 2 is rejected.
+Each named gradient field agrees with its block residual. The central
+difference along ``y`` agrees with :math:`\langle\nabla E(x),y\rangle_T`.
+A ``u`` of length 2 fails the inherited ``value`` check before either core runs.
 
 5 · Block Gauss–Seidel, by name
 -------------------------------
 
-Block Gauss–Seidel minimises E exactly over one block with the other
-fixed, then alternates:
+A block Gauss-Seidel sweep minimizes E first over u with p fixed, then
+over p using the new u.
 
 .. math::
 
@@ -247,13 +239,11 @@ small SPD block; stop when :math:`\|b-Kx\|_T\le10^{-10}\|b\|_T`.
     print("u:", x.u)
     print("p:", x.p)
 
-``_replace`` writes one named field and keeps the other, so the loop
-reads like the two update formulas. The residual and its norm come from
-T, not from a flattened vector. The result agrees with ``sc.cg`` run on
-the whole tree and with ``np.linalg.solve`` on the flattened matrix. The
-energy sequence is nonincreasing, as exact block minimisation requires,
-and the gradient vanishes at the solution. The loop takes 36 sweeps;
-the rate is set by the coupling strength relative to A and D.
+``_replace`` updates one field and preserves the other. T measures the
+residual in tree coordinates. After 36 sweeps, the result agrees with
+``sc.cg`` on the full tree and ``np.linalg.solve`` on its flattened matrix.
+The energy decreases up to rounding and the gradient vanishes at the
+solution. The coupling relative to A and D sets the convergence rate.
 
 Check your understanding
 ------------------------
@@ -270,6 +260,5 @@ Check your understanding
   ``energy.grad(x)`` on each field. Expect many more sweeps; keep the
   residual stopping test and the dense comparison.
 
-**Next:** :doc:`5 · Weighted Tikhonov <05_weighted_tikhonov>` — a
-worked inverse problem where the *metric adjoint* does the heavy
-lifting.
+Continue with :doc:`5 · Weighted Tikhonov <05_weighted_tikhonov>` to solve
+an inverse problem using a metric adjoint.

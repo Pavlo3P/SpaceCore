@@ -26,6 +26,7 @@ from tests._helpers import has_jax, jax_complex_dtype, to_numpy
 # Construction
 # ===========================================================================
 class TestConstruction:
+    @pytest.mark.covers("HermitianSpace.n")
     def test_n_property_and_shape(self, numpy_complex_ctx):
         H = sc.HermitianSpace(3, ctx=numpy_complex_ctx)
         assert H.n == 3
@@ -121,6 +122,7 @@ class TestMembershipAndSymmetrize:
         sym = H.symmetrize(bad)
         H.check_member(sym)
 
+    @pytest.mark.covers("HermitianSpace.symmetrize")
     def test_symmetrize_on_already_hermitian_is_identity(self, numpy_complex_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         good = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
@@ -171,6 +173,7 @@ class TestSpectrum:
         recon = H.from_spectrum(evals, evecs)
         np.testing.assert_allclose(recon, A, atol=1e-10)
 
+    @pytest.mark.covers("HermitianSpace.eig_to_dense")
     def test_eig_to_dense_reconstructs_via_independent_formula(self):
         """``eig_to_dense(λ, V)`` equals the independent ``V diag(λ) Vᴴ``.
 

@@ -359,3 +359,12 @@ class TestJit:
         np.testing.assert_allclose(
             to_numpy(rapply_jit(op, ctx.asarray([1.0, -1.0, 2.0]))), [8.0, 10.0]
         )
+
+
+@pytest.mark.covers("SparseLinOp.is_hermitian")
+def test_sparse_hermitian_certificate_distinguishes_transposed_entries(numpy_ctx):
+    import scipy.sparse as sparse
+    X = sc.DenseVectorSpace((2,), numpy_ctx)
+    for matrix, flag in (([[2., 1.], [1., 3.]], True), ([[2., 1.], [0., 3.]], False)):
+        op = sc.SparseLinOp(sparse.csr_matrix(matrix), X, X)
+        assert op.is_hermitian() is flag

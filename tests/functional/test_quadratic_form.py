@@ -76,6 +76,7 @@ class TestUnimplementedDefaults:
         with pytest.raises(NotImplementedError, match="grad"):
             q.grad(numpy_ctx.asarray([1.0, 2.0, 3.0]))
 
+    @pytest.mark.covers("QuadraticForm.hess_apply")
     def test_hess_apply_raises_by_default(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         q = _BareQuadratic(space, numpy_ctx)

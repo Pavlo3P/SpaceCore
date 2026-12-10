@@ -1,15 +1,16 @@
 BackendOps Array API substrate
 ==============================
 
-Call ``BackendOps`` methods (``ops.matmul``, ``ops.reshape``, ``ops.eigh``);
-``ops.xp``, the backend's Array API namespace, is how those methods are
-implemented and is an escape hatch, not the portable API.
+Use ``BackendOps`` methods such as ``ops.matmul``, ``ops.reshape`` and
+``ops.eigh`` for portable code. They use the backend's Array API namespace,
+``ops.xp``, which also gives direct access to backend-specific operations.
 
-``ops.xp`` is ``array_api_compat.numpy`` / ``.torch`` / ``.cupy`` for NumPy,
-Torch, CuPy and ``jax.numpy`` for JAX. Library modules are also exposed
-directly: ``ops.np`` / ``ops.sp`` (NumPy and SciPy; on CuPy, ``cupy`` and
-``cupyx.scipy``, plus ``ops.cp``), ``ops.jax`` / ``ops.jnp`` /
-``ops.jsparse``, ``ops.torch``.
+For NumPy, Torch and CuPy, ``ops.xp`` refers to ``array_api_compat.numpy``,
+``.torch`` and ``.cupy``, respectively. JAX uses ``jax.numpy``. The native
+modules are also available. NumPy and SciPy are ``ops.np`` and ``ops.sp``.
+On CuPy those names refer to ``cupy`` and ``cupyx.scipy``, with ``ops.cp``
+also available. Use ``ops.jax``, ``ops.jnp`` and ``ops.jsparse`` for JAX,
+or ``ops.torch`` for Torch.
 
 Where each method is implemented
 --------------------------------
@@ -39,18 +40,18 @@ Where each method is implemented
      - ``index_set`` / ``index_add`` (in-place default; JAX overrides),
        ``vmap`` (loop default; JAX and Torch native)
 
-``TorchOps`` overrides several ``xp``-based methods for Torch semantics,
-among them ``matmul``, ``where``, ``concatenate``, ``diagonal``, ``sum``,
-``eigh``, ``solve``, ``svd``, ``cholesky``, ``norm``.
+``TorchOps`` overrides some ``xp``-based methods to preserve Torch
+semantics, including ``matmul``, ``where``, ``concatenate``, ``diagonal``,
+``sum``, ``eigh``, ``solve``, ``svd``, ``cholesky`` and ``norm``.
 
 Backend tuning arguments
 ------------------------
 
-Mathematical options are explicit arguments. Backend tuning goes in a
-``backend_kwargs`` dict, accepted by ``matmul``, ``eigh``, ``eigvalsh``,
-``solve``, ``svd``, ``cholesky`` and forwarded to the library call
-(``asarray`` and ``astype`` forward extra keyword arguments the same way).
-Anything else uses ``ops.xp`` or the library handles.
+Pass mathematical options as explicit arguments. For ``matmul``, ``eigh``,
+``eigvalsh``, ``solve``, ``svd`` and ``cholesky``, put backend-specific
+options in the ``backend_kwargs`` dictionary. Each method forwards them to
+the library call. ``asarray`` and ``astype`` also forward extra keywords.
+Access other operations through ``ops.xp`` or the native library modules.
 
 .. code-block:: python
 

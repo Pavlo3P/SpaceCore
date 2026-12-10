@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import spacecore as sc
+from tests.generators._protocol import GeneratedCase
 
 rng = np.random.default_rng(0)
 
@@ -176,3 +177,42 @@ def test_low_rank_rejects_a_factor_from_another_backend(H, foreign_factor):
         d = torch.as_tensor(d)
     with pytest.raises(sc.SpaceValidationError, match="dense"):
         sc.LowRankElement(H, U, d)
+
+
+def _representation_cases():
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    space = sc.HermitianSpace(2, ctx=ctx)
+    U = ctx.asarray([[1., 1j], [1j, 2.]])
+    d = np.array([1.5, -.5])
+    matrix = (U * d) @ U.conj().T
+    return [
+        GeneratedCase(sc.DenseElement(space, matrix.copy()), {"matrix": matrix}, id="dense"),
+        GeneratedCase(sc.LowRankElement(space, U, d), {"matrix": matrix}, id="signed-factors"),
+    ]
+
+
+@pytest.mark.parametrize("case", _representation_cases(), ids=lambda case: case.id)
+@pytest.mark.covers("Element", "Element.densify", "Element.convert", "Element.same_math",
+                   "Element.ctx", "Element.dtype", "Element.ops", "Element.check_level",
+                   "Element.tree_flatten", "Element.tree_unflatten",
+                   "Algebraic.__add__", "Algebraic.__radd__", "Algebraic.__sub__", "Algebraic.__rsub__",
+                   "Algebraic.__mul__", "Algebraic.__rmul__", "Algebraic.__neg__",
+                   "Algebraic.__matmul__", "Algebraic.__rmatmul__")
+def test_stored_representation_obeys_member_and_algebra_contracts(case):
+    x, matrix = case.obj, case.reference["matrix"]
+    assert x.ctx == x.space.ctx and x.ops.family == "numpy"
+    assert x.dtype == np.complex128 and x.check_level == "standard"
+    children, aux = x.tree_flatten()
+    rebuilt = type(x).tree_unflatten(aux, children)
+    assert type(rebuilt) is type(x) and x.same_math(rebuilt)
+    np.testing.assert_allclose(rebuilt.densify(), matrix)
+    converted = x.convert(sc.Context(sc.NumpyOps(), np.complex64))
+    assert converted.dtype == np.complex64 and not x.same_math(converted)
+    np.testing.assert_allclose(converted.densify(), matrix, rtol=1e-6)
+    assert 0 + x is x
+    for result, expected in ((x + x, 2 * matrix), (x - x, np.zeros_like(matrix)),
+                             (0 - x, -matrix), (-x, -matrix), (.5 * x, .5 * matrix),
+                             (x * 3, 3 * matrix), (x.__rmatmul__(sc.IdentityLinOp(x.space)), matrix)):
+        np.testing.assert_allclose(result.densify(), expected, atol=1e-12)
+    with pytest.raises(TypeError):
+        _ = x @ object()

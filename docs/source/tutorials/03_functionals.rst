@@ -1,20 +1,20 @@
 3 · Functionals and gradient descent
 ====================================
 
-**Goal:** write a functional from check-free cores, assemble a robust
-regression objective with the functional algebra, verify its gradient,
-and minimise it with a hand-written gradient-descent loop.
+Implement a pseudo-Huber functional and use it in a robust regression
+objective. Check the gradient and minimize the objective with your own
+backtracking gradient-descent loop.
 
-**Before you start:** :doc:`02_linear_algebra`; the chain rule for a
-composition with a linear map. Run the code blocks in order in a fresh
-session; see :doc:`index` for setup.
+You need :doc:`02_linear_algebra` and the chain rule for composition with a
+linear map. Follow :doc:`index` for setup and run the blocks in order in a
+fresh session.
 
 1 · Elements, and a built-in quadratic
 --------------------------------------
 
-A functional is a map :math:`F:X\to\mathbb R`. Its argument is an
-element of the space X, and its gradient is another element of X. The
-built-in ``LinOpQuadraticForm(Q, linear, a)`` represents
+A functional :math:`F:X\to\mathbb R` maps a member of X to a real value.
+Its gradient belongs to X. The built-in ``LinOpQuadraticForm(Q, linear, a)``
+represents the following quadratic.
 
 .. math::
 
@@ -51,9 +51,9 @@ For a symmetric positive-definite Q, the gradient vanishes exactly at
     x_star = -c / ctx.asarray([2.0, 3.0, 5.0])
     np.testing.assert_allclose(quad.grad(x_star), X.zeros(), atol=1e-15)
 
-``check_member`` accepts the length-3 array and rejects the length-2
-array with ``SpaceValidationError``. The three assertions confirm the
-value, the gradient formula, and the stationary point.
+``check_member`` accepts the vector of length three. The length-two array
+raises ``SpaceValidationError``. The value, gradient and stationary point
+can each be checked against the quadratic formula.
 
 2 · Write your own functional from cores
 ----------------------------------------
@@ -66,16 +66,15 @@ The pseudo-Huber misfit on a data space Y with data b and scale
    H(y)=\delta^2\sum_i\Big(\sqrt{1+r_i^2}-1\Big),\qquad r=(y-b)/\delta,
    \qquad \frac{\partial H}{\partial y_i}=\frac{\delta\, r_i}{\sqrt{1+r_i^2}}.
 
-It is quadratic for small residuals and grows like
-:math:`\delta|y_i-b_i|` for large ones, so outliers pull less than in
-least squares.
+Small residuals incur a quadratic penalty. For large residuals the penalty
+grows like :math:`\delta|y_i-b_i|`, limiting the influence of an outlier
+compared with least squares.
 
-Subclass ``Functional`` and implement the check-free cores only. The
-inherited public ``value``, ``grad`` and ``value_and_grad`` check the
-input and output and then call them. ``_grad_core`` must return the
-Riesz gradient, so it passes the coordinate derivative through
-``self.domain.riesz_inverse``. ``_value_and_grad_core`` shares the
-residual between the two outputs.
+Implement the cores on a ``Functional`` subclass. The public ``value``, ``grad``
+and ``value_and_grad`` methods check inputs and outputs. In ``_grad_core``,
+apply ``self.domain.riesz_inverse`` to the coordinate derivative to obtain
+the Riesz gradient. Compute the residual once in ``_value_and_grad_core``
+to share it between both results.
 
 .. code:: python
 
@@ -125,10 +124,9 @@ residual between the two outputs.
     np.testing.assert_allclose(value, H.value(y))
     np.testing.assert_allclose(grad, H.grad(y))
 
-The central difference of ``H`` along ``d`` matches
-:math:`\langle\nabla H(y),d\rangle_Y` to relative error :math:`10^{-7}`.
-The fused core returns the same pair as the separate cores, which the
-``value_and_grad`` contract requires.
+The central difference of ``H`` along ``d`` agrees with
+:math:`\langle\nabla H(y),d\rangle_Y` to relative tolerance :math:`10^{-7}`.
+The fused ``value_and_grad`` also agrees with separate value and gradient calls.
 
 3 · Assemble the objective with the algebra
 -------------------------------------------
@@ -170,10 +168,10 @@ the gradient.
     slope = (J.value(X.axpy(h, d, x)) - J.value(X.axpy(-h, d, x))) / (2 * h)
     np.testing.assert_allclose(slope, X.inner(J.grad(x), d), rtol=1e-7)
 
-``J`` is a lazy ``SumFunctional`` of a ``ComposedFunctional``, a
-``ScaledFunctional`` and a ``ConstantFunctional``; only ``PseudoHuber``
-needed custom code. Its gradient equals the hand-derived chain-rule
-formula, and the finite-difference slope confirms both sign and scale.
+``J`` stores a ``SumFunctional`` containing a ``ComposedFunctional``, a
+``ScaledFunctional`` and a ``ConstantFunctional``. Only ``PseudoHuber`` required
+a new implementation. The directional finite difference checks the sign
+and scale of the chain-rule gradient.
 
 4 · Gradient descent with backtracking
 --------------------------------------
@@ -233,13 +231,13 @@ is reliably reachable.
 
 .. image:: 03_functionals_files/03_functionals_8_0.png
 
-The loop touches x only through ``X.axpy`` and ``X.norm``, and the
-gradient through ``value_and_grad``. It agrees with SciPy's BFGS to
-:math:`10^{-7}` in x, and the recorded values never increase. The gap
-decays linearly on the log scale, the rate expected for a strongly
-convex objective. The estimate stays close to ``x_true`` despite the
-four outliers: each entry of the coordinate derivative of H has
-magnitude below :math:`\delta`, however large the residual.
+The loop updates and measures x with ``X.axpy`` and ``X.norm`` and gets the
+gradient from ``value_and_grad``. The final x agrees with SciPy's BFGS to
+:math:`10^{-7}`. Recorded values decrease monotonically, and the gap decays
+linearly on the logarithmic plot, as expected for this strongly convex
+objective. All four outliers have bounded influence because each coordinate
+derivative of H has magnitude below :math:`\delta`. The estimate remains
+close to ``x_true``.
 
 5 · Gradients respect the geometry
 ----------------------------------
@@ -280,13 +278,11 @@ coordinate covector dH, paired with directions by the plain sum.
     x = ctx.asarray(rng.standard_normal(n))
     np.testing.assert_allclose(Jw.grad(x), J.grad(x))
 
-The finite-difference slope matches :math:`\langle\nabla_WH,d\rangle_W`
-and fails against the Euclidean pairing, so the weighted gradient is
-correct only in its own inner product. The last assertion shows the
-metric on Y cancelling in the pullback: :math:`A^\#=A^\top W` on
-:math:`X\to Y_W`, and :math:`A^\top W\,W^{-1}\partial H=A^\top\partial H`.
-Changing the metric of X, by contrast, changes the descent direction;
-:doc:`05_weighted_tikhonov` uses this as a preconditioner.
+The slope agrees with :math:`\langle\nabla_WH,d\rangle_W`. The Euclidean
+pairing misses it. In the pullback, :math:`A^\#=A^\top W` on :math:`X\to Y_W`,
+so :math:`A^\top W\,W^{-1}\partial H=A^\top\partial H`. The data weights
+cancel. Changing the domain metric on X changes the descent direction,
+as in the preconditioner in :doc:`05_weighted_tikhonov`.
 
 Check your understanding
 ------------------------
@@ -303,5 +299,5 @@ Check your understanding
   :math:`t\|g\|^2-O(t^2)`, which is strictly below :math:`t\|g\|^2`
   wherever J curves upward.
 
-**Next:** :doc:`4 · Tree spaces <04_tree_spaces>` — structured
+Continue with :doc:`4 · Tree spaces <04_tree_spaces>` to work with structured
 elements and block operators.

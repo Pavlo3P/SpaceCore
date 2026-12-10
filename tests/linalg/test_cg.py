@@ -148,6 +148,7 @@ class TestDiagnostics:
         (1., 1e-20, 1.), (1e-20, 1., 1.), (1., 1., 1e-20),
         (1., 1e-155, 1.),
     ])
+    @pytest.mark.regression("cg-scaling")
     def test_scaled_identity(self, operator_scale, rhs_scale, preconditioner_scale):
         ctx = make_ctx()
         X = sc.DenseCoordinateSpace((1,), ctx)
