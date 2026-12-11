@@ -197,6 +197,45 @@ _M = np.array([[1.0, 2.0, 0.0], [0.0, 1.0, 3.0], [2.0, 0.0, 1.0]])
 
 
 class TestChainRuleGradient:
+    @pytest.mark.regression("composed-functional-auxiliary-arguments")
+    @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+    def test_data_and_weight_reach_separate_and_fused_calls(self, backend):
+        from tests.test_compile import _backend
+
+        class LeastSquares(sc.Functional):
+            _fields = ("dom", "ctx")
+
+            def _value_core(self, y, data, *, weight):
+                return weight * self.ops.sum((y - data) ** 2) / 2
+
+            def _grad_core(self, y, data, *, weight):
+                return weight * (y - data)
+
+        if backend == "numpy":
+            ctx, compile_fn = sc.Context(sc.NumpyOps(), np.float64), None
+        else:
+            ctx, compile_fn = _backend(backend)
+        level = "standard" if backend == "numpy" else "none"
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([1., 4.])),
+                                    check_level=level)
+        Y = sc.DenseCoordinateSpace((2,), ctx, check_level=level)
+        loss = LeastSquares(Y) @ sc.DenseLinOp(ctx.asarray([[1., 2.], [0., 3.]]), X, Y)
+
+        def evaluate(x, data, weight):
+            value, gradient = loss.value_and_grad(x, data, weight=weight)
+            return (loss(x, data, weight=weight), loss.grad(x, data, weight=weight),
+                    loss.differential(x, data, weight=weight), value, gradient)
+
+        x, data = ctx.asarray([2., -1.]), ctx.asarray([1., -1.])
+        for run in ([evaluate, compile_fn(evaluate)] if compile_fn else [evaluate]):
+            for w in (1., 2.):
+                value, gradient, covector, fused_value, fused_gradient = run(x, data, ctx.asarray(w))
+                for output in (value, fused_value):
+                    np.testing.assert_allclose(to_numpy(output), 2.5 * w)
+                for output in (gradient, fused_gradient):
+                    np.testing.assert_allclose(to_numpy(output), np.array([-1., -2.]) * w)
+                np.testing.assert_allclose(to_numpy(covector), np.array([-1., -8.]) * w)
+
     """``ComposedFunctional`` had no gradient at all; it raised ``NotImplementedError``.
 
     The load-bearing case is **different** non-Euclidean metrics on domain and
