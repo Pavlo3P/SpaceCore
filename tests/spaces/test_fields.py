@@ -155,3 +155,14 @@ def test_unchecked_dynamic_scalar_compiles_without_reading_its_value(backend):
     for step in (.25, .75):
         x = ctx.asarray([2., 4.])
         np.testing.assert_allclose(np.asarray(update(ctx.asarray(step), x)), (1. - step) * np.array([2., 4.]))
+
+
+def test_empty_native_stack_has_trivial_algebra():
+    # Zero copies of a native element: eager vmap cannot run, the results are the empty input and 0.
+    from tests.linalg.test_native_krylov import PairSpace
+
+    S = PairSpace(sc.Context(sc.NumpyOps(), np.float64)).stacked(0)
+    z = S.zeros()
+    assert S.add(z, z).tail.shape == (0, 2)
+    assert S.scale(2.0, z).head.shape == (0,)
+    assert float(S.inner(z, z)) == 0.0

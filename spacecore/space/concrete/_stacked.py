@@ -343,23 +343,25 @@ def _copy(x: Any, i: int) -> Any:
 class _CopySumGeometry(InnerProduct):
     """The base inner product summed over the copies; Riesz maps act copy by copy."""
 
-    def __init__(self, base: InnerProductSpace):
-        self.base = base
+    def __init__(self, base: InnerProductSpace, count: int):
+        self.base, self.count = base, count
         self.is_euclidean = base.is_euclidean
 
     def __eq__(self, other: Any) -> bool:
-        return type(other) is _CopySumGeometry and other.base == self.base
+        return type(other) is _CopySumGeometry and other.base == self.base and other.count == self.count
 
     __hash__ = None
 
     def inner(self, ops, x, y):
+        if self.count == 0:  # eager vmap cannot run an empty batch; the empty sum is zero
+            return ops.zeros((), dtype=self.base.dtype)
         return ops.sum(ops.vmap(self.base._inner_core)(x, y))
 
     def riesz(self, ops, x):
-        return ops.vmap(self.base._riesz_core)(x)
+        return x if self.count == 0 else ops.vmap(self.base._riesz_core)(x)
 
     def riesz_inverse(self, ops, x):
-        return ops.vmap(self.base._riesz_inverse_core)(x)
+        return x if self.count == 0 else ops.vmap(self.base._riesz_inverse_core)(x)
 
 
 class _ElementStack(VectorSpace):
@@ -402,11 +404,12 @@ class _ElementStack(VectorSpace):
             lambda leaf: self.ops.broadcast_to(leaf, (self.count,) + tuple(leaf.shape)), zero, namespace="spacecore"
         )
 
+    # No copies: eager vmap cannot run an empty batch, and the result is the empty input.
     def _add_core(self, x: Any, y: Any) -> Any:
-        return self.base._add_batch_core(x, y)
+        return x if self.count == 0 else self.base._add_batch_core(x, y)
 
     def _scale_core(self, a: Any, x: Any) -> Any:
-        return self.base._scale_batch_core(a, x)
+        return x if self.count == 0 else self.base._scale_batch_core(a, x)
 
 
 class _InnerElementStack(_ElementStack, InnerProductSpace):
@@ -414,7 +417,7 @@ class _InnerElementStack(_ElementStack, InnerProductSpace):
 
     @property
     def geometry(self) -> InnerProduct:
-        return _CopySumGeometry(self.base)
+        return _CopySumGeometry(self.base, self.count)
 
 
 def _stack_elements(base: VectorSpace, count: int) -> _ElementStack:
