@@ -129,6 +129,77 @@ Change the noise growth from 30 to 3 and rerun. The weights then vary less
 across the signal, and the two best errors come within about 15 % of each
 other instead of about 40 %.
 
+Write your own operator
+-----------------------
+
+The blur is a convolution, so it need not be stored as a matrix. A ``LinOp``
+subclass supplies two cores: ``_apply_core`` for :math:`A` and ``_rapply_core``
+for the adjoint :math:`A^\#`. With Riesz maps :math:`R_X` and :math:`R_Y`
+(the Gram matrices of the two inner products), the adjoint is
+
+.. math::
+
+   A^\# = R_X^{-1}A^\top R_Y ,
+
+so writing it with the spaces' ``riesz`` and ``riesz_inverse`` makes the same
+class correct in every metric. Here :math:`(Ax)_i=\sum_j g(i-j)\,x_j/s_i`
+with a Gaussian :math:`g` and row sums :math:`s_i`, the matrix ``blur`` above.
+
+.. code:: python
+
+    g = np.exp(-(np.arange(1 - n, n) / 3) ** 2 / 2)
+    middle = slice(n - 1, 2 * n - 1)  # the n outputs aligned with the input
+    rows = np.convolve(np.ones(n), g)[middle]
+
+    class Blur(sc.LinOp):
+        """Normalized Gaussian blur applied by convolution."""
+
+        _fields = ("dom", "cod", "ctx")
+
+        def _apply_core(self, x):
+            return np.convolve(x, g)[middle] / rows
+
+        def _rapply_core(self, y):
+            transposed = np.convolve(self.codomain.riesz(y) / rows, g)[middle]
+            return self.domain.riesz_inverse(transposed)
+
+    B = Blur(X, Y)
+    np.testing.assert_allclose(B(v), blur @ v, atol=1e-14)
+    np.testing.assert_allclose(Y.inner(B(v), w), X.inner(v, B.H(w)))
+    np.testing.assert_allclose(solve(B, D, lam), x, rtol=1e-8, atol=1e-10)
+
+The base class supplies the adjoint view ``B.H`` and compositions such as
+``B.H @ B``, so ``solve`` and ``sc.cg`` run unchanged. The public calls
+``B(v)`` and ``B.H(w)`` add the membership checks around the two cores.
+
+Correlated noise needs a metric that is not diagonal. ``OperatorInnerProduct``
+takes the Riesz map and its inverse as operators on a Euclidean space; for
+noise covariance :math:`\Sigma` they are :math:`\Sigma^{-1}` and
+:math:`\Sigma`. The ``Blur`` class works there unchanged.
+
+.. code:: python
+
+    corr = 0.9 ** np.abs(grid[:, None] - grid)
+    cov = sigma[:, None] * corr * sigma
+    precision = np.linalg.inv(cov)
+    precision = (precision + precision.T) / 2  # the metric must be exactly symmetric
+    b_corr = blur @ x_true + np.linalg.cholesky(cov) @ np.random.default_rng(2).standard_normal(n)
+
+    E = sc.DenseCoordinateSpace((n,), ctx)
+    Y_corr = sc.DenseCoordinateSpace((n,), ctx, geometry=sc.OperatorInnerProduct(
+        sc.DenseLinOp(ctx.asarray(precision), E, E, ctx), sc.DenseLinOp(ctx.asarray(cov), E, E, ctx)))
+    B_corr = Blur(X, Y_corr)
+    np.testing.assert_allclose(Y_corr.inner(B_corr(v), w), X.inner(v, B_corr.H(w)))
+
+    normal = B_corr.H @ B_corr + lam * D.H @ D
+    x_corr = sc.cg(normal, B_corr.H(b_corr), tol=1e-10, maxiter=10 * n).x
+    gls = np.linalg.solve(blur.T @ precision @ blur + lam * diff.T @ diff, blur.T @ precision @ b_corr)
+    np.testing.assert_allclose(x_corr, gls, rtol=1e-6, atol=1e-8)
+
+The solve matches the dense generalized least-squares formula. ``Blur`` uses
+NumPy's ``convolve``, so this class runs on NumPy only; a backend-neutral
+version would call the context's array operations.
+
 Compare backends
 ----------------
 
