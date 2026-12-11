@@ -176,6 +176,9 @@ class PyTreeNode(ABC):
             ``aux`` — static metadata sufficient, with ``children``, to rebuild.
         """
         values = field_values(self)
+        if "check_level" not in values and hasattr(type(self), "_pytree_policy_key"):
+            # None is outside the constructor's (string) keywords and marks a policy to restore afterwards.
+            values[type(self)._pytree_policy_key] = self.check_level
         children = tuple(values.pop(name) for name in getattr(self, "_dynamic", ()))
         return children, tuple(values.items())
 
@@ -190,7 +193,12 @@ class PyTreeNode(ABC):
         children : tuple
             The dynamic members, possibly transformed or traced.
         """
-        return cls(**dict(aux), **dict(zip(getattr(cls, "_dynamic", ()), children)))
+        fields = dict(aux)
+        saved_level = fields.pop(None, None)
+        result = cls(**fields, **dict(zip(getattr(cls, "_dynamic", ()), children)))
+        if saved_level is not None:
+            result._check_level = saved_level  # custom constructor without a check_level keyword
+        return result
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         # A container that cannot flatten is abstract: refuse to build it.

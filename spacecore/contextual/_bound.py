@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from abc import ABC
+from inspect import Parameter, signature
 from typing import Any, Self
 
 from ..backend import BackendFamily, BackendOps
-from ..backend._container import field_values, rebuild_class
+from ..backend._container import PyTreeNode, field_values, rebuild_class
 from .._checks import (
     install_public_checks,
     CheckLevel,
@@ -39,6 +40,14 @@ class ContextBound(ABC):
         super().__init_subclass__(**kwargs)
         # Families implement ``_*_core``; a public operation they override keeps the base checks.
         install_public_checks(cls)
+        if getattr(cls, "tree_flatten", None) is PyTreeNode.tree_flatten and getattr(cls, "_fields", ()):
+            # Pass the policy at reconstruction where supported. Custom constructors can omit it.
+            try:
+                param = signature(cls).parameters.get("check_level")
+            except (TypeError, ValueError):  # a native constructor may expose no signature
+                param = None
+            accepts = param is not None and param.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+            cls._pytree_policy_key = "check_level" if accepts else None
         # Defining __eq__ sets __hash__ to None; a value class keeps its family's hash, which
         # hashes only structure every override of __eq__ also compares.
         if "__eq__" in vars(cls) and vars(cls).get("__hash__", ...) is None:

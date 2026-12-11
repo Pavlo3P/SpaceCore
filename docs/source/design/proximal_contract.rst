@@ -65,9 +65,10 @@ Sets and indicators
 A ``Set`` belongs to an ``ambient`` space and exposes ``contains(x)`` for
 membership and ``project(x)`` for projection.
 
-* ``sc.Set`` has **no cores**: a custom set overrides ``contains`` and ``project``
-  directly. ``contains`` may return ``None`` (membership unavailable); ``project``
-  defaults to raising ``CapabilityError``.
+* A custom set supplies ``_project_core`` and optionally ``_contains_core``.
+  The public methods check ambient membership according to the set's check level.
+  Existing public overrides receive the same checks. With the default cores,
+  ``contains`` returns ``None`` and ``project`` raises ``CapabilityError``.
 * Set ``is_convex = True`` to allow ``IndicatorFunctional(C)``; otherwise its
   constructor raises ``CapabilityError``.
 * ``IndicatorFunctional(C)`` is ``0`` on ``C`` and ``inf`` outside. Its value raises
@@ -102,10 +103,10 @@ interface.
        _fields = ("ambient", "check_level")
        is_convex = True
 
-       def contains(self, x):
+       def _contains_core(self, x):
            return self.ambient.norm(x) <= 1
 
-       def project(self, x):
+       def _project_core(self, x):
            radius = self.ambient.norm(x)
            return self.ambient.scale(1 / self.ops.maximum(radius, self.ops.ones_like(radius)), x)
 

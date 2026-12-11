@@ -99,12 +99,12 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         return BlockDiagonalLinOp(optree.tree_unflatten(self.dom.treedef, list(parts)), ctx or self.ctx)
 
     def tree_flatten(self):
-        return self.parts, (self.dom.treedef, self.ctx)
+        return self.parts, (self.dom.treedef, self.ctx, self.check_level)
 
     @classmethod
     def tree_unflatten(cls, aux, children):
-        treedef, ctx = aux
-        return cls(optree.tree_unflatten(treedef, list(children)), ctx)
+        treedef, ctx, *policy = aux  # older tree metadata has no explicit level
+        return cls(optree.tree_unflatten(treedef, list(children)), ctx, *policy)
 
     def _convert(self, new_ctx: Context) -> BlockDiagonalLinOp:
         return self._with_blocks([op.convert(new_ctx) for op in self.parts], new_ctx)
@@ -390,13 +390,13 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def tree_flatten(self):
         """Flatten row-major blocks for JAX pytree registration."""
-        return self.parts, (self._row_def, self._column_def)
+        return self.parts, (self._row_def, self._column_def, self.check_level)
 
     @classmethod
     def tree_unflatten(cls, aux: Any, children: Sequence[LinOp]) -> BlockMatrixLinOp:
         """Rebuild a block matrix from row-major pytree children."""
-        row_def, column_def = aux
-        return cls(_refold(row_def, column_def, children))
+        row_def, column_def, *policy = aux  # older tree metadata has no explicit level
+        return cls(_refold(row_def, column_def, children), *policy)
 
     @classmethod
     def from_operators(cls, parts: Sequence[LinOp]) -> BlockMatrixLinOp:
