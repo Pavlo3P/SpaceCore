@@ -486,3 +486,81 @@ def test_soft_threshold_kernel_used_by_spacecore_optimize():
     X = space(weighted=False)
     x = X.ctx.asarray([-2., .25, 3.])
     np.testing.assert_allclose(_soft_threshold(X.ops, x, .5), [-1.5, 0., 2.5])
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_array_weight_zero_and_positive_at_extended_values(backend):
+    X = space(backend, weighted=False, level="standard")
+    indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
+    x = X.ctx.asarray([1., -2., .25])
+
+    def evaluate(p, w):
+        F = sc.ScaledFunctional(w, indicator)
+        return F(p), F.prox(p, .5), F.conjugate_prox(p, .5)
+
+    runs = [evaluate]
+    if backend == "jax":
+        import jax
+        runs.append(jax.jit(evaluate))
+    elif backend == "torch":
+        import torch
+        runs.append(torch.compile(evaluate, fullgraph=True))
+    for run in runs:
+        for weight in (0., .7):
+            value, primal, dual = run(x, X.ctx.asarray(weight))
+            if weight == 0:
+                assert float(value) == 0.
+                np.testing.assert_allclose(array(X, primal), [1., -2., .25])
+                np.testing.assert_array_equal(array(X, dual), [0., 0., 0.])
+            else:
+                assert np.isposinf(float(value))
+                np.testing.assert_allclose(array(X, primal), [1., 0., .25])
+                np.testing.assert_allclose(array(X, dual), [0., -2., 0.])
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_scaled_value_preserves_weight_derivative_at_zero_and_one(backend):
+    X = space(backend, weighted=False, level="none")
+    square = sc.SquaredL2NormFunctional(X, check_level="none")
+    x = X.ctx.asarray([1., -2., 0.])
+
+    def value(w, p):
+        return sc.ScaledFunctional(w, square, check_level="none")(p)
+
+    if backend == "jax":
+        import jax
+        differentiate = jax.grad(value)
+        runs = [differentiate, jax.jit(differentiate)]
+        for run in runs:
+            for weight in (0., 1., 3.):
+                np.testing.assert_allclose(array(X, run(X.ctx.asarray(weight), x)), 2.5)
+    else:
+        import torch
+        for run in (value, torch.compile(value, fullgraph=True)):
+            for weight in (0., 1., 3.):
+                w = X.ctx.asarray(weight).requires_grad_()
+                derivative, = torch.autograd.grad(run(w, x), w)
+                np.testing.assert_allclose(array(X, derivative), 2.5)
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+def test_compiled_prox_weight_and_step_may_be_views_of_the_input():
+    torch = pytest.importorskip("torch")
+    X = space("torch", weighted=False, level="none")
+    indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X), check_level="none")
+    square = sc.SquaredL2NormFunctional(X, check_level="none")
+
+    def evaluate(x):
+        weight, step = x[0], x[2]
+        F = weight * indicator
+        return F.prox(x, step), F.conjugate_prox(x, step), (weight * square).conjugate_prox(x, step)
+
+    run = torch.compile(evaluate, fullgraph=True)
+    for weight in (0., .5):
+        v = np.array([weight, -2., .75])
+        primal, dual, quadratic = run(X.ctx.asarray(v))
+        np.testing.assert_allclose(array(X, primal), v if weight == 0 else np.maximum(v, 0))
+        np.testing.assert_allclose(array(X, dual), np.zeros_like(v) if weight == 0 else np.minimum(v, 0))
+        np.testing.assert_allclose(array(X, quadratic), v * weight/(weight + v[2]))

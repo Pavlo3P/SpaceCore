@@ -133,10 +133,34 @@ def _constant(f, geometry, x, step):
     return x
 
 
-def _scaled(f, geometry, x, step):
-    # Positive scaling preserves convexity and multiplies the proximal step.
-    validate_step(f.scalar, f, "scaled prox")
-    return _call_method_body(f.functional, "prox", x, step * f.scalar)
+def _scaled(f, geometry, x, step, *, conjugate=False, outer_scale=None):
+    validate_step(f.scalar, f, "scaled prox", positive=False)
+    weight = f.scalar if outer_scale is None else outer_scale * f.scalar
+
+    # Form the scalar outside a native conditional so a weight view cannot alias its input.
+    if not conjugate:
+        step = step * weight
+
+    def zero(p):
+        # The zero functional has identity prox; its conjugate projects onto zero.
+        return f.domain._scale_core(0, p) if conjugate else p
+
+    def positive(p):
+        if conjugate:
+            return _conjugate(f.functional, p, step, weight)
+        return _call_method_body(f.functional, "prox", p, step)
+
+    if isinstance(weight, numbers.Number):
+        return zero(x) if weight == 0 else positive(x)
+
+    is_zero = weight == 0
+    if conjugate:
+        # A scalar view of x cannot also be captured by torch.cond. Only its
+        # positive-branch value matters, so materialize the scalars, not a copy of x.
+        weight = f.ops.where(is_zero, f.ops.ones_like(weight), weight)
+        if not isinstance(step, numbers.Number):
+            step = f.ops.where(is_zero, f.ops.ones_like(step), step)
+    return f.ops.cond(is_zero, zero, positive, x)
 
 
 def _single_prox_term(f, geometry, x, step):
@@ -168,9 +192,7 @@ def _conjugate(f, x, step, scale):
     # An overridden prox must also change the dual. Match the resolved primal rule.
     rule = _find_rule("prox", f, geometry) if type(f).prox is Functional.prox else None
     if rule is _scaled:
-        validate_step(f.scalar, f, "scaled prox")
-        coefficient = f.scalar if scale is None else scale * f.scalar
-        return _conjugate(f.functional, x, step, coefficient)
+        return _scaled(f, geometry, x, step, conjugate=True, outer_scale=scale)
     if rule is _sum:
         term = _single_prox_term(f, geometry, x, step)
         return f.domain._scale_core(0, x) if term is None else _conjugate(term, x, step, scale)

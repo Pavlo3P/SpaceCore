@@ -112,7 +112,9 @@ class Algebraic:
         # Multiplication only, matched by identity: addition still reads scalar values.
         import torch
 
-        if kwargs or func not in (torch.mul, torch.Tensor.mul, torch.Tensor.__mul__, torch.Tensor.__rmul__):
+        muls = (torch.mul, torch.multiply, torch.Tensor.mul, torch.Tensor.multiply,
+                torch.Tensor.__mul__, torch.Tensor.__rmul__)
+        if kwargs or func not in muls:
             return NotImplemented
         a, b = args
         return _combine("mul", b, a) if func is torch.Tensor.__rmul__ else _combine("mul", a, b)

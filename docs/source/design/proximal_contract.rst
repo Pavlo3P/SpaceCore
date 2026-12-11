@@ -52,7 +52,8 @@ Theorem 6.45, p. 160, applied to the real Hilbert space of the objective.
 With diagonal metric ``W`` and ``f(x) = lam * ||x||_1``, the conjugate is the
 indicator of ``|W p| <= lam``. Its prox clips to these bounds. The built-in
 squared norm, finite constants and nonnegative orthant also use direct dual
-formulas. Positive scalings and finite additive shifts retain them. This avoids
+formulas. Positive scalings and finite additive shifts retain them. A zero
+weight gives the identity primal prox and the zero conjugate prox. This avoids
 subtracting two large, nearly equal vectors to recover a small dual result.
 
 A custom primal-only rule uses the displayed Moreau formula and needs its
