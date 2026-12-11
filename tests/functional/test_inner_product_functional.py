@@ -191,3 +191,96 @@ def test_dictionary_batch_values_follow_sample_count(numpy_ctx):
     x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
     xs = {key: np.stack([v, -v, 2 * v]) for key, v in x.items()}
     np.testing.assert_array_equal(sc.InnerProductFunctional(x, T).vvalue(xs), [30., -30., 60.])
+
+
+@pytest.mark.regression("functional-native-coordinates")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_native_linear_functional_batched_rows(backend):
+    from tests.linalg.test_native_krylov import Pair, PairSpace
+    from tests.test_compile import _backend
+
+    if backend == "numpy":
+        ctx, compile_fn = sc.Context(sc.NumpyOps(), np.float64), None
+    else:
+        ctx, compile_fn = _backend(backend)
+    space = PairSpace(ctx, check_level="none")
+    c = Pair(ctx.asarray(1.), ctx.asarray([2., 3.]))
+    f = sc.InnerProductFunctional(c, space)
+    assert f == f == sc.InnerProductFunctional(Pair(ctx.asarray(1.), ctx.asarray([2., 3.])), space)
+    assert f != sc.InnerProductFunctional(Pair(ctx.asarray(1.), ctx.asarray([3., 2.])), space)
+    rows = Pair(ctx.asarray([1., 2.]), ctx.asarray([[1., 2.], [2., 3.]]))
+
+    def evaluate(batch):
+        return f.vvalue(batch), f.vgrad(batch)
+
+    for evaluate_rows in ([evaluate, compile_fn(evaluate)] if compile_fn else [evaluate]):
+        for n in (2, 0):
+            batch = Pair(rows.head[:n], rows.tail[:n])
+            values, gradient = evaluate_rows(batch)
+            expected = [to_numpy(f(Pair(rows.head[i], rows.tail[i]))) for i in range(n)]
+            np.testing.assert_array_equal(to_numpy(values), expected)
+            assert isinstance(gradient, Pair)
+            np.testing.assert_array_equal(to_numpy(gradient.head), np.full(n, 1.))
+            np.testing.assert_array_equal(to_numpy(gradient.tail), np.tile([2., 3.], (n, 1)))
+
+
+@pytest.mark.regression("functional-native-coordinates")
+def test_native_gradient_checks_batch_lengths(numpy_ctx):
+    from tests.linalg.test_native_krylov import Pair, PairSpace
+
+    space = PairSpace(numpy_ctx, check_level="standard")
+    f = sc.InnerProductFunctional(space.zeros(), space)
+    with pytest.raises(ValueError, match="same leading axis"):
+        f.vgrad(Pair(np.zeros(2), np.zeros((3, 2))))
+
+
+@pytest.mark.regression("functional-bound-tree-layout")
+@pytest.mark.parametrize("mismatch", ["dictionary", "list", "arity", "leaf_shape", "metric"])
+def test_bound_tree_representer_requires_compatible_space(numpy_ctx, mismatch):
+    x = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    target = sc.TreeSpace((0, 0), (x, x))
+    if mismatch == "dictionary":
+        source = sc.TreeSpace({"a": 0, "b": 0}, (x, x))
+    elif mismatch == "list":
+        source = sc.TreeSpace([0, 0], (x, x))
+    elif mismatch == "arity":
+        source = sc.TreeSpace((0, 0, 0), (x, x, x))
+    elif mismatch == "leaf_shape":
+        source = sc.TreeSpace((0, 0), (sc.DenseCoordinateSpace((1, 2), numpy_ctx), x))
+    else:
+        weighted = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=sc.WeightedInnerProduct(np.array([1., 2.])))
+        source = sc.TreeSpace((0, 0), (weighted, x))
+    c = source.element(source.zeros())
+    with pytest.raises(TypeError, match="bound to a different TreeSpace"):
+        sc.InnerProductFunctional(c, target, check_level="standard")
+
+
+@pytest.mark.regression("functional-bound-tree-layout")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_bound_tree_representer_moves_with_its_space(numpy_ctx, backend):
+    from tests.test_compile import _backend
+
+    if backend == "numpy":
+        ctx, compile_fn = sc.Context(sc.NumpyOps(), np.float32), None
+    else:
+        ctx, compile_fn = _backend(backend)
+    x = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=sc.WeightedInnerProduct(np.array([1., 2.])))
+    u = sc.DenseCoordinateSpace((1,), numpy_ctx)
+    source = sc.TreeSpace({"b": 0, "a": 0}, (x, u))
+    target = sc.TreeSpace({"a": 0, "b": 0}, (x.convert(ctx), u.convert(ctx)), ctx=ctx)
+    data = source.element({"b": np.array([3.]), "a": np.array([1., 2.])})
+    f = sc.InnerProductFunctional(data, target, check_level="standard")
+    assert isinstance(f.representer, sc.TreeElement) and f.representer.space is target
+    assert all(ctx.ops.is_dense(leaf) and leaf.dtype == ctx.dtype for leaf in f.representer.leaves)
+    y = target.element({"a": ctx.asarray([2., 3.]), "b": ctx.asarray([4.])})
+
+    def value_and_grad(bound):
+        return f(bound), f.grad(bound), sc.InnerProductFunctional(bound, target, check_level="none")(bound)
+
+    for run in ([value_and_grad, compile_fn(value_and_grad)] if compile_fn else [value_and_grad]):
+        value, gradient, self_value = run(y)
+        np.testing.assert_array_equal(to_numpy(self_value), 38.)
+        np.testing.assert_array_equal(to_numpy(value), 26.)
+        assert isinstance(gradient, sc.TreeElement) and gradient.space == target
+        np.testing.assert_array_equal(to_numpy(gradient["a"]), [1., 2.])
+        np.testing.assert_array_equal(to_numpy(gradient["b"]), [3.])

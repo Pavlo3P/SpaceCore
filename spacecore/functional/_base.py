@@ -239,7 +239,11 @@ class Functional(Mapping, Generic[Domain]):
 
     def _vmap_vvalue(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element value over the leading axis.
-        _warn_vmap_fallback_once(self, "vvalue", _leading_batch_size(self.domain, xs))
+        size = _leading_batch_size(self.domain, xs, require_axis=True, check_leaves=self.check_level != "none")
+        if size == 0:
+            # No row is available to vmap; a real-valued functional fixes the output dtype.
+            return self.ops.zeros((0,), dtype=self.codomain.dtype)
+        _warn_vmap_fallback_once(self, "vvalue", size)
         return self.ops.vmap(self._value_core, in_axes=0, out_axes=0)(xs)
 
     def _vgrad_core(self, xs: Any) -> Any:

@@ -3,6 +3,8 @@ from __future__ import annotations
 from abc import abstractmethod
 from typing import Any, Callable
 
+import optree
+
 from ._base import Domain, Functional
 from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape, _leading_batch_size
 from .._checks import checked_method
@@ -13,36 +15,34 @@ from ..space import Space, CoordinateSpace, TreeElement, TreeSpace
 
 def _broadcast_space_element(space: Any, value: Any, n: int) -> Any:
     """Broadcast a single space element to a leading-axis batch of size ``n``."""
-    # Tree spaces broadcast leaf by leaf; array spaces to (n, *shape).
     if isinstance(space, TreeSpace):
-        return space.unflatten_tree(
-            tuple(
-                _broadcast_space_element(part, component, n)
-                for part, component in zip(space.leaf_spaces, space.flatten_tree(value))
-            )
-        )
-    return space.ops.broadcast_to(value, (n,) + tuple(space.shape))
+        return space._map(lambda part, leaf: _broadcast_space_element(part, leaf, n), value)
+    if isinstance(space, CoordinateSpace):
+        return space.ops.broadcast_to(value, (n, *space.shape))
+    # Broadcast native leaves independently, without constructing flat coordinates.
+    return optree.tree_map(lambda leaf: space.ops.broadcast_to(leaf, (n, *leaf.shape)),
+                           value, namespace="spacecore")
 
 
-
-def _convert_space_element(space: Space, value: Any) -> Any:
-    """Convert a value recursively into a possibly tree-valued space."""
-    # Tree spaces convert leaf by leaf; other spaces convert the array directly.
+def _convert_space_element(space: Space, value: Any, check_bound: bool = True) -> Any:
+    """Move a representer to its domain without discarding its bound space."""
     if isinstance(space, TreeSpace):
         if isinstance(value, TreeElement):
-            source_spaces = value.space.leaf_spaces
+            source = value.space
+            if source is space:
+                return value
+            # Check the original structure, leaf shapes and metrics before moving any values.
+            if check_bound and source.convert(space.ctx) != space:
+                raise TypeError("TreeElement is bound to a different TreeSpace.")
             leaves = value.leaves
-            converted = tuple(
-                target._unflatten_core(space.ctx.asarray(source._flatten_core(leaf)))
-                for source, target, leaf in zip(source_spaces, space.leaf_spaces, leaves)
-            )
-        else:
-            leaves = space.flatten_tree(value)
-            converted = tuple(
-                _convert_space_element(leaf_space, leaf)
-                for leaf_space, leaf in zip(space.leaf_spaces, leaves)
-            )
-        return space.unflatten_tree(converted)
+            if source.ctx != space.ctx:
+                # Coordinate leaves may have their own representation on the destination backend.
+                leaves = tuple(
+                    target._unflatten_core(space.ctx.asarray(origin._flatten_core(leaf)))
+                    for origin, target, leaf in zip(source.leaf_spaces, space.leaf_spaces, leaves, strict=True)
+                )
+            return space._from_components(leaves, like=value)
+        return space._map(lambda part, leaf: _convert_space_element(part, leaf, check_bound), value)
     if not isinstance(space, CoordinateSpace):
         return value
     return space.ctx.asarray(value)
@@ -68,7 +68,7 @@ class LinearFunctional(Functional[Domain]):
     def _vgrad_core(self, xs: Any) -> Any:
         # A linear functional's gradient is its representer, repeated per batch row.
         dom = self.dom
-        n = _leading_batch_size(dom, xs)
+        n = _leading_batch_size(dom, xs, require_axis=True, check_leaves=self.check_level != "none")
         return _broadcast_space_element(dom, self.representer, n)
 
 
@@ -114,7 +114,9 @@ class InnerProductFunctional(LinearFunctional[Domain]):
         return self.domain._real_inner_core(self._c, x)
 
     def _vvalue_core(self, xs: Any) -> Any:
-        return _batched_real_pairing(self.domain, self._c, xs)
+        if isinstance(self.domain, CoordinateSpace):
+            return _batched_real_pairing(self.domain, self._c, xs)
+        return self._vmap_vvalue(xs)
 
     def __init__(
         self,
@@ -125,7 +127,7 @@ class InnerProductFunctional(LinearFunctional[Domain]):
     ) -> None:
         super().__init__(dom, ctx, check_level=check_level)
         # Store the representer on the functional's backend, and check it belongs.
-        self._c = _convert_space_element(self.domain, c)
+        self._c = _convert_space_element(self.domain, c, self.check_level != "none")
         if self._checks_at_least("standard"):
             self.domain._check_member(self._c)
 
@@ -141,11 +143,22 @@ class InnerProductFunctional(LinearFunctional[Domain]):
             return NotImplemented
         if self.domain != other.domain or self.codomain != other.codomain:                         # Tier 2: domain before allclose
             return False
-        return bool(self.ops.allclose(                          # Tier 3: representer
-            self.domain._flatten_core(self._c),
-            other.domain._flatten_core(other._c),
-            rtol=0, atol=0, equal_nan=True,
-        ))
+        if self._c is other._c:
+            return True
+        if isinstance(self.domain, CoordinateSpace):
+            return bool(self.ops.allclose(self.domain._flatten_core(self._c),
+                                         self.domain._flatten_core(other._c),
+                                         rtol=0, atol=0, equal_nan=True))
+        # Compare declared native structure and exact dynamic leaves; a completely
+        # opaque leaf can establish equality by identity alone.
+        a, a_spec = optree.tree_flatten(self._c, namespace="spacecore")
+        b, b_spec = optree.tree_flatten(other._c, namespace="spacecore")
+        return a_spec == b_spec and all(
+            x is y or (self.ops.is_dense(x) and self.ops.is_dense(y) and x.shape == y.shape
+                       and bool(self.ops.allclose(x, y, rtol=0, atol=0, equal_nan=True)))
+            for x, y in zip(a, b)
+        )
+
 
 class MatrixFreeLinearFunctional(LinearFunctional[Domain]):
     """

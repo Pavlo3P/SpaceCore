@@ -108,6 +108,16 @@ class PyTreeRegistry:
 registry = PyTreeRegistry()
 
 
+def _register_eager_tree(cls: type) -> None:
+    import optree
+
+    # Eager vmap traverses native elements. Plain optree block templates still see operators as leaves.
+    optree.register_pytree_node(cls, lambda x: x.tree_flatten(), cls.tree_unflatten, namespace="spacecore")
+
+
+registry.register_backend("optree", _register_eager_tree)
+
+
 def field_values(obj: Any) -> dict[str, Any]:
     """Map each constructor field ``obj`` declares in ``_fields`` to its current value."""
     values = {}

@@ -590,9 +590,9 @@ class BackendOps(ABC, Generic[DenseT]):
         import optree
 
         def mapped(*args: Any) -> Any:
-            leaves, spec = optree.tree_flatten(args, none_is_leaf=True)
+            leaves, spec = optree.tree_flatten(args, none_is_leaf=True, namespace="spacecore")
             prefix = tuple(in_axes) if isinstance(in_axes, (tuple, list)) else in_axes
-            axes = optree.broadcast_prefix(prefix, args, none_is_leaf=True)
+            axes = optree.broadcast_prefix(prefix, args, none_is_leaf=True, namespace="spacecore")
             sizes = {leaf.shape[axis] for leaf, axis in zip(leaves, axes) if axis is not None}
             if not sizes:
                 return fn(*args)
@@ -610,10 +610,10 @@ class BackendOps(ABC, Generic[DenseT]):
                                       for leaf, axis in zip(moved, axes))
 
             outputs = [fn(*row(i)) for i in range(size)]
-            output_axes = optree.tree_broadcast_prefix(out_axes, outputs[0], none_is_leaf=True)
+            output_axes = optree.tree_broadcast_prefix(out_axes, outputs[0], none_is_leaf=True, namespace="spacecore")
             return optree.tree_map(
                 lambda axis, *values: values[0] if axis is None else self.stack(values, axis=axis),
-                output_axes, *outputs, none_is_leaf=True,
+                output_axes, *outputs, none_is_leaf=True, namespace="spacecore",
             )
 
         return mapped

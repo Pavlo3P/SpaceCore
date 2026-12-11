@@ -3,6 +3,8 @@ from __future__ import annotations
 import warnings
 from typing import Any
 
+import optree
+
 from .space.checks import _run_checks
 from .space._capabilities import _CAP_BATCH, _CAP_INNER, require
 
@@ -31,14 +33,28 @@ def _check_scalar_shape(values: Any, shape: tuple[int, ...]) -> None:
         raise ValueError(f"Expected {kind} with shape {shape}, got {value_shape}.")
 
 
-def _leading_batch_size(space: Any, xs: Any) -> int:
-    """Return the leading batch size for dense-array batches."""
+def _leading_batch_size(
+    space: Any, xs: Any, *, require_axis: bool = False, check_leaves: bool = False
+) -> int:
+    """Read the leading array axis; unshaped values give zero unless a batch is required."""
     from .space import TreeSpace
 
     if isinstance(space, TreeSpace):
-        return _leading_batch_size(space.leaf_spaces[0], space._components(xs)[0])
-    shape = tuple(getattr(xs, "shape", ()))
-    return int(shape[0]) if shape else 0
+        return _leading_batch_size(space.leaf_spaces[0], space._components(xs)[0], require_axis=require_axis)
+    shape = getattr(xs, "shape", None)
+    if shape is None:
+        # Native leaves may have different element shapes but must share one batch axis.
+        leaves = optree.tree_leaves(xs, namespace="spacecore")
+        shape = getattr(leaves[0], "shape", ()) if leaves else ()
+        if check_leaves and shape and any(
+            not getattr(leaf, "shape", ()) or leaf.shape[0] != shape[0] for leaf in leaves[1:]
+        ):
+            raise ValueError("Native batch leaves must have the same leading axis length.")
+    if shape:
+        return shape[0]
+    if require_axis:
+        raise ValueError("A batch needs an array leaf with a leading axis.")
+    return 0
 
 
 def _warn_vmap_fallback_once(obj: Any, method: str, batch_size: int) -> None:
