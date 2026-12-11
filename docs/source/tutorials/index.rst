@@ -42,7 +42,7 @@ otherwise independent.
 
 * :doc:`01_getting_started` sets up a problem as it is written on paper, with a space,
   an operator and two functionals, and solves it with a proximal gradient loop.
-* :doc:`05_weighted_tikhonov` changes the metric of a space. Adjoints, gradients and
+* :doc:`02_geometry` puts a noise model into the metric of a space. Adjoints, gradients and
   the solver follow the new inner product without changes to the loop.
 * :doc:`03_structured_unknowns` puts several unknowns in one ``TreeSpace`` and solves a
   block system with block operators.
@@ -56,7 +56,7 @@ otherwise independent.
    :maxdepth: 1
 
    01_getting_started
-   05_weighted_tikhonov
+   02_geometry
    03_structured_unknowns
    05_duality_and_constraints
    07_manifold_descent
