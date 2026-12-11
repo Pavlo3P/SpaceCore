@@ -52,10 +52,42 @@ def test_factored_operations_compile(backend):
 
 
 @pytest.mark.regression("low-rank-signed-norm-cancellation")
-def test_signed_factor_norm_does_not_cancel_in_float32():
+@pytest.mark.parametrize("n", [2, 3])  # rank = n takes the dense branch, rank < n the QR one
+def test_signed_factor_norm_does_not_cancel_in_float32(n):
     # The second column's squared norm rounds to 1, so the Gram form cancelled to 0.
     ctx = sc.Context(sc.NumpyOps(), np.float32)
-    H = sc.HermitianSpace(2, ctx=ctx)
-    L = sc.LowRankElement(H, ctx.asarray([[1, 1], [0, 1e-4]]), ctx.asarray([1, -1]))
+    H = sc.HermitianSpace(n, ctx=ctx)
+    U = np.zeros((n, 2))
+    U[0], U[1, 1] = 1, 1e-4
+    L = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1, -1]))
     np.testing.assert_allclose(H.norm(L), H.norm(L.densify()), rtol=1e-3)
     np.testing.assert_allclose(sc.SquaredL2NormFunctional(H)(L), 1e-8, rtol=1e-3)  # ||L||^2 / 2 = 2 (1e-4)^2 / 2
+
+
+@pytest.mark.regression("low-rank-qr-factor-gradient")
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_factor_gradient_with_dependent_columns(backend, compiled):
+    # Two identical columns: QR's derivative is NaN; the gradient must match the dense one.
+    from tests.test_compile import _backend
+
+    ctx, compile_ = _backend(backend)
+    H = sc.HermitianSpace(3, ctx=ctx)
+    f = sc.SquaredL2NormFunctional(H)
+    d = ctx.asarray([1.0, 2.0])
+    U0 = np.array([[1.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
+    D = (U0 * [1.0, 2.0]) @ U0.T
+    expected = 2 * (D @ U0) * [1.0, 2.0]  # d/dU of ||U diag(d) U^T||^2 / 2
+    loss = lambda U: f(sc.LowRankElement(H, U, d))
+    if backend == "jax":
+        import jax
+        grad = jax.grad(loss)
+        grad = jax.jit(grad) if compiled else grad
+        actual = grad(ctx.asarray(U0))
+    else:
+        import torch
+        def grad(U):
+            U = U.detach().requires_grad_()
+            return torch.autograd.grad(loss(U), U)[0]
+        actual = (torch.compile(grad) if compiled else grad)(ctx.asarray(U0))
+    np.testing.assert_allclose(np.asarray(actual), expected, rtol=1e-6)

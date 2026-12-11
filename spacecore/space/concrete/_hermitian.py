@@ -148,15 +148,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         if not (x_low or y_low):
             return super()._inner_core(x, y)
         if x_low and y_low:
-            # Compress both onto one orthonormal basis, [U1 U2] = Q R, and pair the small
-            # matrices R_k D_k R_k*. The Gram form sum d1_i d2_j |u1_i* u2_j|^2 cancels to zero
-            # for signed weights once a column norm rounds (low-rank-signed-norm-cancellation).
-            U = x.U if x is y else ops.concatenate([x.U, y.U], axis=1)
-            R = ops.xp.linalg.qr(U)[1]  # reduced mode is the default on every backend
-            R1, R2 = (R, R) if x is y else (R[:, : x.d.shape[0]], R[:, x.d.shape[0]:])
-            S1 = (R1 * x.d) @ ops.conj(ops.swapaxes(R1, -1, -2))
-            S2 = (R2 * y.d) @ ops.conj(ops.swapaxes(R2, -1, -2))
-            return ops.sum(ops.real(ops.conj(S1) * S2))
+            return _pair_low_rank(ops, x, y, self.n)
         low, dense = (x, y) if x_low else (y, x)
         # tr(U D U* B) = sum_i d_i u_i* B u_i, real because B is Hermitian.
         quad = ops.einsum("ji,jk,ki->i", ops.conj(low.U), dense, low.U)
@@ -249,3 +241,35 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         fevals = self._apply_entrywise(evals, f)
 
         return self.eig_to_dense(fevals, evecs)
+
+
+def _herm_t(ops: Any, A: Any) -> Any:
+    return ops.conj(ops.swapaxes(A, -1, -2))
+
+
+def _stop_gradient(ops: Any, a: Any) -> Any:
+    # ponytail: private, not a BackendOps method; promote it if a second caller appears.
+    if ops.family == "jax":
+        import jax
+        return jax.lax.stop_gradient(a)
+    return a.detach() if ops.family == "torch" else a
+
+
+def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
+    """Frobenius pairing of two LowRankElements without forming an n x n matrix when r < n."""
+    pair = lambda S1, S2: ops.sum(ops.real(ops.conj(S1) * S2))
+    r1, r2 = x.d.shape[0], y.d.shape[0]
+    if (r1 if x is y else r1 + r2) >= n:
+        # Factors as wide as the space: the dense products are no larger, exact and smooth.
+        S1 = (x.U * x.d) @ _herm_t(ops, x.U)
+        return pair(S1, S1 if x is y else (y.U * y.d) @ _herm_t(ops, y.U))
+    # Value: compress onto [U1 U2] = Q R and pair the small R_k D_k R_k*. The Gram form
+    # sum d1_i d2_j |u1_i* u2_j|^2 cancels to zero for signed weights once a column norm
+    # rounds (low-rank-signed-norm-cancellation). Gradient: the Gram form, which is the same
+    # function; QR's derivative is NaN for dependent columns (low-rank-qr-factor-gradient).
+    G = ops.abs(_herm_t(ops, x.U) @ y.U)
+    gram = x.d @ (G * G) @ y.d
+    R = ops.xp.linalg.qr(x.U if x is y else ops.concatenate([x.U, y.U], axis=1))[1]  # reduced by default
+    R1, R2 = (R, R) if x is y else (R[:, :r1], R[:, r1:])
+    accurate = pair((R1 * x.d) @ _herm_t(ops, R1), (R2 * y.d) @ _herm_t(ops, R2))
+    return gram + _stop_gradient(ops, accurate - gram)
