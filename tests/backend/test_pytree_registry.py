@@ -430,3 +430,61 @@ def test_round_trip_contract():
     original = Pair(1.0, 2.0)
     children, aux = original.tree_flatten()
     assert Pair.tree_unflatten(aux, children) == original
+
+
+@pytest.mark.regression("jax-static-child-check-policy")
+def test_jax_unflattens_a_saved_tree_with_plain_space_metadata():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+    import spacecore as sc
+
+    ctx = sc.Context(sc.JaxOps(), jnp.float32)
+    space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
+    element = sc.DenseElement(space, space.zeros())
+    leaves, public_aux = element.tree_flatten()
+    assert public_aux is space
+    spec = jax.tree_util.tree_structure(element)
+    legacy = jax.tree_util.PyTreeDef.from_node_data_and_children(
+        jax.tree_util.default_registry, (type(element), public_aux), spec.children()
+    )
+    rebuilt = jax.tree_util.tree_unflatten(legacy, leaves)
+    assert rebuilt.space is space
+
+
+@pytest.mark.regression("jax-static-child-check-policy")
+def test_jax_tracks_custom_dictionary_metadata_and_changes_to_the_cap():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+    import spacecore as sc
+    from spacecore.backend import PyTreeNode
+
+    class Call(PyTreeNode):
+        def __init__(self, space):
+            self.space = space
+
+        def tree_flatten(self):
+            return (), {"space": self.space}
+
+        @classmethod
+        def tree_unflatten(cls, aux, children):
+            return cls(aux["space"])
+
+    @jax.jit
+    def checked(call, x):
+        call.space.check_member(x)
+        return x + (sc.get_traced_check_level() == "strict")
+
+    ctx = sc.Context(sc.JaxOps(), jnp.float32)
+    unchecked = Call(sc.DenseCoordinateSpace((2,), ctx, check_level="none"))
+    strict = Call(sc.DenseCoordinateSpace((2,), ctx, check_level="strict"))
+    wrong = jnp.zeros(3)
+    old = sc.get_traced_check_level()
+    try:
+        sc.set_traced_check_level("cheap")
+        assert checked(unchecked, wrong).tolist() == [0., 0., 0.]
+        with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+            checked(strict, wrong)
+        sc.set_traced_check_level("strict")
+        assert checked(unchecked, wrong).tolist() == [1., 1., 1.]
+    finally:
+        sc.set_traced_check_level(old)

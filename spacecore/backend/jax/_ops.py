@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Sequence, Literal, Tuple, Callable, Optional, Type, cast
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Sequence, Literal, NamedTuple, Tuple, Callable, Optional, Type, cast
 from warnings import warn
 
+from ..._checks import get_traced_check_level
 from .._family import BackendFamily
 from .._ops import BackendOps
 from ..numpy import NumpyOps
@@ -19,6 +21,37 @@ if TYPE_CHECKING:
     NativeArray = Array
 else:
     NativeArray = DenseArray
+
+
+class _PolicyAux(NamedTuple):
+    metadata: Any
+    cap: str
+    levels: tuple[str, ...]
+
+
+def _static_check_levels(metadata: Any) -> Iterator[str]:
+    """Read validation policies of objects held static by a JAX tree, including their children."""
+    import optree
+
+    from .._container import field_values
+    from ...contextual._bound import ContextBound
+
+    # The default optree namespace leaves SpaceCore objects intact. Arrays are never iterated.
+    for obj in optree.tree_leaves(metadata):
+        if isinstance(obj, ContextBound):
+            yield obj.check_level
+            if getattr(type(obj), "_fields", ()):
+                yield from _static_check_levels(tuple(field_values(obj).values()))
+
+
+def _jax_flatten(obj: Any):
+    children, metadata = obj.tree_flatten()
+    cap = get_traced_check_level()
+    if cap == "none":
+        return children, metadata
+    levels = tuple(_static_check_levels(metadata))
+    # Mathematical equality ignores validation. Only JAX's compilation key needs the extra fields.
+    return children, _PolicyAux(metadata, cap, levels)
 
 
 class JaxOps(BackendOps[NativeArray]):
@@ -48,28 +81,17 @@ class JaxOps(BackendOps[NativeArray]):
 
     @classmethod
     def install_pytree_protocol(cls) -> None:
-        """Register SpaceCore containers as JAX pytree nodes.
-
-        Each class's own ``tree_flatten``/``tree_unflatten`` pair is used. While the traced
-        check cap is on, the aux JAX compares also carries the check levels inside it.
-        """
+        """Register containers with policy-aware static keys for JIT cache lookup."""
         import jax
 
-        from ..._checks import get_traced_check_level
-        from .._container import registry, static_policies
+        from .._container import registry
 
-        def register(cls: type) -> type:
-            # Space equality ignores check levels, so a trace cached for a permissive static child
-            # would serve a strict one (jax-static-child-check-policy). While the traced cap is on,
-            # the levels join the aux; with the default cap aux is the class's own.
-            def flatten(x):
-                children, aux = x.tree_flatten()
-                if get_traced_check_level() == "none":
-                    return children, (aux,)
-                return children, (aux, static_policies(aux))
+        def register(node: type) -> None:
+            def unflatten(aux, children):
+                # Saved JAX trees can contain the original, unwrapped metadata.
+                return node.tree_unflatten(aux.metadata if isinstance(aux, _PolicyAux) else aux, children)
 
-            jax.tree_util.register_pytree_node(cls, flatten, lambda aux, children: cls.tree_unflatten(aux[0], children))
-            return cls
+            jax.tree_util.register_pytree_node(node, _jax_flatten, unflatten)
 
         registry.register_backend("jax", register)
 

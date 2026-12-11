@@ -155,15 +155,6 @@ def field_values(obj: Any) -> dict[str, Any]:
     return values
 
 
-def static_policies(aux: Any) -> Any:
-    """Check levels inside static metadata, which equality ignores; recursive through fields and tuples."""
-    if getattr(type(aux), "_fields", ()) and hasattr(aux, "check_level"):
-        return aux.check_level, static_policies(tuple(field_values(aux).values()))
-    if isinstance(aux, tuple):
-        return tuple(static_policies(a) for a in aux)
-    return None
-
-
 def rebuild_class(cls: type) -> type:
     """Return the class a conversion rebuilds ``cls`` through: the nearest one whose ``__new__`` picks the subclass.
 
