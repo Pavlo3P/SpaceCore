@@ -105,6 +105,9 @@ def test_forward_value_survives_scaling_and_adjacent_columns(backend):
     H = sc.HermitianSpace(3, ctx=ctx)
     big = sc.LowRankElement(H, ctx.asarray([[1e10], [0.0], [0.0]]), ctx.asarray([1e-20]))
     assert abs(float(H.inner(big, big)) - 1.0) < 1e-5
+    # Finite value 1e20 whose unweighted Gram entry 1e40 overflows float32: was NaN on JAX/Torch.
+    huge = sc.LowRankElement(H, ctx.asarray([[1e20], [0.0], [0.0]]), ctx.asarray([1e-30]))
+    np.testing.assert_allclose(float(H.inner(huge, huge)), 1e20, rtol=1e-5)
     a = np.float32(0.4452)
     U = np.array([[a, np.nextafter(a, np.float32(np.inf))], [0, 0], [0, 0]], dtype=np.float32)
     near = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1.0, -1.0]))

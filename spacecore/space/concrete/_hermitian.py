@@ -263,9 +263,8 @@ def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
     R1, R2 = (R, R) if x is y else (R[:, :r1], R[:, r1:])
     accurate = pair((R1 * x.d) @ _herm_t(ops, R1), (R2 * y.d) @ _herm_t(ops, R2))
     # Gradient: the Gram form, the same function, since QR's derivative is NaN for dependent
-    # columns (low-rank-qr-factor-gradient). Each weight scales its Gram factor before the
-    # product, so a huge column with a tiny weight does not overflow. The value stays QR's.
+    # columns (low-rank-qr-factor-gradient). Each weight scales its factor before the product:
+    # an overflowing U1* U2 would put inf - inf = NaN into the straight-through value.
     def gram() -> Any:
-        G = _herm_t(ops, x.U) @ y.U
-        return pair(x.d[:, None] * G, G * y.d[None, :])
+        return pair(_herm_t(ops, x.U * x.d) @ y.U, _herm_t(ops, x.U) @ (y.U * y.d))
     return ops._straight_through(accurate, gram)
