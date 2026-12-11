@@ -49,3 +49,13 @@ def test_factored_operations_compile(backend):
     call = lambda a, b, m: (H.inner(a, b), H.inner(a, m), H.trace(a), H.norm(a))
     for eager, compiled in zip(call(L1, L2, B), compile_(call)(L1, L2, B)):
         np.testing.assert_allclose(np.asarray(compiled), np.asarray(eager), rtol=1e-4)
+
+
+@pytest.mark.regression("low-rank-signed-norm-cancellation")
+def test_signed_factor_norm_does_not_cancel_in_float32():
+    # The second column's squared norm rounds to 1, so the Gram form cancelled to 0.
+    ctx = sc.Context(sc.NumpyOps(), np.float32)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    L = sc.LowRankElement(H, ctx.asarray([[1, 1], [0, 1e-4]]), ctx.asarray([1, -1]))
+    np.testing.assert_allclose(H.norm(L), H.norm(L.densify()), rtol=1e-3)
+    np.testing.assert_allclose(sc.SquaredL2NormFunctional(H)(L), 1e-8, rtol=1e-3)  # ||L||^2 / 2 = 2 (1e-4)^2 / 2

@@ -148,9 +148,15 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         if not (x_low or y_low):
             return super()._inner_core(x, y)
         if x_low and y_low:
-            # tr(U1 D1 U1* U2 D2 U2*) = sum_ij d1_i d2_j |u1_i* u2_j|^2, with r1 x r2 work.
-            G = ops.abs(ops.conj(ops.swapaxes(x.U, -1, -2)) @ y.U)
-            return x.d @ (G * G) @ y.d
+            # Compress both onto one orthonormal basis, [U1 U2] = Q R, and pair the small
+            # matrices R_k D_k R_k*. The Gram form sum d1_i d2_j |u1_i* u2_j|^2 cancels to zero
+            # for signed weights once a column norm rounds (low-rank-signed-norm-cancellation).
+            U = x.U if x is y else ops.concatenate([x.U, y.U], axis=1)
+            R = ops.xp.linalg.qr(U)[1]  # reduced mode is the default on every backend
+            R1, R2 = (R, R) if x is y else (R[:, : x.d.shape[0]], R[:, x.d.shape[0]:])
+            S1 = (R1 * x.d) @ ops.conj(ops.swapaxes(R1, -1, -2))
+            S2 = (R2 * y.d) @ ops.conj(ops.swapaxes(R2, -1, -2))
+            return ops.sum(ops.real(ops.conj(S1) * S2))
         low, dense = (x, y) if x_low else (y, x)
         # tr(U D U* B) = sum_i d_i u_i* B u_i, real because B is Hermitian.
         quad = ops.einsum("ji,jk,ki->i", ops.conj(low.U), dense, low.U)
