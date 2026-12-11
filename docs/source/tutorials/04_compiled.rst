@@ -72,7 +72,7 @@ fallback, so a passing run means the whole loop compiled.
     if importlib.util.find_spec("jax"):
         import jax
         jax.config.update("jax_enable_x64", True)
-        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+        backends["JAX, compiled"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
     if importlib.util.find_spec("torch"):
         import torch
         torch_ctx = sc.Context(sc.TorchOps(), torch.float64)
@@ -114,7 +114,7 @@ about the same time.
     timing = {name: seconds(solvers[name], ctx.asarray(y_data), sync)
               for name, (ctx, _, sync) in backends.items()}
 
-    if "JAX" in backends:
+    if "JAX, compiled" in backends:
         import jax.numpy as jnp
 
         Dm = jnp.asarray(np.diff(np.eye(n), axis=0))
@@ -127,8 +127,8 @@ about the same time.
                 return x_new, jnp.clip(p + 0.495 * (Dm @ (2 * x_new - x)), -lam, lam)
             return jax.lax.fori_loop(0, iters, step, (y, jnp.zeros(n - 1)))[0]
 
-        np.testing.assert_allclose(raw_solve(jnp.asarray(y_data)), results["JAX"], atol=1e-10)
-        timing["JAX, plain arrays"] = seconds(raw_solve, jnp.asarray(y_data), jax.block_until_ready)
+        np.testing.assert_allclose(raw_solve(jnp.asarray(y_data)), results["JAX, compiled"], atol=1e-10)
+        timing["JAX, compiled plain arrays"] = seconds(raw_solve, jnp.asarray(y_data), jax.block_until_ready)
 
     print({name: f"{1e3 * t:.1f} ms" for name, t in timing.items()})
 

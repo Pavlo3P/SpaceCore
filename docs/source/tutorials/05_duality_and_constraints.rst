@@ -191,7 +191,7 @@ Checks are off in the timed runs: each backend builds its objects inside
     if importlib.util.find_spec("jax"):
         import jax
         jax.config.update("jax_enable_x64", True)
-        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+        backends["JAX, compiled"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
     if importlib.util.find_spec("torch"):
         import torch
         torch_ctx = sc.Context(sc.TorchOps(), torch.float64)
