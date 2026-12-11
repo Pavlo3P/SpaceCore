@@ -77,8 +77,8 @@ gradient step, then rescale every row back to unit length:
         values.append(cost(sc.LowRankElement(H, V, weights)))
         V = update(cost, weights, eta, V)
     X = sc.LowRankElement(H, V, weights)
-    bound = -cost(X)
-    print(f"SDP bound: {bound:.6f}")
+    relaxed = -float(cost(X))
+    print(f"relaxation value: {relaxed:.6f}")
 
 The loop never forms an :math:`n\times n` matrix. ``cost.grad(X)`` is the
 stored matrix :math:`C`, and the product with :math:`V` costs
@@ -101,14 +101,27 @@ diagonal gives :math:`\langle\operatorname{Diag}(y),Z\rangle=\sum_iy_i`, so
 The last equality is the trace of :math:`CX`. So :math:`S\succeq 0` proves
 that :math:`X` solves the relaxation, whatever rank :math:`r` was used.
 
+A computed :math:`S` is positive semidefinite only up to rounding. Shift the
+dual variables down by :math:`\mu\ge\max(0,-\lambda_{\min}(S))`: the slack
+becomes :math:`S+\mu I\succeq 0`, the argument above applies to
+:math:`y-\mu\mathbf 1`, and every cut is at most
+
+.. math::
+
+   \text{bound}=-\sum_i y_i+n\mu .
+
 .. code:: python
 
     Vd = np.asarray(V)
     y = np.einsum("ij,ij->i", -laplacian / 4 @ Vd, Vd)  # y_i = (C X)_ii
     S = -laplacian / 4 - np.diag(y)
-    assert np.linalg.eigvalsh(S).min() > -1e-9 * np.linalg.norm(laplacian / 4, 2)
-    np.testing.assert_allclose(y.sum(), cost(X), rtol=1e-12)
     np.testing.assert_allclose(np.linalg.norm(Vd, axis=1), 1.0)
+    np.testing.assert_allclose(y.sum(), cost(X), rtol=1e-12)
+    scale = np.linalg.norm(laplacian / 4, 2)
+    mu = max(0.0, -np.linalg.eigvalsh(S).min()) + 1e-12 * scale  # margin for the eigenvalue solve
+    bound = -(y.sum() - n * mu)
+    assert 0 <= bound - relaxed < 1e-9 * scale  # the certified bound meets the factored value
+    print(f"certified bound: {bound:.6f}")
 
 The certificate uses a dense eigenvalue solve because :math:`n` is small; it
 checks the answer and is not part of the method.
