@@ -20,6 +20,7 @@ import pytest
 
 import spacecore as sc
 from spacecore._checks import normalize_check_level
+from spacecore.backend import PyTreeNode
 
 
 def _ctx(dtype=np.float64) -> sc.Context:
@@ -149,6 +150,7 @@ def test_strict_matrix_free_adjoint_probe_is_strict_only():
         )
 
 
+@pytest.mark.covers("MatrixFreeLinOp.from_coordinate_adjoint")
 def test_strict_matrix_free_coordinate_adjoint_preserves_non_euclidean_metric():
     ctx = _ctx()
     domain = sc.DenseCoordinateSpace(
@@ -195,3 +197,127 @@ def test_linalg_keeps_square_invariant_and_adds_strict_cg_probe():
     )
     with pytest.raises(ValueError, match="positive curvature"):
         sc.cg(strict_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+
+@pytest.mark.covers("get_traced_check_level", "set_traced_check_level")
+def test_validation_cap_restores_the_previous_policy():
+    previous = sc.get_traced_check_level()
+    try:
+        for level in ("none", "cheap"):
+            sc.set_traced_check_level(level)
+            assert sc.get_traced_check_level() == level
+        with pytest.raises(ValueError):
+            sc.set_traced_check_level("unknown")
+    finally:
+        sc.set_traced_check_level(previous)
+
+
+@pytest.mark.regression("pytree-check-policy")
+def test_pytree_rebuild_preserves_policy_across_objects_and_block_operators():
+    ctx = _ctx()
+    leaf = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+    eye = sc.IdentityLinOp(leaf, check_level="none")
+
+    class FixedConstructor(sc.DenseCoordinateSpace, PyTreeNode):
+        _fields = ("shape", "ctx")
+
+        def __init__(self, shape, ctx):
+            super().__init__(shape, ctx)
+
+    with sc.use_check_level("cheap"):
+        custom = FixedConstructor((2,), ctx)
+    structures = (
+        custom,
+        sc.StackedSpace(leaf, 2, check_level="none"),
+        sc.ElementwiseJordanSpace((2,), ctx, check_level="none"),
+        sc.TreeSpace.from_leaf_spaces((leaf, leaf), ctx, check_level="strict"),
+        sc.IdentityLinOp(leaf, check_level="strict"),
+        sc.SquaredL2NormFunctional(leaf, check_level="strict"),
+        sc.BlockDiagonalLinOp((eye, eye), check_level="strict"),
+        sc.BlockMatrixLinOp(((eye,),), check_level="strict"),
+    )
+    with sc.use_check_level("standard"):
+        for original in structures:
+            children, aux = original.tree_flatten()
+            rebuilt = type(original).tree_unflatten(aux, children)
+            assert rebuilt.check_level == original.check_level, type(original).__name__
+
+
+def test_pytree_reads_metadata_saved_before_policy_was_recorded():
+    ctx = _ctx()
+    leaf = sc.DenseCoordinateSpace((2,), ctx, check_level="cheap")
+    space = sc.ElementwiseJordanSpace((2,), ctx)
+    children, aux = space.tree_flatten()
+    legacy = tuple((name, value) for name, value in aux if name != "check_level")
+    with sc.use_check_level("standard"):
+        assert type(space).tree_unflatten(legacy, children).check_level == "standard"
+
+    eye = sc.IdentityLinOp(leaf)
+    for block in (sc.BlockDiagonalLinOp((eye,)), sc.BlockMatrixLinOp(((eye,),))):
+        children, aux = block.tree_flatten()
+        assert type(block).tree_unflatten(aux[:2], children).check_level == "cheap"
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_compiled_pytree_uses_the_original_level(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.float32)
+        compile_ = jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float32)
+        def compile_(f):
+            return torch.compile(f, fullgraph=True)
+
+    space = sc.ElementwiseJordanSpace((2,), ctx, check_level="none")
+
+    def apply(space, x):
+        # Rebuild the public pytree as transforms do before a numerical update.
+        children, aux = space.tree_flatten()
+        rebuilt = type(space).tree_unflatten(aux, children)
+        return rebuilt.scale(2 if rebuilt.check_level == "none" else 3, x)
+
+    x = ctx.asarray([1., -2.])
+    with sc.use_check_level("standard"):
+        np.testing.assert_allclose(np.asarray(compile_(apply)(space, x)), [2., -4.])
+
+
+@pytest.mark.regression("jax-static-child-check-policy")
+def test_jit_does_not_reuse_a_trace_across_child_check_levels():
+    # Space equality ignores check levels, so the strict child reused the permissive child's trace.
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    ctx = sc.Context(sc.JaxOps(), jnp.float32)
+    def stack(level):
+        return sc.StackedSpace(sc.DenseCoordinateSpace((2,), ctx, check_level=level), 2, check_level="cheap")
+
+    def checked(space, x):
+        space.base.check_member(x)
+        return x + 1
+
+    previous = sc.get_traced_check_level()
+    sc.set_traced_check_level("cheap")
+    try:
+        run = jax.jit(checked)
+        run(stack("none"), jnp.zeros(3))
+        with pytest.raises(sc.SpaceValidationError):
+            run(stack("strict"), jnp.zeros(3))
+        # Elements with their own flatteners carry the space as aux: the same applies.
+        def space(level):
+            return sc.DenseCoordinateSpace((2,), ctx, check_level=level)
+        def tree(level):
+            return sc.TreeSpace.from_template((0,), [space(level)])
+        wrong = {sc.DenseElement: jnp.zeros(3), sc.TreeElement: (jnp.zeros(3),)}
+        for make, bind in ((space, sc.DenseElement), (tree, lambda T, v: T.element((v,)))):
+
+            @jax.jit
+            def use(e):
+                e.space.check_member(wrong[type(e)])  # a valid element; only the traced check differs
+                return 0
+
+            use(bind(make("none"), jnp.zeros(2)))
+            with pytest.raises(sc.SpaceValidationError):
+                use(bind(make("strict"), jnp.zeros(2)))
+    finally:
+        sc.set_traced_check_level(previous)

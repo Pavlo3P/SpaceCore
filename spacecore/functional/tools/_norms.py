@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from .._base import Domain
 from ...contextual import Context
+from ...space import TreeSpace
 from ..._checks import CheckLevel
 from ._coordinate import _CoordinateFunctional, lp_coordinate_grad, lp_value
 
@@ -58,8 +59,9 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
 
     The gradient is ``sign(x_i) |x_i|^(p-1) / ||x||_p^(p-1)``, Riesz-corrected; at the
     origin the zero subgradient is returned (Beck, *First-Order Methods in
-    Optimization*, Example 3.3). For ``p = 1``, zero coordinates also use zero
-    subgradient components (Example 3.4); elsewhere differentiate the displayed norm.
+    Optimization*, Example 3.3, pp. 35–36). For real coordinates and ``p = 1``,
+    the componentwise sign with zero at zero is a subgradient (Example 3.42,
+    p. 56). On complex coordinates, sign is the phase and the pairing is real.
 
     Parameters
     ----------
@@ -101,10 +103,14 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
 
     def _value_core(self, x: Any) -> Any:
         """``(sum_i |x_i|^p)^{1/p}``."""
-        return lp_value(self.ops, x, self.p)
+        coords = self.domain._flatten_core(x) if isinstance(self.domain, TreeSpace) else x
+        return lp_value(self.ops, coords, self.p)
 
     def _coordinate_grad(self, x: Any) -> Any:
         """Euclidean coordinate gradient of the ``p``-norm (zero at the origin)."""
+        if isinstance(self.domain, TreeSpace):
+            coords = self.domain._flatten_core(x)
+            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p), like=x)
         return lp_coordinate_grad(self.ops, x, self.p)
 
 def L1NormFunctional(

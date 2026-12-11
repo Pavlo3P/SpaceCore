@@ -74,10 +74,10 @@ class ComposedFunctional(Functional):
     _fields = ("F", "A")
     _dynamic = ("F", "A")
 
-    def _value_core(self, x: Any) -> Any:
-        return self.F._value_core(self.A._apply_core(x))
+    def _value_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
+        return self.F._value_core(self.A._apply_core(x), *args, **kwargs)
 
-    def _grad_core(self, x: Any) -> Any:
+    def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         r"""Chain rule in Riesz form: :math:`\nabla (F \circ A)(x) = A^{\#} \nabla F(A x)`.
 
         ``A.rapply`` IS the metric adjoint ``A^#`` (ADR-009), so no extra Riesz map is
@@ -86,7 +86,7 @@ class ComposedFunctional(Functional):
         real-valued objectives on complex spaces. Beck, *First-Order Methods in
         Optimization*, Thm 3.29 (gradient pairing).
         """
-        return self.A._rapply_core(self.F._grad_core(self.A._apply_core(x)))
+        return self.A._rapply_core(self.F._grad_core(self.A._apply_core(x), *args, **kwargs))
 
     def _vgrad_core(self, xs: Any) -> Any:
         return self.A._rvapply_core(self.F._vgrad_core(self.A._vapply_core(xs)))

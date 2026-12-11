@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+
 from typing import TYPE_CHECKING, Any, Callable, Literal, Sequence, Tuple, Type, cast
 
-import functools
-
 import numpy as np
+import torch
 
 from .._eager import EagerControlFlowMixin
 from .._family import BackendFamily
@@ -17,6 +17,57 @@ if TYPE_CHECKING:
     NativeArray = Tensor
 else:
     NativeArray = DenseArray
+
+
+class _TorchTree:
+    """``torch.utils._pytree`` with ``jax.tree_util``'s argument order."""
+
+    @staticmethod
+    def tree_flatten(x: Any) -> Any:
+        from torch.utils import _pytree
+        return _pytree.tree_flatten(x)
+
+    @staticmethod
+    def tree_unflatten(structure: Any, leaves: Any) -> Any:
+        from torch.utils import _pytree
+        return _pytree.tree_unflatten(list(leaves), structure)
+
+
+class _UncoalescedValues(torch.autograd.Function):
+    """A live COO values view with the sparse-matrix derivative at duplicate coordinates."""
+
+    @staticmethod
+    def forward(ctx, matrix):
+        ctx.shape = matrix.shape
+        ctx.save_for_backward(matrix._indices())
+        return matrix._values()
+
+    @staticmethod
+    def backward(ctx, grad):
+        # A matrix product gives equal derivatives to all occurrences of one coordinate.
+        # Sparse gradients store that derivative once, including when the input has duplicates.
+        (indices,) = ctx.saved_tensors
+        coords, groups = indices.unique(dim=1, return_inverse=True)
+        positions = torch.arange(grad.numel(), device=grad.device)
+        sample = groups.new_empty(coords.shape[1]).scatter_(0, groups, positions)
+        return torch.sparse_coo_tensor(coords, grad[sample], ctx.shape)
+
+
+class _TorchSparseProduct:
+    """Keep native eager multiplication and expose dense storage components to Dynamo."""
+
+    def __init__(self, matrix, row, col, values, adjoint=False):
+        self.matrix, self.row, self.col = matrix, row, col
+        self.values, self.adjoint, self.rows = values, adjoint, matrix.shape[0]
+
+    def __call__(self, rhs):
+        if not torch.compiler.is_compiling():
+            # Conjugating the input and output lets the cached transpose share live complex values.
+            return (self.matrix @ rhs.conj()).conj_physical() if self.adjoint else self.matrix @ rhs
+        weights = self.values.conj() if self.adjoint else self.values
+        if rhs.ndim == 2:
+            weights = weights[:, None]
+        return rhs.new_zeros((self.rows, *rhs.shape[1:])).index_add(0, self.row, weights * rhs[self.col])
 
 
 class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
@@ -35,9 +86,13 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     # cast at every boundary; mirrors the base ``xp: ClassVar[Any]`` design.
     torch: Any = _torch
 
-    @functools.cached_property
+    @property
     def xp(self) -> Any:
-        """``array_api_compat.torch``, imported on first use (it fails on a mocked torch, e.g. in docs)."""
+        """``array_api_compat.torch``, imported on use (it fails on a mocked torch, e.g. in docs).
+
+        Not a ``cached_property``: on Python 3.11 that takes an RLock, which Dynamo cannot
+        enter, and a cached module would not pickle. A repeated import is a dictionary lookup.
+        """
         import array_api_compat.torch as xp
 
         return xp
@@ -380,6 +435,159 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         """Whether ``torch.compile`` is tracing; Dynamo folds this to a constant in the graph."""
         return self.torch.compiler.is_compiling()
 
+    def _matvec(self, M: DenseArray, v: DenseArray) -> NativeArray:
+        # torch.compile (Inductor) lowers matrix @ 1-D vector to a generated OpenMP reduction
+        # instead of BLAS: on CPU about 4x slower than eager. A one-column matrix stays on mm.
+        return (M @ v[:, None])[:, 0] if self.is_tracing() else M @ v
+
+    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+        torch = self.torch
+        coo = matrix.to_sparse_coo()
+        row, col = coo._indices()
+        if matrix.layout == torch.sparse_coo:
+            if coo.is_coalesced():
+                values = coo.values()
+            elif coo.requires_grad:
+                values = _UncoalescedValues.apply(coo)
+            else:
+                values = coo._values()
+        else:
+            values = matrix.values().reshape(-1)
+        # Drop the sparse view base for Dynamo while retaining values' storage and autograd edge.
+        values = torch.ops.aten._unsafe_view(values, values.shape)
+        # Block sparse matrix multiplication depends on the device and BLAS build.
+        forward = coo if matrix.layout in (torch.sparse_bsr, torch.sparse_bsc) else matrix
+        # Torch's COO transpose can copy values. This transpose shares them across in-place updates.
+        transpose = torch.sparse_coo_tensor(torch.stack((col, row)), values, matrix.shape[::-1])
+        # Solvers lift both coordinates into while_loop. Reuse the transpose storage to avoid aliased inputs.
+        row = transpose._indices()[1]
+        return (_TorchSparseProduct(forward, row, col, values),
+                _TorchSparseProduct(transpose, col, row, values, adjoint=True))
+
+    def _sparse_transpose(self, A: SparseArray) -> Any:
+        return A.transpose(0, 1)  # CSR/CSC reject .T; transpose(0, 1) keeps the layout
+
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        proxy = surrogate()
+        return value.detach() + (proxy - proxy.detach())  # adds exactly zero to the value
+
+    def _tree_leaves(self, layout, value, nested):
+        if not self.is_tracing():
+            return super()._tree_leaves(layout, value, nested)
+        from collections import defaultdict
+        import optree
+        from optree.utils import total_order_sorted
+
+        def parts(node):
+            if type(node) is dict or type(node) is defaultdict:
+                # Flattened here in optree's key order: Dynamo records insertion order in optree's
+                # dict metadata, and Torch 2.15 cannot wrap that metadata object at all.
+                keys = tuple(total_order_sorted(node))
+                return [node[k] for k in keys], (getattr(node, "default_factory", None), keys)
+            children, metadata, _, _ = optree.tree_flatten_one_level(node, **layout.options)
+            return children, metadata
+
+        leaves = []
+
+        def matches(template, node):
+            if optree.tree_is_leaf(template, **layout.options):
+                leaves.append(node)
+                return nested or optree.tree_is_leaf(node, **layout.options)
+            if type(template) is not type(node):
+                return False
+            expected, meta = parts(template)
+            actual, other = parts(node)
+            return ((meta is other or meta == other) and len(expected) == len(actual)
+                    and all(matches(a, b) for a, b in zip(expected, actual)))
+
+        return tuple(leaves) if matches(layout.template, value) else None
+
+    def _tree_unflatten(self, layout, leaves):
+        if not self.is_tracing():
+            return super()._tree_unflatten(layout, leaves)
+        import optree
+        # A captured optree spec cannot rebuild dictionaries in Dynamo; use the stored leaf indices.
+        return optree.tree_map(lambda i: leaves[i], layout.template, **layout.options)
+
+    def _krylov_tree(self) -> Any:
+        # Compiled torch indexes the basis with a traced counter, so leaves are stacked as on JAX;
+        # eager torch keeps a list, which never copies the basis.
+        return _TorchTree if self.is_tracing() else None
+
+    def _as_carry(self, leaves: Any) -> tuple[Any, ...]:
+        # A view or detached tensor can alias another leaf without being the same Python object.
+        # Torch control flow requires independent tensor storage at every boundary.
+        return tuple(x.clone() if self.torch.is_tensor(x) else self.torch.as_tensor(x) for x in leaves)
+
+    def while_loop(self, cond_fun: Callable[[Any], Any], body_fun: Callable[[Any], Any], init_val: Any) -> Any:
+        """Eagerly a Python loop; under ``torch.compile`` torch's native ``while_loop``, one graph."""
+        if not self.torch.compiler.is_compiling():
+            return super().while_loop(cond_fun, body_fun, init_val)
+        from torch.utils import _pytree
+
+        leaves, spec = _pytree.tree_flatten(init_val)
+
+        def body(*xs: Any) -> tuple[Any, ...]:
+            out = body_fun(_pytree.tree_unflatten(list(xs), spec))
+            return self._as_carry(_pytree.tree_flatten(out)[0])
+
+        def cond(*xs: Any) -> Any:
+            # A predicate may return a carried flag unchanged; torch rejects that as aliasing.
+            return self._as_carry((cond_fun(_pytree.tree_unflatten(list(xs), spec)),))[0]
+
+        # The body may also close over an initial tensor (for example, a solver initialized at its data).
+        out = self.torch.while_loop(cond, body, self._as_carry(leaves))
+        return _pytree.tree_unflatten(list(out), spec)
+
+    def take(self, x: DenseArray, indices: DenseArray, axis: int | None = None) -> NativeArray:
+        """NumPy's ``take``: a 0-d index drops ``axis``. ``index_select`` also compiles with a traced index."""
+        t = self.torch
+        indices = t.as_tensor(indices, device=x.device)
+        if axis is None:
+            return t.take(x, indices.long())  # torch.take needs int64 indices; NumPy takes any int dtype
+        out = t.index_select(x, axis, indices.reshape(-1))
+        return out.squeeze(axis) if indices.ndim == 0 else out.reshape(
+            (*x.shape[:axis], *indices.shape, *x.shape[axis + 1:]))
+
+    def index_set(self, x: DenseArray, index: Index, values: Any, *, copy: bool = True) -> NativeArray:
+        """Under ``torch.compile`` a traced scalar row index is written with ``index_copy``."""
+        t = self.torch
+        row = index[0] if isinstance(index, tuple) and len(index) == 1 else index
+        if copy and t.is_tensor(row) and row.ndim == 0 and t.compiler.is_compiling():
+            values = t.as_tensor(values, dtype=x.dtype, device=x.device)
+            return x.index_copy(0, row.reshape(1), values.expand(x.shape[1:]).unsqueeze(0))
+        return super().index_set(x, index, values, copy=copy)
+
+    def fori_loop(self, lower: Any, upper: Any, body_fun: Callable[[Any, Any], Any], init_val: Any) -> Any:
+        """Eagerly a Python ``for``; under ``torch.compile`` a native ``while_loop`` (traced bounds)."""
+        if not self.torch.compiler.is_compiling():
+            return super().fori_loop(lower, upper, body_fun, init_val)
+        _, out = self.while_loop(lambda s: s[0] < upper, lambda s: (s[0] + 1, body_fun(s[0], s[1])),
+                                 (lower, init_val))
+        return out
+
+    def cond(self, pred: Any, true_fun: Callable[..., Any], false_fun: Callable[..., Any], *operands: Any) -> Any:
+        """Eagerly a Python branch; under ``torch.compile`` torch's native ``cond``."""
+        if not self.torch.compiler.is_compiling():
+            return super().cond(pred, true_fun, false_fun, *operands)
+        from torch.utils import _pytree
+
+        # torch.cond takes and returns flat tensor tuples only, so registered elements cross it
+        # as leaves. The output structure comes from tracing true_fun once outside the cond
+        # (branches are pure and share a structure, as in jax.lax.cond); that unused trace is
+        # dead code Inductor removes, so it costs trace time only.
+        in_leaves, in_spec = _pytree.tree_flatten(operands)
+        out_spec = _pytree.tree_structure(true_fun(*operands))
+
+        def branch(fun: Callable[..., Any]) -> Callable[..., Any]:
+            def run(*xs: Any) -> tuple[Any, ...]:
+                leaves = _pytree.tree_leaves(fun(*_pytree.tree_unflatten(list(xs), in_spec)))
+                return self._as_carry(leaves)
+            return run
+
+        out = self.torch.cond(self.torch.as_tensor(pred), branch(true_fun), branch(false_fun), tuple(in_leaves))
+        return _pytree.tree_unflatten(list(out), out_spec)
+
     def sparse_matmul(
         self,
         a: SparseArray,
@@ -566,12 +774,16 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     def _scatter_add_inplace(
         self, y: DenseArray, index: Index, values: ArrayLike | float | complex
     ) -> None:
-        """Add ``values`` into ``y`` at ``index`` in place.
-
-        Unlike NumPy's ``add.at``, plain indexed assignment does not accumulate
-        repeated indices; this matches PyTorch's prior ``index_add`` behavior.
-        """
-        y[index] = y[index] + values
+        """Add ``values`` into ``y`` at ``index`` in place; repeated indices accumulate, as in NumPy's ``add.at``."""
+        t = self.torch
+        parts = index if isinstance(index, tuple) else (index,)
+        if any(isinstance(i, slice) or i is None or i is Ellipsis for i in parts):
+            # Basic indexing selects each position once, so plain assignment cannot drop terms.
+            y[index] = y[index] + values
+            return
+        # y[i] += v keeps only one term per repeated index; index_put_ accumulates them.
+        idx = tuple(t.as_tensor(i, device=y.device).long() for i in parts)
+        y.index_put_(idx, t.as_tensor(values, dtype=y.dtype, device=y.device).expand(y[idx].shape), accumulate=True)
 
     def ix_(self, *args: Any) -> Any:
         """

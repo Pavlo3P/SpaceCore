@@ -19,6 +19,7 @@ CASES = dense_coordinate_space_cases()
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("DenseCoordinateSpace.add", "DenseCoordinateSpace.scale", "DenseCoordinateSpace.flatten", "DenseCoordinateSpace.unflatten", "DenseCoordinateSpace.size")
 def test_generated_dense_coordinate_operations_and_flattening(case):
     space = case.obj
     ref = case.reference
@@ -37,6 +38,7 @@ def test_generated_dense_coordinate_operations_and_flattening(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("CoordinateSpace.add_batch", "CoordinateSpace.scale_batch", "CoordinateSpace.flatten_batch", "CoordinateSpace.unflatten_batch")
 def test_generated_dense_coordinate_batching_matches_pointwise(case):
     space = case.obj
     ref = case.reference
@@ -68,6 +70,7 @@ def test_generated_dense_coordinate_batching_matches_pointwise(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("Space.check_member")
 def test_generated_dense_coordinate_membership_by_check_level(case):
     space = case.obj
     ref = case.reference
@@ -93,6 +96,7 @@ def test_generated_dense_coordinate_membership_by_check_level(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("Space.convert")
 def test_generated_dense_coordinate_conversion_preserves_structure(case):
     space = case.obj
     ref = case.reference

@@ -7,7 +7,7 @@ Contract under test (see docs/dev/0.4.0-eq-implementation-spec.md):
   (so foreign-type comparisons stay symmetric and fall back to identity).
 * Tier 2 — cheap structural checks (shapes, spaces, counts, treedef) before any
   numerical comparison.
-* Tier 3 — ``allclose`` on values, with ``equal_nan=True`` for reflexivity.
+* Tier 3 — exact array values, with matching dense NaNs considered equal.
 """
 from __future__ import annotations
 
@@ -313,3 +313,19 @@ def test_same_backend_equal_cross_backend_not(family):
     b = sc.DenseVectorSpace((3,), other)
     assert a == b                                   # same backend
     assert a != sc.DenseVectorSpace((3,), np_ctx)   # cross-backend
+
+
+@pytest.mark.regression("jax-cache-equality")
+@pytest.mark.covers("DenseCoordinateSpace.riesz_inverse", "DiagonalLinOp.apply")
+def test_distinct_small_coefficients_get_distinct_jax_cache_entries():
+    jax = pytest.importorskip("jax")
+    ctx = sc.Context(sc.JaxOps(), np.float32)
+    x = ctx.asarray([1.])
+    riesz_inverse = jax.jit(lambda X, v: X.riesz_inverse(v), static_argnums=0)
+    apply = jax.jit(lambda A, v: A.apply(v), static_argnums=0)
+    X = sc.DenseCoordinateSpace((1,), ctx)
+    for weight in (1e-10, 1e-12):
+        W = sc.DenseCoordinateSpace((1,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([weight])))
+        A = sc.DiagonalLinOp(ctx.asarray([weight]), X)
+        np.testing.assert_allclose(riesz_inverse(W, x), [1. / weight], rtol=1e-6)
+        np.testing.assert_allclose(apply(A, x), [weight], rtol=1e-6, atol=0.)

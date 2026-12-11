@@ -147,7 +147,7 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
         return super()._vapply_core(xs) if self.vapply_fn is None else self.vapply_fn(xs)
 
     def _rvapply_core(self, ys: Any) -> Any:
-        self._require(_CAP_BATCH, "MatrixFreeLinOp.rvapply")
+        self._require(InnerProductSpace, "MatrixFreeLinOp.rvapply")  # each row is a metric adjoint
         return super()._rvapply_core(ys) if self.rvapply_fn is None else self.rvapply_fn(ys)
 
     def __init__(

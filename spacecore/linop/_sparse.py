@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 from enum import Enum, auto
-from functools import cached_property
 from math import prod
 from typing import Any, cast
 
 from ._base import LinOp, _output_checked_rvapply
 from ._metric import (
-    _VECTOR_SPACES, _metric_is_hermitian_by_basis, _requires_euclidean_or_riesz, metric_rapply,
+    _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
 )
 from .._checks import CheckLevel
@@ -43,7 +42,9 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
 
     Domain and codomain must be vector spaces. The adjoint is the conjugate transpose
     on Euclidean spaces and ``R_X^{-1} A^dagger R_Y`` otherwise. The matrix is used as
-    given.
+    given. Construct a Torch operator before entering a compiled function. Its forward
+    and adjoint use dense index and value arrays within the graph, with sparse storage
+    throughout. Rebuild the operator if the sparsity pattern changes.
 
     Parameters
     ----------
@@ -76,11 +77,11 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _apply_core(self, x: Any) -> Any:
         # Flat or fused: one matvec. Tensor: reshape around it. Else the spaces' flatten/unflatten.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.WEIGHTED_FUSED:
-            return self._A @ x
+            return self._forward(x)
         if self._mode is _SparseMode.EUCLIDEAN_TENSOR:
-            return (self._A @ x.reshape((self._dom_size,))).reshape(self.cod.shape)
+            return self._forward(x.reshape((self._dom_size,))).reshape(self.cod.shape)
         x1 = self.dom._flatten_core(x)
-        y1 = self._A @ x1
+        y1 = self._forward(x1)
         return self.cod._unflatten_core(y1)
 
     def _rapply_core(self, y: Any) -> Any:
@@ -88,7 +89,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rapply_core(y)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return (self._AH @ (self._cod_weights * y)) / self._dom_weights
+            return self._adjoint(self._cod_weights * y) / self._dom_weights
         return metric_rapply(
             self.domain, self.codomain, self._euclidean_rapply_core, y
         )
@@ -96,14 +97,14 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _vapply_core(self, xs: Any) -> Any:
         # Sparse @ dense wants the batch as columns: (A X^T)^T.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.WEIGHTED_FUSED:
-            return (self._A @ xs.reshape((-1, self._dom_size)).T).T
+            return self._forward(xs.reshape((-1, self._dom_size)).T).T
         if self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             lead = tuple(xs.shape[: len(xs.shape) - len(self.dom.shape)])
             xs2 = xs.reshape((-1, self._dom_size))
-            ys2 = (self._A @ xs2.T).T
+            ys2 = self._forward(xs2.T).T
             return ys2.reshape(lead + tuple(self.cod.shape))
         xs_flat = self.domain._flatten_batch_core(xs)
-        ys_flat = (self._A @ xs_flat.T).T
+        ys_flat = self._forward(xs_flat.T).T
         return self.codomain._unflatten_batch_core(ys_flat)
 
     def _rvapply_core(self, ys: Any) -> Any:
@@ -111,30 +112,30 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rvapply_core(ys)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return (self._AH @ (ys * self._cod_weights).T).T / self._dom_weights
+            return self._adjoint((ys * self._cod_weights).T).T / self._dom_weights
         return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
 
     def _euclidean_rapply_core(self, y: Any) -> Any:
         # Plain conjugate transpose A^H, no metric.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT:
-            return self._AH @ y
+            return self._adjoint(y)
         if self._mode is _SparseMode.EUCLIDEAN_TENSOR:
-            return (self._AH @ y.reshape((self._cod_size,))).reshape(self.dom.shape)
+            return self._adjoint(y.reshape((self._cod_size,))).reshape(self.dom.shape)
         y1 = self.cod._flatten_core(y)
-        x1 = self._AH @ y1
+        x1 = self._adjoint(y1)
         return self.dom._unflatten_core(x1)
 
     def _euclidean_rvapply_core(self, ys: Any) -> Any:
         # (A^H Y^T)^T for a batch of rows.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT:
-            return (self._AH @ ys.reshape((-1, self._cod_size)).T).T
+            return self._adjoint(ys.reshape((-1, self._cod_size)).T).T
         if self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             lead = tuple(ys.shape[: len(ys.shape) - len(self.cod.shape)])
             ys2 = ys.reshape((-1, self._cod_size))
-            xs2 = (self._AH @ ys2.T).T
+            xs2 = self._adjoint(ys2.T).T
             return xs2.reshape(lead + tuple(self.dom.shape))
         ys_flat = self.codomain._flatten_batch_core(ys)
-        xs_flat = (self._AH @ ys_flat.T).T
+        xs_flat = self._adjoint(ys_flat.T).T
         return self.domain._unflatten_batch_core(xs_flat)
 
     def __init__(
@@ -168,8 +169,9 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         self._dom_size = expected[1]
         dtype = self.ops.get_dtype(self.A)
         self._A_is_complex = self.ops.is_complex_dtype(dtype)
-        self._AT = self.A.T
+        self._AT = self.ops._sparse_transpose(self.A)
         self._AH = self._sparse_conj(self._AT) if self._A_is_complex else self._AT
+        self._forward, self._adjoint = self.ops._sparse_actions(A, self._AH)
         self._dom_dense_array = type(self.dom) in _VECTOR_SPACES
         self._cod_dense_array = type(self.cod) in _VECTOR_SPACES
         self._dom_is_flat = self._dom_dense_array and tuple(self.dom.shape) == (self._dom_size,)
@@ -180,6 +182,14 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             # Weights may be stored at any shape that broadcasts to the space's.
             self._dom_weights = self.ops.broadcast_to(self.dom.geometry.weights, tuple(self.dom.shape))
             self._cod_weights = self.ops.broadcast_to(self.cod.geometry.weights, tuple(self.cod.shape))
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        # Rebuild derived actions from the restored storage, including pre-action pickles.
+        self._forward, self._adjoint = self.ops._sparse_actions(self._A, self._AH)
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if k not in ("_forward", "_adjoint")}
 
     def _select_mode(self) -> _SparseMode:
         """Select the sparse computation mode once for this operator."""
@@ -220,7 +230,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             return cast(Any, type(A))((self.ops.conj(A_any.data), A_any.indices), **kwargs)
         raise TypeError(f"Cannot conjugate sparse array of type {type(A).__name__}.")
 
-    @cached_property
+    @property
     def A(self) -> SparseArray:
         """
         Stored sparse matrix representation of this operator.
@@ -278,15 +288,13 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             ``True`` or ``False`` when the structure can be checked, otherwise
             ``None``.
         """
-        # Hermitian needs dom == cod; Euclidean compares A with A^H, else test by basis.
-        if self.dom != self.cod:
-            return False
-        if not cast(Any, self.domain).is_euclidean:  # dom == cod, so cod is too
-            return _metric_is_hermitian_by_basis(self)
-        try:
-            return bool(self.ops.allclose_sparse(self.A, self._AH))
-        except Exception:
-            return None
+        # Values can change through to_sparse(); the original adjoint may own a copy.
+        transpose = self.ops._sparse_transpose(self.A)
+        adjoint = self._sparse_conj(transpose) if self._A_is_complex else transpose
+        return _hermitian_from_entries(
+            self, self.A, adjoint, self.ops.allclose_sparse,
+            metric_commutes=cast(Any, self.domain).is_euclidean,
+        )
 
     def __eq__(self, other: Any) -> bool:
         if not self.same_math(other):                  # Tier 1: backend
@@ -295,7 +303,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             return False
         # Tier 3: sparse values. Note: allclose_sparse has no equal_nan, so a
         # structural NaN compares unequal to itself (rare for sparse storage).
-        return bool(self.ops.allclose_sparse(self.A, other.A))
+        return bool(self.ops.allclose_sparse(self.A, other.A, rtol=0, atol=0))
 
     def _repr_body(self) -> str:
         """Lead with the arrow; add the (cheap) stored non-zero count when known."""

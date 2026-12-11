@@ -44,6 +44,7 @@ def jit_dtype():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("JaxOps")
 def test_jax_ops_family_string(ops):
     assert ops.family == "jax"
 

@@ -15,24 +15,31 @@ from .._base import Domain, Functional
 from ..._batching import _leading_batch_size, _warn_vmap_fallback_once
 
 
+def _scaled_lp(ops: Any, radius: Any, p: float) -> tuple[Any, Any, Any]:
+    """Evaluate on radii scaled to [0, 1] so the powers cannot overflow."""
+    scale = ops.max(radius)
+    scaled = radius / ops.where((scale > 0) & ops.isfinite(scale), scale, ops.ones_like(scale))
+    scaled_norm = ops.sum(scaled ** p) ** (1.0 / p)
+    return scale, scaled, scaled_norm
+
+
 def lp_value(ops: Any, vec: Any, p: float) -> Any:
-    """Return the coordinate ``p``-norm ``(sum_i |vec_i|^p)^{1/p}``."""
-    return ops.sum(ops.abs(vec) ** p) ** (1.0 / p)
+    """Return the finite-order coordinate norm."""
+    radius = ops.abs(vec)
+    if p == 1 or 0 in vec.shape:
+        return ops.sum(radius)
+    scale, _, scaled_norm = _scaled_lp(ops, radius, p)
+    return scale * scaled_norm
 
 
 def lp_coordinate_grad(ops: Any, vec: Any, p: float) -> Any:
-    """Return the Euclidean gradient of the ``p``-norm (zero subgradient at 0).
-
-    The gradient is ``sign(v_i) |v_i|^{p-1} / ||v||_p^{p-1}``. The ``safe``
-    denominator guard turns the ``0 / 0`` at the origin into the conventional
-    zero subgradient: there ``|v_i|^{p-1}`` already vanishes for ``p > 1`` and
-    ``sign`` vanishes for ``p == 1``.
-    """
-    # d/dx_i ||x||_p = sign(x_i) |x_i|^(p-1) / ||x||_p^(p-1); zero at the origin.
-    r = ops.abs(vec)
-    norm = ops.sum(r**p) ** (1.0 / p)
-    safe = ops.where(norm > 0, norm, cast(Any, 1.0))
-    return ops.sign(vec) * (r ** (p - 1.0)) * (safe ** (1.0 - p))
+    """Compute the degree-zero subgradient on scaled coordinates."""
+    phase = ops.sign(vec)
+    if p == 1 or 0 in vec.shape:
+        return phase
+    _, scaled, scaled_norm = _scaled_lp(ops, ops.abs(vec), p)
+    safe = ops.where(scaled_norm > 0, scaled_norm, ops.ones_like(scaled_norm))
+    return phase * (scaled / safe) ** (p - 1.0)
 
 
 class _CoordinateFunctional(Functional[Domain]):

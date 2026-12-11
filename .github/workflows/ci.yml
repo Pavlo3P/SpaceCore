@@ -17,6 +17,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -24,7 +26,9 @@ jobs:
 
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[jax,torch,dev]"
-      - run: pytest --durations=25 --cov=spacecore --cov-report=term-missing --cov-fail-under=70
+      - run: pytest --check-api-coverage --durations=25 --cov=spacecore --cov-report=term-missing --cov-fail-under=70
+        env:
+          SPACECORE_COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: python scripts/jit_audit.py --check
       - run: pyright --project tests/typing/pyrightconfig.json
       - run: mypy --follow-imports=silent --warn-unused-ignores tests/typing/*.py

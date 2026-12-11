@@ -8,6 +8,7 @@ from ..functional import QuadraticForm
 from ..linop import LinOp
 from ..space import Space
 from ._utils import LinalgResult
+from ._utils import check_input, check_tol
 from ._utils import normalize, require_hermitian_square
 from ._utils import check_maxiter, default_initial_vector, is_converged
 
@@ -81,6 +82,11 @@ def power_iteration(
     r"""
     Estimate the dominant eigenpair (largest in absolute value) of a self-adjoint action.
 
+    The caller must ensure that the action is self-adjoint in the domain metric
+    and that inputs are finite under tracing. To select the dominant eigenvalue,
+    its modulus must exceed that of each other distinct eigenvalue and the start
+    must have nonzero projection onto its eigenspace.
+
     Parameters
     ----------
     A : LinOp or QuadraticForm
@@ -88,7 +94,10 @@ def power_iteration(
         ``hess_quad(x, Hx=None)`` and ``hess_residual_norm(x, Hx, eigenvalue)`` for the
         diagnostics. For a spectral norm of a rectangular ``B``, pass ``B.H @ B``.
     x0 : array-like or None, optional
-        Initial vector; normalized ones by default.
+        Nonzero initial vector. By default a normalized deterministic vector with generic
+        coordinates ``1 + cos(0.618 k) / 2``, so it is not in the kernel of a Laplacian or
+        difference operator. A zero start raises eagerly
+        and returns a NaN eigenvalue with ``converged=False`` under tracing.
     tol : float, optional
         Converged when ``norm(A @ x - eigenvalue * x) < tol``.
     maxiter : int or None, optional
@@ -142,9 +151,10 @@ def power_iteration(
 
     maxiter = check_maxiter(maxiter, cast(Any, action))
 
-    # Start from normalized ones unless x0 is given.
+    # Start from the deterministic generic vector unless x0 is given.
     x = default_initial_vector(cast(Any, action)) if x0 is None else x0
-    action.domain.check_member(x)
+    check_input(action.domain, x)
+    check_tol(action.ops, tol=tol)
     eigenvalue, eigenvector, converged, num_iters, residual_norm = _power_iteration_core(action, x, tol, maxiter)
     return LinalgResult(eigenvector, converged, num_iters, residual_norm, eigenvalue=eigenvalue)
 
@@ -158,11 +168,17 @@ def _power_iteration_core(
     """Run the backend-loop implementation of power iteration."""
     sops = action.domain
     # Normalize x0 and precompute y = A x.
-    x, _ = normalize(sops, x)
+    x, initial_norm = normalize(sops, x)
+    valid = initial_norm > 0
+    if action.ops._concrete_bool(initial_norm == 0, False):
+        raise ValueError("power_iteration requires a nonzero initial vector.")
     y = action.apply(x)
-    # The Rayleigh quotient is real, so the eigenvalue carry is real (ADR-015).
-    zero = action.ops.asarray(0.0, dtype=action.ops.real_dtype(action.dtype))
-    residual_norm = sops._norm_core(x) + float("inf")
+    # A zero iteration budget still has a well-defined starting Rayleigh pair.
+    initial_value = action.rayleigh(x, y) if maxiter == 0 else action.ops.zeros_like(initial_norm)
+    initial_residual = action.residual_norm(x, y, initial_value) if maxiter == 0 else float("inf")
+    nan = action.ops.asarray(float("nan"), dtype=action.ops.real_dtype(action.dtype))
+    initial_value = action.ops.where(valid, initial_value, nan)
+    residual_norm = action.ops.where(valid, initial_residual, nan)
 
     # Carry: current eigenvalue estimate, normalized vector x, product y=A x,
     # residual norm, and iteration counter.
@@ -171,9 +187,11 @@ def _power_iteration_core(
         return (k < maxiter) & (res_norm > tol)
 
     def body_fun(carry: tuple[Any, Any, Any, Any, int]) -> tuple[Any, Any, Any, Any, int]:
-        _eigenvalue, _x, y, _residual_norm, k = carry
+        _eigenvalue, x, y, _residual_norm, k = carry
         # x <- A x / ||A x||; eigenvalue by the Rayleigh quotient; residual ||A x - lambda x||.
-        x_next, _norm_y = normalize(sops, y)
+        unit_y, norm_y = normalize(sops, y)
+        # If A x = 0, x itself is already a normalized zero-eigenvalue vector.
+        x_next = action.ops.cond(norm_y == 0, lambda _: x, lambda _: unit_y, norm_y)
         y_next = action.apply(x_next)
         eigenvalue_next = action.rayleigh(x_next, y_next)
         k_next = k + 1
@@ -184,7 +202,7 @@ def _power_iteration_core(
     eigenvalue, eigenvector, _y, residual_norm, num_iters = action.ops.while_loop(
         cond_fun,
         body_fun,
-        (zero, x, y, residual_norm, 0),
+        (initial_value, x, y, residual_norm, 0),
     )
     return (
         eigenvalue,

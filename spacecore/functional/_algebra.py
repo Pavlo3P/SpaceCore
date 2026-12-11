@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import operator
 from functools import reduce
+from numbers import Number
 from typing import Any
 
 from ._base import Functional
@@ -40,6 +41,10 @@ class ScaledFunctional(ScaledNode, Functional):
     """
     Lazy scalar multiple ``scalar * functional``.
 
+    A zero weight gives the zero functional, including outside the child's
+    finite domain. A tensor weight can be used in either multiplication order
+    under ``torch.compile(fullgraph=True)``.
+
     Parameters
     ----------
     scalar : scalar-like
@@ -66,9 +71,20 @@ class ScaledFunctional(ScaledNode, Functional):
         """The scaled functional."""
         return self.operand
 
+    def _scaled_value(self, value: Any) -> Any:
+        weight = self.scalar
+        if isinstance(weight, Number):
+            return self.codomain.ctx.asarray(0.) if weight == 0 else weight * value
+        if isinstance(value, Number):
+            value = self.codomain.ctx.asarray(value)
+        # Mask the nonfinite child before multiplying: finite values retain their
+        # derivative with respect to the weight at zero.
+        singular = (weight == 0) & ~self.ops.isfinite(value)
+        return weight * self.ops.where(singular, self.ops.zeros_like(value), value)
+
     def _value_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free scaled value."""
-        return self.scalar * self.functional._value_core(x, *args, **kwargs)
+        return self._scaled_value(self.functional._value_core(x, *args, **kwargs))
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Return the real scalar times the child's Riesz gradient."""
@@ -77,14 +93,14 @@ class ScaledFunctional(ScaledNode, Functional):
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(scalar * value, scalar * grad)`` from one fused child evaluation."""
         value, grad = self.functional._value_and_grad_core(x, *args, **kwargs)
-        return self.scalar * value, self.domain._scale_core(self.scalar, grad)
+        return self._scaled_value(value), self.domain._scale_core(self.scalar, grad)
 
     def _derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> LinearFunctional:
         return self.scalar * self.functional._derivative_core(x, *args, **kwargs)
 
     def _value_and_derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, LinearFunctional]:
         value, derivative = self.functional._value_and_derivative_core(x, *args, **kwargs)
-        return self.scalar * value, self.scalar * derivative
+        return self._scaled_value(value), self.scalar * derivative
 
 
 def make_scaled_functional(scalar: Any, functional: Functional) -> Functional:

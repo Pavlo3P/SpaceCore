@@ -3,14 +3,16 @@ Registry wiring SpaceCore's pytree containers into each backend's tree protocol.
 
 JAX and torch keep separate pytree registries, so every container class must be
 registered with every backend. :class:`PyTreeRegistry` records both sides and wires
-each new class or backend against the other, whatever the import order. It only
-grows, and this module imports nothing, so it cannot form an import cycle.
+each new class or backend against the other, whatever the import order. The registry
+grows without importing the concrete backends or container classes.
 """
 from __future__ import annotations
 
 import warnings
 from abc import ABC
 from typing import Any, Callable, Self
+
+import optree
 
 #: Registers one class with one backend's pytree system. Supplied by that
 #: backend's adapter, which owns the translation from our ``tree_flatten`` /
@@ -108,6 +110,42 @@ class PyTreeRegistry:
 registry = PyTreeRegistry()
 
 
+def _register_eager_tree(cls: type) -> None:
+    # Eager vmap traverses native elements. Plain optree block templates still see operators as leaves.
+    optree.register_pytree_node(cls, lambda x: x.tree_flatten(), cls.tree_unflatten, namespace="spacecore")
+
+
+registry.register_backend("optree", _register_eager_tree)
+
+
+class _TreeLayout:
+    """An optree specification and the Python structure needed by tracing backends."""
+
+    def __init__(self, spec: optree.PyTreeSpec, nested: bool, ops: Any):
+        self.spec, self.nested, self.ops = spec, nested, ops
+        self.options = dict(none_is_leaf=spec.none_is_leaf, namespace=spec.namespace)
+        self.template = spec.unflatten(range(spec.num_leaves))
+
+    def __eq__(self, other):
+        if not isinstance(other, _TreeLayout):
+            return self.spec is other or self.spec == other  # JAX spectral metadata may also be a raw optree spec.
+        # Both templates use leaves as placeholders, even when a block holds another tree.
+        return self is other or (self.options == other.options and
+                                 self.ops._tree_leaves(self, other.template, nested=False) is not None)
+
+    def __hash__(self):
+        return hash(self.spec)
+
+    def flatten(self, value):
+        leaves = self.ops._tree_leaves(self, value, self.nested)
+        if leaves is None:
+            raise TypeError(f"TreeSpace structure mismatch: expected {self.spec}.")
+        return leaves
+
+    def unflatten(self, leaves):
+        return self.ops._tree_unflatten(self, leaves)
+
+
 def field_values(obj: Any) -> dict[str, Any]:
     """Map each constructor field ``obj`` declares in ``_fields`` to its current value."""
     values = {}
@@ -166,6 +204,9 @@ class PyTreeNode(ABC):
             ``aux`` — static metadata sufficient, with ``children``, to rebuild.
         """
         values = field_values(self)
+        if "check_level" not in values and hasattr(type(self), "_pytree_policy_key"):
+            # None is outside the constructor's (string) keywords and marks a policy to restore afterwards.
+            values[type(self)._pytree_policy_key] = self.check_level
         children = tuple(values.pop(name) for name in getattr(self, "_dynamic", ()))
         return children, tuple(values.items())
 
@@ -180,7 +221,12 @@ class PyTreeNode(ABC):
         children : tuple
             The dynamic members, possibly transformed or traced.
         """
-        return cls(**dict(aux), **dict(zip(getattr(cls, "_dynamic", ()), children)))
+        fields = dict(aux)
+        saved_level = fields.pop(None, None)
+        result = cls(**fields, **dict(zip(getattr(cls, "_dynamic", ()), children)))
+        if saved_level is not None:
+            result._check_level = saved_level  # custom constructor without a check_level keyword
+        return result
 
     def __new__(cls, *args: Any, **kwargs: Any) -> Self:
         # A container that cannot flatten is abstract: refuse to build it.

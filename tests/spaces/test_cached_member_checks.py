@@ -159,3 +159,14 @@ def test_check_level_change_via_new_space_uses_fresh_cache():
     assert space_std.check_level == "standard"
     assert space_cheap.check_level == "cheap"
     assert space_cheap._cached_member_checks is None
+
+
+def test_hermitian_space_takes_ctx_second_like_every_space():
+    # ``ctx`` used to be the fifth parameter, so ``HermitianSpace(3, ctx)`` set ``atol`` to the
+    # context and the first member check failed inside allclose.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    space = sc.HermitianSpace(3, ctx)
+    space.check_member(np.eye(3))
+    assert space.ctx == ctx
+    with pytest.raises(TypeError):
+        sc.HermitianSpace(3, ctx, 1e-6)

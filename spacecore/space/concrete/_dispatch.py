@@ -53,7 +53,7 @@ def build_dispatch_classes(
     prefix: str,
     module_globals: dict[str, Any],
     namespace: dict[str, Any] | None = None,
-) -> dict[CapabilitySet, type]:
+) -> dict[tuple[str, ...], type]:
     """
     Create one subclass of ``host`` per entry of :data:`DISPATCH_SETS` and return the registry.
 
@@ -62,7 +62,7 @@ def build_dispatch_classes(
     importable by name. The registry maps ``registry_key(caps)`` to the class, plus the
     empty set to ``host``.
     """
-    registry: dict[CapabilitySet, type] = {registry_key(frozenset()): host}
+    registry: dict[tuple[str, ...], type] = {registry_key(frozenset()): host}
     for caps in DISPATCH_SETS:
         name = f"{prefix}{_capability_name(caps)}Space"
         bases = tuple(mixins[cap] for cap, _, _ in _ORDER if cap in caps) + (host,) + capability_abcs(caps)

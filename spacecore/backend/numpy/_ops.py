@@ -155,6 +155,11 @@ class NumpyOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         """Accumulate ``values`` into ``y`` at ``index`` via ``numpy.add.at``."""
         self.np.add.at(y, index, values)
 
+    def sign(self, x: DenseArray, **kwargs: Any) -> NativeArray:
+        # The array-API wrapper's complex sign divides by |x| and raises at 0 under
+        # np.errstate(invalid="raise"); NumPy's own sign returns 0 there.
+        return self._as_array(self.np.sign(x, **kwargs))
+
     def ix_(self, *args: Any) -> Any:
         r"""
         Build open mesh index arrays using NumPy.

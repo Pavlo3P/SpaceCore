@@ -56,6 +56,23 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(np.abs(to_numpy(result.x)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
         assert bool(to_numpy(result.converged))
 
+    @pytest.mark.regression("power-zero-budget")
+    def test_zero_iteration_budget_reports_starting_pair(self):
+        ctx = make_ctx()
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        A = sc.DiagonalLinOp(ctx.asarray([1., 3.]), X, ctx)
+        result = sc.power_iteration(A, x0=ctx.asarray([1., 1.]), maxiter=0)
+        assert result.num_iters == 0
+        np.testing.assert_allclose(result.eigenvalue, 2.)
+        np.testing.assert_allclose(result.residual_norm, 1.)
+
+    @pytest.mark.regression("power-zero-start")
+    def test_zero_start_is_invalid(self):
+        ctx = make_ctx()
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        with pytest.raises(ValueError, match="nonzero"):
+            sc.power_iteration(sc.IdentityLinOp(X), x0=X.zeros())
+
     def test_converges_for_negative_dominant_eigenvalue(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
@@ -67,6 +84,7 @@ class TestDominantEigenpair:
         np.testing.assert_allclose(np.abs(to_numpy(result.x)), [1.0, 0.0], atol=1e-8)
         assert bool(to_numpy(result.converged))
 
+    @pytest.mark.regression("power-kernel-vector")
     def test_zero_operator_does_not_produce_nan(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
@@ -74,7 +92,7 @@ class TestDominantEigenpair:
 
         result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-8, maxiter=10)
 
-        assert np.all(np.isfinite(to_numpy(result.x)))
+        np.testing.assert_allclose(space.norm(result.x), 1.)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 0.0, atol=1e-12)
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-12)
         assert bool(to_numpy(result.converged))
@@ -345,6 +363,17 @@ class TestRejections:
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
 class TestJit:
+    @pytest.mark.regression("power-zero-start")
+    def test_zero_start_under_jit(self):
+        import jax
+
+        ctx = make_ctx("jax", jax_real_dtype())
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        A = sc.IdentityLinOp(X)
+        result = jax.jit(lambda x: sc.power_iteration(A, x0=x))(X.zeros())
+        assert not bool(result.converged)
+        assert np.isnan(result.eigenvalue)
+
     def test_jit_compiles_with_operator_argument(self):
         import jax
 
@@ -365,3 +394,16 @@ class TestJit:
 
         run = jax.jit(lambda quad, x: sc.power_iteration(quad, x0=x, maxiter=60).eigenvalue)
         np.testing.assert_allclose(to_numpy(run(q, ctx.asarray([1.0, 1.0]))), 5.0, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.regression("power-default-start-in-kernel")
+def test_default_start_is_not_a_laplacian_kernel_vector():
+    # The ones vector is a kernel vector of every difference operator; the default start
+    # must not be, or the dominant eigenvalue of D^# D comes back as 0.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    n = 12
+    Dm = np.diff(np.eye(n), axis=0)
+    X, Z = sc.DenseCoordinateSpace((n,), ctx), sc.DenseCoordinateSpace((n - 1,), ctx)
+    D = sc.DenseLinOp(ctx.asarray(Dm), X, Z, ctx)
+    result = sc.power_iteration(D.H @ D, tol=1e-12, maxiter=20000)
+    np.testing.assert_allclose(result.eigenvalue, np.linalg.norm(Dm, 2) ** 2, rtol=1e-6)

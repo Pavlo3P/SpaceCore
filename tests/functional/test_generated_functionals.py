@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import optree
 import pytest
 
 import spacecore as sc
@@ -29,6 +30,7 @@ def _tolerances(case_or_functional):
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.covers("Functional.value", "Functional.__call__")
 def test_generated_functional_values_match_direct_references(case):
     rtol, atol = _tolerances(case)
 
@@ -51,9 +53,14 @@ def test_generated_functional_values_match_direct_references(case):
     [case for case in CASES if "gradient" in case.capabilities],
     ids=lambda case: case.id,
 )
+@pytest.mark.covers("Functional.grad", "Functional.value_and_grad")
 def test_generated_functional_gradients_match_analytic_references(case):
     rtol, atol = _tolerances(case)
-    actual = case.obj.grad(case.reference["x"])
+    x = case.reference["x"]
+    value, gradient = case.obj.value_and_grad(x)
+    np.testing.assert_allclose(to_numpy(value), case.reference["value"], rtol=rtol, atol=atol)
+    _assert_element_allclose(case.reference["domain"], gradient, case.reference["gradient"], rtol=rtol, atol=atol)
+    actual = case.obj.grad(x)
     _assert_element_allclose(
         case.reference["domain"],
         actual,
@@ -74,6 +81,7 @@ def test_generated_functional_gradients_match_analytic_references(case):
     ],
     ids=lambda case: case.id,
 )
+@pytest.mark.covers("Functional.derivative_at", "Functional.value_and_derivative", "Functional.differential")
 def test_real_generated_gradients_satisfy_directional_derivative_identity(case):
     functional = case.obj
     domain = functional.domain
@@ -84,6 +92,12 @@ def test_real_generated_gradients_satisfy_directional_derivative_identity(case):
     minus = domain.axpy(-eps, direction, x)
     finite_difference = (functional.value(plus) - functional.value(minus)) / (2.0 * eps)
     metric_derivative = domain.inner(functional.grad(x), direction)
+    covector = functional.differential(x)
+    value, derivative = functional.value_and_derivative(x)
+    np.testing.assert_allclose(to_numpy(value), case.reference["value"], rtol=2e-8)
+    for predicted in (domain.pair(covector, direction), functional.derivative_at(x)(direction),
+                      derivative(direction)):
+        np.testing.assert_allclose(to_numpy(predicted), to_numpy(finite_difference), rtol=2e-8, atol=2e-8)
 
     np.testing.assert_allclose(
         to_numpy(finite_difference), to_numpy(metric_derivative), rtol=2e-8, atol=2e-8
@@ -182,6 +196,7 @@ def test_generic_composed_functional_is_a_value_pullback(case):
     [case for case in CASES if "conversion" in case.capabilities],
     ids=lambda case: case.id,
 )
+@pytest.mark.covers("Functional.convert")
 def test_generated_functional_conversion_preserves_reference_behavior(case):
     target_ctx = case.reference["target_ctx"]
     converted = case.obj.convert(target_ctx)
@@ -273,3 +288,66 @@ def test_pullback_domain_codomain_mismatch_is_always_rejected(check_level):
 
     with pytest.raises(ValueError, match="A.codomain == F.domain"):
         functional.compose(operator)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.covers("Functional.assert_domain", "Functional.vvalue")
+def test_functional_domain_and_batched_values(case):
+    f, ref = case.obj, case.reference
+    f.assert_domain(ref["x"])
+    with pytest.raises(sc.SpaceValidationError):
+        f.assert_domain(object())
+    batch = optree.tree_map(lambda v: np.stack((v, v)), ref["x"])
+    np.testing.assert_allclose(f.vvalue(batch), [ref["value"], ref["value"]])
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if "gradient" in c.capabilities], ids=lambda case: case.id)
+@pytest.mark.covers("Functional.vgrad")
+def test_batched_gradients_match_analytic_references(case):
+    f, ref = case.obj, case.reference
+    batch = optree.tree_map(lambda v: np.stack((v, v)), ref["x"])
+    if isinstance(f, (sc.ConstantFunctional, sc.ProductFunctional, sc.ScaledFunctional,
+                      sc.SumFunctional, sc.ZeroFunctional)):
+        with pytest.raises(NotImplementedError, match="vgrad"):
+            f.vgrad(batch)
+        return
+    actual = f.domain.flatten_batch(f.vgrad(batch))
+    expected = np.stack((f.domain.flatten(ref["gradient"]),) * 2)
+    np.testing.assert_allclose(actual, expected, rtol=2e-6, atol=2e-6)
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if np.isfinite(c.reference["value"])], ids=lambda case: case.id)
+@pytest.mark.covers("Algebraic.__add__", "Algebraic.__radd__", "Algebraic.__sub__", "Algebraic.__rsub__",
+                   "Algebraic.__neg__", "Algebraic.__mul__", "Algebraic.__rmul__", "Algebraic.__matmul__",
+                   "Algebraic.__rmatmul__", "Functional.compose")
+def test_functional_algebra_agrees_with_scalar_arithmetic(case):
+    f, x, value = case.obj, case.reference["x"], case.reference["value"]
+    identity = sc.IdentityLinOp(f.domain)
+    for objective, target in ((f + 2, value + 2), (2 + f, 2 + value),
+                              (f - 2, value - 2), (2 - f, 2 - value),
+                              (-f, -value), (f * .5, value / 2), (2 * f, 2 * value),
+                              (f @ identity, value), (f.compose(identity), value)):
+        np.testing.assert_allclose(objective(x), target, rtol=2e-6, atol=2e-6)
+    with pytest.raises(TypeError):
+        _ = object() @ f
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.covers("Functional.prox", "Functional.conjugate_prox")
+def test_exact_prox_rules_for_generated_objectives(case):
+    f, x, t = case.obj, case.reference["x"], .7
+    if isinstance(f, (sc.ZeroFunctional, sc.ConstantFunctional)):
+        primal, dual = x, np.zeros_like(x)
+    elif isinstance(f, sc.SquaredL2NormFunctional):
+        primal, dual = x / (1 + t), x / (1 + t)
+    elif isinstance(f, sc.IndicatorFunctional):
+        # The generated set is the nonnegative orthant in a diagonal metric.
+        primal, dual = np.maximum(x, 0), np.minimum(x, 0)
+    else:
+        # The generator uses p=2, two nonconstant summands and scaled linear functionals.
+        for evaluate in (f.prox, f.conjugate_prox):
+            with pytest.raises(sc.CapabilityError):
+                evaluate(x, t)
+        return
+    np.testing.assert_allclose(f.prox(x, t), primal, rtol=2e-6, atol=2e-6)
+    np.testing.assert_allclose(f.conjugate_prox(x, t), dual, rtol=2e-6, atol=2e-6)

@@ -193,6 +193,7 @@ class TestDtypeDefaulting:
 # 4. ctx.asarray
 # ===========================================================================
 class TestAsarray:
+    @pytest.mark.covers("Context.asarray")
     def test_creates_dense_array(self, backend_ops):
         dt = _supported_real_dtype(backend_ops.family)
         if dt is None:
@@ -288,6 +289,7 @@ class TestCrossFamilyConversion:
 # 5. ctx.assparse
 # ===========================================================================
 class TestAssparse:
+    @pytest.mark.covers("Context.assparse")
     def test_supported_backend_round_trips_scipy_csr(self, backend_ops):
         """``ctx.assparse(scipy_csr)`` works on every sparse-capable backend."""
         if not backend_ops.allow_sparse:
@@ -350,6 +352,7 @@ class TestAssertDenseAndSparse:
         x = ctx.asarray([1.0, 2.0])
         assert ctx.assert_dense(x) is x
 
+    @pytest.mark.covers("Context.assert_dense")
     def test_assert_dense_rejects_non_array(self):
         ctx = sc.Context(sc.NumpyOps())
         with pytest.raises(TypeError):
@@ -360,6 +363,7 @@ class TestAssertDenseAndSparse:
         sparse = ctx.assparse(sps.csr_matrix(np.eye(3)))
         assert ctx.assert_sparse(sparse) is sparse
 
+    @pytest.mark.covers("Context.assert_sparse")
     def test_assert_sparse_rejects_dense(self):
         ctx = sc.Context(sc.NumpyOps())
         x = ctx.asarray([1.0, 2.0])
@@ -375,6 +379,7 @@ class TestConvertDispatch:
         out = ctx.convert(x)
         assert ctx.ops.is_dense(out)
 
+    @pytest.mark.covers("Context.convert")
     def test_sparse_invokes_assparse(self):
         ctx = sc.Context(sc.NumpyOps())
         sparse = ctx.assparse(sps.csr_matrix(np.eye(3)))

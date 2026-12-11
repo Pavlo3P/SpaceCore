@@ -1,34 +1,81 @@
 Release notes
 =============
 
+Version 0.5.1
+-------------
+
+LOBPCG computes a block of extreme eigenpairs of a self-adjoint operator.
+It uses the domain's inner product and the operator's batched action. The
+returned block, eigenvalues and residual norms have the same ordering.
+
+Migrating
+~~~~~~~~~
+
+* Pass the context as ``HermitianSpace(n, ctx)``. Tolerances are keyword-only,
+  for example ``HermitianSpace(n, ctx, atol=1e-7, rtol=1e-6)``.
+* Each ``stacked`` call adds a leading copy axis. For a coordinate space ``X``,
+  ``X.stacked(m).stacked(k)`` has shape ``(k, m) + X.shape`` and outer
+  ``count == k``. Use ``X.stacked(m * k)`` for one flat axis.
+* For an operator from ``X`` to ``Y``, ``vapply`` maps a member of ``X.stacked(k)``
+  into ``Y.stacked(k)``. The metric adjoint ``rvapply`` reverses those endpoints.
+  Each native or tree array leaf carries the same leading count. For LOBPCG,
+  pass dense starting vectors as rows of ``X0``. If a matrix stores those vectors
+  as columns, pass its transpose. For a tree, ``result.x`` retains the binding of
+  a bound starting block. See :doc:`design/batching`.
+
+Numerical and backend changes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* CG scales the correction using the starting residual. LOBPCG reapplies the
+  operator to its current Ritz vectors so the reported residuals match the
+  returned vectors. Exponential action measures its stopping indicator for
+  the time-scaled operator.
+* A Hermitian space can compute the trace, norm and pairings of a
+  ``LowRankElement`` from its factors. Weighting before contraction handles
+  large columns with small weights. First derivatives of the squared norm
+  are defined even for repeated columns.
+* With traced checks enabled, JAX distinguishes nested policies on SpaceCore
+  arguments. Checked tree batches reject inconsistent leading copy counts.
+  Pickling a Torch-backed space preserves its check level after array operations.
+* Construct a Torch ``SparseLinOp`` before compiling the callable that uses it.
+  Its forward and adjoint accept vectors and blocks in full-graph mode.
+
+Known limitation
+~~~~~~~~~~~~~~~~
+
+* With Torch older than 2.14, ``torch.compile(fullgraph=True)`` rejects the
+  syntax ``A @ e`` between SpaceCore objects. Apply an operator to a raw dense
+  member with ``A.apply(x)``; for a bound element ``e``, ``A.__matmul__(e)``
+  keeps the element dispatch in a full graph.
+
 Version 0.5.0
 -------------
 
-Functionals are real-valued: the codomain is always ``RealField`` and the
-``cod`` and ``real_linear`` arguments are gone. With checks on (``cheap`` and
-above), complex outputs, coefficients and offsets raise. Complex domains remain
-supported through the real inner-product pairing. This is a breaking change.
+Every functional now takes values in ``RealField``. This breaking change removes
+the ``cod`` and ``real_linear`` arguments. At ``cheap`` and higher check levels,
+a complex output, coefficient or offset raises an error. A functional on a complex
+domain uses the real inner-product pairing.
 
-SpaceCore 0.5.0 adds the first-order proximal surface, makes every public
-operation a checked wrapper over a check-free core, and removes layers that did
-not earn their keep, while keeping the Backend → Space → Mapping (``LinOp`` /
-``Functional``) → Element division. The full list is in ``CHANGELOG.md``.
+SpaceCore 0.5.0 adds proximal operations for first-order methods. Each public
+operation runs its checks and calls an unchecked core. The removals listed
+below preserve the division into backends, spaces, mappings (``LinOp`` and
+``Functional``) and elements. See ``CHANGELOG.md`` for the full list.
 
 Migrating
 ~~~~~~~~~
 
 * A custom space, operator or functional implements cores (``_add_core``,
   ``_flatten_core``, ``_star_core``, ``_jordan_core``, ``_apply_core``,
-  ``_grad_core``, ...). A public method overridden without a decorator still
-  works: it becomes the class's core.
+  ``_grad_core``, ...). If you override a public method without a decorator,
+  SpaceCore uses that method as the class's core.
 * ``cg``, ``lsqr``, ``power_iteration``, ``lanczos_smallest`` and
-  ``expm_multiply`` return one ``LinalgResult``; ``eigenvector`` and ``result``
-  are ``x``, ``krylov_dim`` is ``num_iters``, ``residual_estimate`` is
-  ``residual_norm``.
+  ``expm_multiply`` return one ``LinalgResult``. Read the former ``eigenvector``
+  and ``result`` fields as ``x``, ``krylov_dim`` as ``num_iters``, and
+  ``residual_estimate`` as ``residual_norm``.
 * Scaling a space over the reals by a non-real number raises
   ``SpaceValidationError``.
-* Inside ``jax.jit`` / ``torch.compile`` checks are off by default;
-  ``set_traced_check_level("cheap")`` keeps shape and dtype checks.
+* Inside ``jax.jit`` / ``torch.compile`` checks are off by default.
+  Use ``set_traced_check_level("cheap")`` to keep shape and dtype checks.
 
 Added
 ~~~~~
@@ -36,14 +83,14 @@ Added
 * Optional ``Functional.prox`` rules, Hilbert-space ``conjugate_prox``, and the
   ``Set`` / ``NonnegativeOrthant`` / ``IndicatorFunctional`` projection surface
   (:doc:`design/proximal_contract`).
-* ``Element``, a formal context-bound member of a space; ``Mapping``, the common
-  parent of ``LinOp`` and ``Functional``; ``RealField`` as the codomain
-  of functionals.
-* A field declaration for extensions: a class lists its constructor ``_fields``
-  once and gets pytree flattening, ``convert`` and (for maps) equality from it
+* An ``Element`` is a member bound to a space and its context. ``Mapping`` is the
+  common parent of ``LinOp`` and ``Functional``. Functionals take values in
+  ``RealField``.
+* An extension class lists its constructor ``_fields`` once. SpaceCore uses
+  them for pytree flattening, ``convert`` and, for maps, equality
   (:doc:`design/extending`).
-* ``set_traced_check_level`` / ``get_traced_check_level``: the check-level cap
-  while a backend traces, ``"none"`` by default.
+* ``set_traced_check_level`` and ``get_traced_check_level`` set and read the cap
+  on checks during tracing. The default is ``"none"``.
 * Hashable spaces, operators and functionals (consistent with ``==``) and a
   notebook ``_repr_html_``.
 
@@ -51,13 +98,14 @@ Changed
 ~~~~~~~
 
 * ``LinOp``, ``Functional`` and every space capability own their checked public
-  methods; subclasses implement the check-free cores (``_apply_core``,
+  methods. Subclasses implement the check-free cores (``_apply_core``,
   ``_grad_core``, ``_riesz_core``, ``_flatten_core``, ``_star_core``,
   ``_jordan_core``, ...). Composites call cores, so each checks once.
 * Spaces over the reals reject non-real multipliers in ``scale``, ``axpy`` and
   ``scale_batch`` (breaking).
-* A one-column or one-row ``BlockMatrixLinOp`` has a plain endpoint rather than a
-  one-leaf ``TreeSpace``, and the containers of its rows give the endpoint trees.
+* A one-column or one-row ``BlockMatrixLinOp`` now unwraps the corresponding
+  one-leaf ``TreeSpace`` to its plain endpoint. Row containers determine the
+  endpoint trees.
 * Coordinate functionals that compared by identity now compare by their fields.
 * The pytree ``aux`` of field-declared classes is a tuple of ``(field, value)``
   pairs.
@@ -67,8 +115,8 @@ Removed
 
 * ``StackedLinOp`` and ``SumToSingleLinOp`` (breaking): use
   ``BlockMatrixLinOp.stack(parts)`` and ``BlockMatrixLinOp.from_operators(parts)``.
-* ``spacecore.opfamily`` and the ``Functional * LinOp`` rule (breaking): it had no
-  consumer; ``F * A`` now raises ``TypeError``.
+* SpaceCore removed ``spacecore.opfamily`` and the unused ``Functional * LinOp``
+  rule. This breaks code using ``F * A``, which now raises ``TypeError``.
 * The ``spacecore.kernels`` package: the ADR-016 dispatch specs (mostly slower on
   eager NumPy, never used under ``jax.jit``) and the core-function layer, whose
   cores are now methods of their classes.
@@ -78,7 +126,7 @@ Removed
   ``enable_checks`` shim, ``ShiftedFunctional`` and other deprecated surfaces
   (breaking).
 * Notebooks, tutorial notebooks, examples and the benchmark suite left the
-  package repository; the rendered tutorials stay in these docs.
+  package repository. The rendered tutorials stay in these docs.
 
 Version 0.4.3
 -------------
@@ -91,9 +139,8 @@ functional algebra with products, constants, and the operator-family type that
 Removed
 ~~~~~~~
 
-* ``jax_pytree_class`` is removed from the public API (breaking). Pytree
-  registration is now expressed through the backend-neutral ``PyTreeNode``
-  mixin, so a JAX-named decorator no longer sits in a backend-agnostic surface.
+* ``jax_pytree_class`` is removed from the public API (breaking). Register
+  pytrees across backends with the ``PyTreeNode`` mixin.
 * ``SpectralLpNormFunctional`` is removed (breaking). ``spectralize`` lifts any
   coordinate functional to the spectrum of a Jordan-algebra space, which
   subsumes the per-formula spectral class.
@@ -105,18 +152,18 @@ Added
   and ``TorchOps.install_pytree_protocol`` makes Torch a transform-capable
   backend alongside JAX.
 * ``SpectralFunctional``, ``spectralize``, and ``eigenvalue_space`` lift any
-  coordinate functional onto a spectrum; ``RealifiedFunctional`` and ``realify``
-  view a complex-domain functional over its real coordinates, so optimizers that
-  assume a real vector space can consume it without hand-written Wirtinger
-  bookkeeping.
+  coordinate functional onto a spectrum. ``RealifiedFunctional`` and ``realify``
+  express a complex-domain functional in real coordinates. Optimizers that
+  require real vectors can use it without a manual Wirtinger conversion.
 * ``ProductFunctional`` / ``make_functional_product`` and ``ConstantFunctional``
   / ``make_constant_functional`` complete the functional algebra with a
   pointwise product carrying the product-rule Riesz gradient, and with the
   embedding of a scalar as a functional.
 * ``spacecore.opfamily``: ``OperatorFamily`` and ``FunctionalScaledOperator``
-  model ``F * A``, the functional-weighted map ``m(x) = F(x) A x``. That map is
-  not linear, so it is deliberately not a ``LinOp``; ``m.at(x)`` freezes a member
-  and ``m.linearize_at(x)`` gives the derivative for Newton-type steps.
+  represent ``F * A``, the functional-weighted map ``m(x) = F(x) A x``. Its
+  dependence on the input is generally nonlinear. To obtain a ``LinOp``, use
+  ``m.at(x)`` to freeze a member or ``m.linearize_at(x)`` for the derivative
+  used in Newton-type steps.
 * ``Space.scalar_field`` / ``declared_scalar_field`` / ``check_scalar`` declare
   the field a space is closed under rather than inferring it from the dtype, and
   ``checked_method`` gains ``out_scalar`` / ``out_batched_scalar`` so a
@@ -128,17 +175,16 @@ Added
 Changed
 ~~~~~~~
 
-* ``check_level`` is a property of the bound object, not of ``Context``
-  (breaking). ``Context(ops, dtype=..., check_level=...)`` and the deprecated
-  ``enable_checks=`` argument are gone -- a ``Context`` is now exactly
+* Each bound object now owns its ``check_level``. This breaks code that set
+  the level on ``Context``. The ``Context(ops, dtype=..., check_level=...)`` form
+  and the deprecated ``enable_checks=`` argument are gone. A ``Context`` is now
   ``(ops, dtype)``. Pass ``check_level=`` to a space, operator, or functional, or
   move the ambient default with ``set_check_level`` / ``use_check_level``. See
   :doc:`design/checking_policy`.
 * ``spacecore._contextual`` is now the public ``spacecore.contextual``
   (breaking).
 * Ambient context and check level are scoped with ``contextvars``, so an
-  override is visible to the current thread and async task rather than to the
-  whole process.
+  override applies locally to the current thread and async task.
 * ``Functional.__mul__`` / ``__rmul__`` dispatch on the operand type, and
   functional outputs are checked as scalars at ``standard`` and above.
 * ``available_ops()`` is memoized and returns a tuple.
@@ -148,10 +194,10 @@ Fixed
 
 * ``ComposedFunctional`` now has a gradient: ``F.compose(A).grad(x)`` previously
   raised.
-* A present-but-broken optional backend no longer aborts ``import spacecore``,
-  and one broken backend warns once rather than once per discovery call.
-* ``scalar_eq`` no longer swallows every exception; it narrows to ``TypeError``
-  so a genuinely broken ``__eq__`` propagates.
+* If an installed optional backend fails during discovery, ``import spacecore``
+  succeeds and SpaceCore warns once for that backend.
+* ``scalar_eq`` catches only ``TypeError``. Other exceptions from ``__eq__``
+  reach the caller.
 
 Version 0.4.2
 -------------
@@ -174,48 +220,47 @@ Added
 Version 0.4.1
 -------------
 
-Released 2026-06-28. SpaceCore 0.4.1 lands the optimized-kernel **dispatch**
-layer (off by default), explicit lazy-operator **fusion**, a materialized-form
-**cache** for the batched folds, and a unified **benchmark submodule** — all
-without changing any default-path result.
+Released 2026-06-28. SpaceCore 0.4.1 adds optional kernel dispatch, explicit
+fusion of lazy operators, a cache for the arrays used in batched folds, and a
+benchmark submodule. Dispatch defaults to off and the default calls return
+the same results as before.
 
 Added
 ~~~~~
 
-* ADR-016 optimized-kernel **dispatch** (off by default). ``KernelSpec`` gains
-  ``dispatch_key`` / ``priority`` / a shape-only ``KernelCost``; the registry
-  indexes dispatch-eligible (``rtol == atol == 0``) specs by key, and a single
-  ``spacecore.kernels.dispatch`` entry point routes the first applicable,
-  affordable spec or runs the inline ``generic`` fallback. ``dispatch_mode``
-  (``off`` / ``on`` / ``verify``) is settable process-globally and per-scope;
-  the materializing fast path is gated by a memory budget from
-  ``BackendOps.free_memory_bytes()``. With dispatch off, every wired call site is
-  result-identical to its prior inline path.
+* ADR-016 kernel dispatch is off by default. ``KernelSpec`` gains
+  ``dispatch_key``, ``priority`` and a shape-only ``KernelCost``. The registry
+  indexes eligible specs (``rtol == atol == 0``) by key. The dispatcher
+  ``spacecore.kernels.dispatch`` runs the first applicable spec within budget
+  or calls the inline ``generic`` fallback. Set ``dispatch_mode``
+  (``off`` / ``on`` / ``verify``) for the process or a local scope.
+  ``BackendOps.free_memory_bytes()`` limits which arrays the dispatcher can
+  materialize. With dispatch off, each call returns its previous inline result.
 * Eight dispatch-eligible kernels (exact, ``rtol = atol = 0``): composed
   zero-annihilation and identity-elision, and the uniform flat-dense
   block-diagonal / stacked / sum-to-single batched-``matmul`` folds across the
   apply / adjoint / batched directions. Each carries a correctness reference and
-  a ``python -m bench`` probe; all route only under
+  a ``python -m bench`` probe. They run only under
   ``dispatch_mode("on"/"verify")``.
 * ADR-021 lazy-operator-algebra ``LinOp.fuse(*, materialize=False)``: collapses
   each maximal dense subtree into one ``DenseLinOp`` (composition becomes a matrix
   product, with scalar / sum / adjoint / block folds), mathematically equal up to
   rounding and adjoint-consistent on any geometry. A matrix-free operand is never
   densified unless ``materialize=True``.
-* ADR-022 materialized-form cache for the uniform batched folds: the
-  input-independent stacked block-matrix array is built once and reused, memoized
-  per accessor on ``CachedStackParts`` (excluded from operator identity and the
-  pytree; matrix-free never cached; the dispatcher stays stateless).
+* ADR-022 caches the stacked block-matrix array for uniform batched folds.
+  The array is independent of the input. Each ``CachedStackParts`` accessor
+  builds it once. Operator identity and pytree state omit the cache.
+  Matrix-free operators skip it, and the dispatcher holds no state.
 * ``NumpyOps.free_memory_bytes()`` via ``psutil`` (now a required core
   dependency), so the dispatcher's memory gate can size materializing fast paths
   on the CPU backend.
-* Unified ``bench`` benchmark submodule (``python -m bench``): factory probes
-  over ``space`` / ``linop`` / ``functional`` measuring per-call overhead against
-  a hand-optimal pure-array-library bare, a dispatch/cache regime axis, uniform-
-  and-ragged block probes, all backends benchmarked in float64, JAX run
-  jitted-vs-jitted (compilation excluded and reported separately), and a
-  filter-reactive interactive HTML dashboard. Tooling only — ``spacecore`` never
-  imports ``bench``.
+* The ``bench`` submodule (``python -m bench``) measures per-call overhead for
+  ``space``, ``linop`` and ``functional`` factories against hand-optimized array
+  code. It compares dispatch and cache settings on uniform and ragged blocks.
+  All backends use float64. Both JAX implementations run under JIT, with
+  compilation time reported separately. You can filter the results in the
+  interactive HTML dashboard. The ``spacecore`` package runs without importing
+  ``bench``.
 
 Fixed
 ~~~~~
@@ -227,36 +272,36 @@ Fixed
 Version 0.4.0
 -------------
 
-Released 2026-06-24. SpaceCore 0.4.0 stabilizes the typed linear-algebra core as
-a validated algebra of structured mathematical objects: a public check-policy,
-the ADR-015 Stage 1 dtype/scalar-field contract, the ``TreeSpace`` direct-product
-abstraction with block-structured operators, an everyday functional and proximal
-toolbox, external optimizer adapters, reusable test generators, and a backend
-conformance matrix with deviation catalog.
+Released 2026-06-24. Version 0.4.0 defines a public validation policy and
+implements Stage 1 of ADR-015 for dtypes and scalar fields. ``TreeSpace``
+represents direct products and supports block operators. This release also
+adds functionals and proximal maps, adapters for external optimizers,
+reusable test generators, and a backend conformance matrix with a catalog of
+deviations.
 
 Added
 ~~~~~
 
 * ADR-018 external optimizer adapters in the new ``spacecore.optimize``
   subpackage. ``minimize_scipy`` and ``line_search_scipy`` drive
-  ``scipy.optimize``; ``minimize_optax`` runs the canonical optax update loop
+  ``scipy.optimize``. ``minimize_optax`` runs the Optax update loop
   with pytree pass-through. Each adapter evaluates ``F.value`` and converts the
   metric (Riesz) gradient ``F.grad`` to the coordinate gradient external
-  optimizers expect with ``X.riesz(F.grad(x))`` — the identity on a Euclidean
-  space and mandatory on a weighted one. The external optimizer owns iteration,
+  optimizers expect with ``X.riesz(F.grad(x))``. This map is the identity on a
+  Euclidean space and supplies the required metric weights on a weighted space. The external optimizer owns iteration,
   line search, and convergence. ``minimize_optax`` requires a JAX-backed domain
   and the optional ``optax`` extra. See the optimizer adapter docs (now in ``spacecore-optimize``).
-* ADR-019 everyday functional and proximal toolbox, in the
+* ADR-019 adds functionals and proximal maps in the
   ``spacecore.functional.tools`` subpackage. ``least_squares(A, b, *,
   weights=None, scale=0.5)`` returns a ``LinOpQuadraticForm`` for the (optionally
-  weighted) least-squares objective. New battery functionals
+  weighted) least-squares objective. The functions
   ``SquaredL2NormFunctional``, ``LpNormFunctional``, ``L1NormFunctional``,
   ``NegativeEntropyFunctional``, ``KLDivergenceFunctional``, and
   ``HuberFunctional`` are coordinate objectives whose gradients are the metric
   (Riesz) gradient under the domain geometry. ``SpectralLpNormFunctional`` (with
-  the ``NuclearNormFunctional`` wrapper) is the spectral analogue -- the
-  Schatten-``p`` norm of a Jordan spectrum (e.g. ``HermitianSpace`` eigenvalues),
-  with the spectral function gradient reconstructed through ``from_spectrum``. The
+  the ``NuclearNormFunctional`` wrapper) computes the
+  Schatten-``p`` norm from a Jordan spectrum, such as ``HermitianSpace``
+  eigenvalues. It reconstructs its gradient with ``from_spectrum``. The
   closed-form ``generalized_shrinkage`` proximal primitive (with ``prox_l1``,
   ``prox_l2sq``, and ``project_nonneg``) folds the metric into the threshold and
   raises on a non-diagonal metric. See :doc:`api/functionals`.
@@ -272,16 +317,16 @@ Added
 * ``BlockDiagonalLinOp`` and block-matrix ``LinOp`` support on ``TreeSpace``
   domains and codomains, including metric-adjoint behavior.
 * Reusable test generators for spaces, LinOps, functionals, and linalg
-  references under ``tests/generators/``; see the contributor guide at
+  references under ``tests/generators/``. See the contributor guide at
   ``docs/dev/contributing/linop_generators.md``.
 * ``spacecore.kernels`` subpackage with the optimized-kernel
   registration policy. Two demonstration kernels ship in ``0.4.0``:
   ``composed-chain-apply`` (skips per-link ``@checked_method`` on a flat
   LinOp chain) and ``block-diagonal-dense-apply`` (tight ``ops.matmul``
   loop over dense block leaves). Each kernel has a correctness reference
-  in ``tests/kernels/``. No dispatch or fusion is wired in ``0.4.0``: the
-  ADR-016 structural-dispatch mechanism is implemented but ships off by default
-  and dormant, with no production routing. (The kernel policy page was removed with the spec layer in 0.5.0a.)
+  in ``tests/kernels/``. In ``0.4.0`` the ADR-016 dispatcher defaults to off.
+  Production code uses neither dispatch nor fusion in that release.
+  Version 0.5.0a removed the kernel policy page with the spec layer.
 
 Breaking changes
 ~~~~~~~~~~~~~~~~
@@ -315,12 +360,11 @@ Deprecations
 Stage 1 dtype and scalar-field contract
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* ``Context.dtype`` is the array representation default; ``Space.field`` is
+* ``Context.dtype`` is the array representation default. ``Space.field`` is
   the mathematical real-or-complex contract derived from it.
 * Capability guards (Jordan-algebra eligibility, Lanczos/exponential
   diagnostics, Hermitian guards) now consult ``Space.field`` instead of
   inspecting the precision-bearing context dtype.
-* No constructor-level ``field`` override is available in ``0.4.0``;
-  ADR-015 did not authorize one. Stage 2 (operand-dtype-preserving
+* ADR-015 leaves the constructor-level ``field`` fixed in ``0.4.0``. Stage 2 (operand-dtype-preserving
   ``ctx.asarray``, opt-in exact dtype membership, operand-dtype solver
   workspaces) is deferred to ``0.5.0``.

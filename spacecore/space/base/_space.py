@@ -92,11 +92,11 @@ class Space(ContextBound):
     def check_scalar(self, a: Any) -> None:
         """Raise if ``a`` is not an admissible multiplier, unless checks are off.
 
-        Only rejects a multiplier that is *provably* inadmissible, so a traced
-        scalar under ``jax.jit`` always passes (see
-        :func:`spacecore._lazy_algebra.is_recognizably_nonreal`).
+        A traced tensor has no value to inspect. A concrete Python multiplier can
+        still be checked during tracing when the trace cap permits it.
         """
-        if self.check_level != "none":
+        # The level already carries the trace cap; a traced tensor has no value to read.
+        if self.ops._readable(a) and self._checks_at_least("cheap"):
             self._check_scalar(a)
 
     def __eq__(self, other: Any) -> bool:
@@ -160,11 +160,7 @@ class Space(ContextBound):
             local_checks = klass.__dict__.get("_local_checks")
             if local_checks is not None:
                 checks.extend(local_checks(self))
-        result = tuple(checks)
-        # No write under a tracer: torch.compile breaks the graph on a dict mutated mid-trace.
-        if not self.ops.is_tracing():
-            self._cached_member_checks = result
-        return result
+        return self.ops._cache(vars(self), "_cached_member_checks", tuple(checks))
 
     def _checks_for_level(self, level: CheckLevel) -> tuple[SpaceCheck, ...]:
         """Return the subset of ``member_checks`` that apply at ``level``.
@@ -177,13 +173,10 @@ class Space(ContextBound):
         cached = self._cached_checks_by_level.get(level)
         if cached is not None:
             return cached
-        result = tuple(
+        return self.ops._cache(self._cached_checks_by_level, level, tuple(
             check for check in self.member_checks()
             if check_level_at_least(level, check.minimum_level)
-        )
-        if not self.ops.is_tracing():  # see member_checks
-            self._cached_checks_by_level[level] = result
-        return result
+        ))
 
     def _check_member(self, x: Any) -> None:
         """Raise if ``x`` is not a valid element of this space."""

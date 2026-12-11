@@ -203,6 +203,13 @@ class TestCompose:
 # vvalue default fallback (ops.vmap)
 # ===========================================================================
 class TestVValueFallback:
+    def test_functional_on_a_plain_space_can_batch_its_values(self, numpy_ctx):
+        from tests.spaces.test_space_base import _FiniteSetSpace
+
+        domain = _FiniteSetSpace({1, 2}, numpy_ctx, check_level="standard")
+        f = _SumSquares(domain, check_level="standard")
+        np.testing.assert_array_equal(f.vvalue(np.array([1, 2])), [1, 4])
+
     def test_default_vvalue_matches_elementwise_loop(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)

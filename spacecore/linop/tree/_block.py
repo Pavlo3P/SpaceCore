@@ -99,12 +99,12 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         return BlockDiagonalLinOp(optree.tree_unflatten(self.dom.treedef, list(parts)), ctx or self.ctx)
 
     def tree_flatten(self):
-        return self.parts, (self.dom.treedef, self.ctx)
+        return self.parts, (self.dom.treedef, self.ctx, self.check_level)
 
     @classmethod
     def tree_unflatten(cls, aux, children):
-        treedef, ctx = aux
-        return cls(optree.tree_unflatten(treedef, list(children)), ctx)
+        treedef, ctx, *policy = aux  # older tree metadata has no explicit level
+        return cls(optree.tree_unflatten(treedef, list(children)), ctx, *policy)
 
     def _convert(self, new_ctx: Context) -> BlockDiagonalLinOp:
         return self._with_blocks([op.convert(new_ctx) for op in self.parts], new_ctx)
@@ -126,12 +126,12 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _apply_core(self, x: Any) -> Any:
         x_parts = self.dom._components(x)
         y_parts = tuple(p._apply_core(xi) for p, xi in zip(self.parts, x_parts))
-        return self.cod._from_components(y_parts)
+        return self.cod._from_components(y_parts, like=x)
 
     def _rapply_core(self, y: Any) -> Any:
         y_parts = self.cod._components(y)
         x_parts = tuple(p._rapply_core(yi) for p, yi in zip(self.parts, y_parts))
-        return self.dom._from_components(x_parts)
+        return self.dom._from_components(x_parts, like=y)
 
     @checked_method(
         in_space="domain", out_space="codomain", in_batched=True, out_batched=True
@@ -143,7 +143,7 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _vapply_core(self, x: Any) -> Any:
         x_parts = self.dom._components(x)
         y_parts = tuple(p._vapply_core(xi) for p, xi in zip(self.parts, x_parts))
-        return self.cod._from_components(y_parts)
+        return self.cod._from_components(y_parts, like=x, batch_source=self.dom)
 
     @checked_method(
         in_space="codomain", out_space="domain", in_batched=True, out_batched=True
@@ -155,7 +155,7 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _rvapply_core(self, y: Any) -> Any:
         y_parts = self.cod._components(y)
         x_parts = tuple(p._rvapply_core(yi) for p, yi in zip(self.parts, y_parts))
-        return self.dom._from_components(x_parts)
+        return self.dom._from_components(x_parts, like=y, batch_source=self.cod)
 
     @property
     def H(self) -> BlockDiagonalLinOp:
@@ -164,8 +164,8 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         view = getattr(self, "_adjoint_view", None)
         if view is None:
             view = self._with_blocks([block.H for block in self.parts])
-            self._adjoint_view = view
-            view._adjoint_view = self
+            self.ops._cache(vars(self), "_adjoint_view", view)
+            self.ops._cache(vars(view), "_adjoint_view", self)
         return view
 
     def fuse(self, *, materialize: bool = False) -> BlockDiagonalLinOp:
@@ -177,10 +177,14 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         """Build a tuple-structured block-diagonal operator."""
         return cls(tuple(parts))
 
+def _single_endpoint(container: Any) -> bool:
+    return type(container) in (list, tuple) and len(container) == 1
+
+
 def _endpoint(container: Any, spaces: tuple[Any, ...], ctx: Any) -> Any:
     """Return the endpoint space for a row or column container of blocks."""
     # A plain one-element list or tuple is a single space; any other container is a tree.
-    if type(container) in (list, tuple) and len(spaces) == 1:
+    if _single_endpoint(container):
         return spaces[0]
     return TreeSpace(_container_def(container), spaces, ctx=ctx)
 
@@ -190,18 +194,18 @@ def _container_def(container: Any) -> Any:
     return optree.tree_structure(container, is_leaf=lambda node: node is not container)
 
 
-def _split(space: Any, x: Any) -> tuple[Any, ...]:
+def _split(space: Any, x: Any, single: bool) -> tuple[Any, ...]:
     """Return the components of ``x``: the tree leaves, or ``(x,)`` for a single space."""
-    return space._components(x) if isinstance(space, TreeSpace) else (x,)
+    return (x,) if single else space._components(x)
 
 
-def _join(space: Any, parts: tuple[Any, ...]) -> Any:
-    """Inverse of :func:`_split`."""
-    return space._from_components(parts) if isinstance(space, TreeSpace) else parts[0]
+def _join(space: Any, parts: tuple[Any, ...], single: bool, like: Any = None, *, batch_source: Any = None) -> Any:
+    """Inverse of :func:`_split`; a tree result is bound when ``like`` is a bound element."""
+    return parts[0] if single else space._from_components(parts, like=like, batch_source=batch_source)
 
 
-def _leaf_spaces(space: Any) -> tuple[Any, ...]:
-    return space.leaf_spaces if isinstance(space, TreeSpace) else (space,)
+def _leaf_spaces(space: Any, single: bool) -> tuple[Any, ...]:
+    return (space,) if single else space.leaf_spaces
 
 
 class BlockMatrixLinOp(TreeLinOp[Any, Any]):
@@ -279,6 +283,8 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
         ctx = flat_blocks[0].ctx
         dom = _endpoint(rows[0], tuple(block.domain for block in normalized_rows[0]), ctx)
         cod = _endpoint(block_rows, tuple(row[0].codomain for row in normalized_rows), ctx)
+        self._single_domain = _single_endpoint(rows[0])
+        self._single_codomain = _single_endpoint(block_rows)
         self._row_def = _container_def(block_rows)
         self._column_def = _container_def(rows[0])
         self._row_count = len(normalized_rows)
@@ -291,7 +297,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def _check_layout(self) -> None:
         """Check the row and column incidence against inferred endpoint leaves."""
-        dom_leaves, cod_leaves = _leaf_spaces(self.dom), _leaf_spaces(self.cod)
+        dom_leaves, cod_leaves = _leaf_spaces(self.dom, self._single_domain), _leaf_spaces(self.cod, self._single_codomain)
         if len(dom_leaves) != self._column_count or len(cod_leaves) != self._row_count:
             raise ValueError("BlockMatrixLinOp inferred endpoint arity mismatch.")
         for row in range(self._row_count):
@@ -304,48 +310,48 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def _apply_core(self, x: Any) -> Any:
         # y_i = sum_j A_ij x_j, row by row.
-        x_parts = _split(self.dom, x)
+        x_parts = _split(self.dom, x, self._single_domain)
         y_parts = tuple(
             _sum_values(codomain, tuple(
                 self._apply_parts[row * self._column_count + column](x_parts[column])
                 for column in range(self._column_count)
             ), batched=False)
-            for row, codomain in enumerate(_leaf_spaces(self.cod))
+            for row, codomain in enumerate(_leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts)
+        return _join(self.cod, y_parts, self._single_codomain, like=x)
 
     def _rapply_core(self, y: Any) -> Any:
         # x_j = sum_i A_ij* y_i, column by column.
-        y_parts = _split(self.cod, y)
+        y_parts = _split(self.cod, y, self._single_codomain)
         x_parts = tuple(
             _sum_values(domain, tuple(
                 self._rapply_parts[row * self._column_count + column](y_parts[row])
                 for row in range(self._row_count)
             ), batched=False)
-            for column, domain in enumerate(_leaf_spaces(self.dom))
+            for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts)
+        return _join(self.dom, x_parts, self._single_domain, like=y)
 
     def _vapply_core(self, x: Any) -> Any:
-        x_parts = _split(self.dom, x)
+        x_parts = _split(self.dom, x, self._single_domain)
         y_parts = tuple(
             _sum_values(codomain, tuple(
                 block._vapply_core(x_part) for block, x_part in zip(row, x_parts)
             ), batched=True)
-            for row, codomain in zip(self.block_rows, _leaf_spaces(self.cod))
+            for row, codomain in zip(self.block_rows, _leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts)
+        return _join(self.cod, y_parts, self._single_codomain, like=x, batch_source=self.dom)
 
     def _rvapply_core(self, y: Any) -> Any:
-        y_parts = _split(self.cod, y)
+        y_parts = _split(self.cod, y, self._single_codomain)
         x_parts = tuple(
             _sum_values(domain, tuple(
                 self.block_rows[row][column]._rvapply_core(y_parts[row])
                 for row in range(self._row_count)
             ), batched=True)
-            for column, domain in enumerate(_leaf_spaces(self.dom))
+            for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts)
+        return _join(self.dom, x_parts, self._single_domain, like=y, batch_source=self.cod)
 
     def is_hermitian(self) -> bool | None:
         """Return ``True`` when the block layout is square, ``A_ij# == A_ji`` and every diagonal block is self-adjoint."""
@@ -371,8 +377,8 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
                 for row in range(self._row_count)
             ]
             view = BlockMatrixLinOp(_refold(self._column_def, self._row_def, transposed))
-            self._adjoint_view = view
-            view._adjoint_view = self
+            self.ops._cache(vars(self), "_adjoint_view", view)
+            self.ops._cache(vars(view), "_adjoint_view", self)
         return view
 
     def fuse(self, *, materialize: bool = False) -> BlockMatrixLinOp:
@@ -382,13 +388,13 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
 
     def tree_flatten(self):
         """Flatten row-major blocks for JAX pytree registration."""
-        return self.parts, (self._row_def, self._column_def)
+        return self.parts, (self._row_def, self._column_def, self.check_level)
 
     @classmethod
     def tree_unflatten(cls, aux: Any, children: Sequence[LinOp]) -> BlockMatrixLinOp:
         """Rebuild a block matrix from row-major pytree children."""
-        row_def, column_def = aux
-        return cls(_refold(row_def, column_def, children))
+        row_def, column_def, *policy = aux  # older tree metadata has no explicit level
+        return cls(_refold(row_def, column_def, children), *policy)
 
     @classmethod
     def from_operators(cls, parts: Sequence[LinOp]) -> BlockMatrixLinOp:

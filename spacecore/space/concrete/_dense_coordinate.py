@@ -109,7 +109,7 @@ class DenseCoordinateSpace(CoordinateSpace, InnerProductSpace):
     def _flatten_batch_core(self, xs: DenseArray) -> DenseArray:
         """Flatten a leading-axis batch of dense elements to ``(N, size)``."""
         xs = self._coerce_dense(xs)
-        return xs if self._is_flat_shape else xs.reshape((xs.shape[0], -1))
+        return xs if self._is_flat_shape else xs.reshape((xs.shape[0], self.size))
 
     def _unflatten_batch_core(self, vs: DenseArray) -> DenseArray:
         """Unflatten rows of shape ``(N, size)`` into dense space elements."""

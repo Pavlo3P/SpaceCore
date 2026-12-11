@@ -1,13 +1,13 @@
 SpaceCore
 =========
 
-Building blocks for first-order optimization: spaces, geometry, linear operators,
-functionals and proximal maps, on NumPy, JAX, Torch and CuPy.
+SpaceCore supplies spaces, geometry, linear operators, functionals and proximal
+maps for first-order optimization on NumPy, JAX, Torch and CuPy.
 
-The geometry lives in the space. Gradients, adjoints and proxes are taken in the
-space's inner product, so an algorithm written once stays correct in a weighted or
-operator metric, on matrices, Jordan algebras or nested trees. SpaceCore ships no
-optimization loops: you write them in a few lines, or use
+Each space defines the inner product for gradients, adjoints and proximal maps.
+An algorithm written against its spaces stays correct with a weighted or operator metric and
+with matrices, Jordan algebras or nested trees. Write the optimization loop
+yourself or use
 `spacecore-optimize <https://github.com/Pavlo3P/spacecore-optimize>`_.
 
 Install
@@ -18,7 +18,7 @@ Install
    pip install spacecore            # NumPy backend
    pip install "spacecore[jax]"     # or [torch], [cupy]
 
-Python 3.11+.
+SpaceCore requires Python 3.11 or newer.
 
 Example
 -------
@@ -44,51 +44,52 @@ Example
        x = g.prox(X.axpy(-t, f.grad(x), x), t)
    print(x)               # about [-2.83  1.94]
 
-The loop is the algorithm; the space supplies the geometry it runs in.
-
 What is in it
 -------------
 
-* **Spaces:** dense vectors and matrices, Hermitian matrices and Jordan algebras,
-  stacks, and trees of any of these; Euclidean, weighted and operator metrics.
-* **Operators:** dense, sparse, diagonal, matrix-free and block operators, with
-  lazy sums, scaling and composition; ``rapply`` is always the metric adjoint.
-* **Functionals:** linear, quadratic and norm functionals, sums, products and
-  pull-backs; gradients in the space's geometry; ``prox`` and ``conjugate_prox``;
-  sets and indicators.
-* **Sub-step solvers:** CG, LSQR, Lanczos, power iteration, ``expm_multiply``.
-* **Backends:** NumPy, JAX, Torch, CuPy; the objects run inside ``jax.jit`` and
-  ``torch.compile``.
+* Represent an unknown as a dense vector or matrix, a Hermitian matrix, a
+  member of a Jordan algebra, a stack or a tree of these spaces. Spaces
+  support Euclidean, weighted and operator metrics.
+* Combine dense, sparse, diagonal, matrix-free and block operators with lazy
+  sums, scaling and composition. ``rapply`` always evaluates the metric adjoint.
+* Build objectives from linear, quadratic and norm functionals using sums,
+  products and pullbacks. Gradients use the space's geometry. Use ``prox`` and
+  ``conjugate_prox`` for proximal operations and sets and indicators for constraints.
+* Use CG, LSQR, Lanczos, power iteration or ``expm_multiply`` as a substep.
+* Objects run on NumPy, JAX, Torch and CuPy and can run inside ``jax.jit``
+  and ``torch.compile``.
 
 Extending
 ---------
 
-A new space, operator or functional implements check-free cores (``_add_core``,
-``_inner_core``, ``_apply_core``, ``_grad_core``, ...). The public methods (``add``,
-``inner``, ``apply``, ``grad``, ...) are inherited wrappers that run the checks and
-call the cores, and composites call cores, so each object checks once. See
-:doc:`design/extending`.
+To define a space, operator or functional, implement its check-free cores,
+such as ``_add_core``, ``_inner_core``, ``_apply_core`` or ``_grad_core``.
+The inherited public methods (``add``, ``inner``, ``apply``, ``grad``)
+check their arguments and call the cores. Composites call their children's
+cores directly so each object checks once. See :doc:`design/extending`.
 
 Checks
 ------
 
-Every object has a ``check_level``: ``"none"``, ``"cheap"`` (shape, dtype),
-``"standard"`` (membership, e.g. Hermiticity) or ``"strict"`` (+ probes). Set it per
-object, or once with ``sc.set_check_level`` / ``sc.use_check_level``. Failures raise
-``sc.SpaceValidationError``. Inside ``jax.jit`` / ``torch.compile`` checks are
-capped by ``sc.set_traced_check_level`` (default ``"none"``). See
-:doc:`design/checking_policy`.
+Choose a ``check_level`` for each object. ``"none"`` disables checks,
+``"cheap"`` checks shape and dtype, ``"standard"`` checks membership
+(including Hermiticity), and ``"strict"`` adds probes. Set the default with
+``sc.set_check_level`` or scope it with ``sc.use_check_level``. Validation
+failures raise ``sc.SpaceValidationError``. Inside ``jax.jit`` or
+``torch.compile``, ``sc.set_traced_check_level`` caps validation at a level
+that defaults to ``"none"``. See :doc:`design/checking_policy`.
 
 Where to go next
 ----------------
 
-* **Learn by building:** :doc:`tutorials/index`.
-* **Understand the rules:** :doc:`design/index`.
-* **Look up an object:** :doc:`api/index`.
-* **Upgrade:** :doc:`release_notes`.
-* **Contribute:** :doc:`dev/index`.
+* Work through an example in :doc:`tutorials/index`.
+* Read the design decisions in :doc:`design/index`.
+* Look up a class or function in :doc:`api/index`.
+* Check changes before upgrading in :doc:`release_notes`.
+* Find contribution guidelines in :doc:`dev/index`.
 
-Experimental (0.x): the API may change before 1.0. Apache 2.0.
+SpaceCore 0.x is experimental. The API may change before 1.0.
+The project uses the Apache 2.0 license.
 
 .. toctree::
    :maxdepth: 2

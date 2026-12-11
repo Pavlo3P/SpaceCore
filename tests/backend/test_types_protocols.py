@@ -249,3 +249,37 @@ class TestPublicTypeAliases:
         var = getattr(sct, name)
         assert isinstance(var, typing.TypeVar)
         assert var.__name__ == name
+
+
+@pytest.mark.covers("ArrayLike", "ArrayLike.shape", "ArrayLike.dtype", "DenseArray", "DenseArray.shape",
+                   "DenseArray.dtype", "DenseArray.ndim", "DenseArray.T", "DenseArray.conj",
+                   "DenseArray.reshape", "DenseArray.__len__", "DenseArray.__getitem__", "DenseArray.__setitem__",
+                   "DenseArray.__add__", "DenseArray.__radd__", "DenseArray.__sub__", "DenseArray.__rsub__",
+                   "DenseArray.__mul__", "DenseArray.__rmul__", "DenseArray.__truediv__", "DenseArray.__rtruediv__",
+                   "DenseArray.__neg__", "DenseArray.__matmul__", "DenseArray.__rmatmul__")
+def test_dense_protocol_operations_on_a_native_numpy_member():
+    a = np.array([[1+1j, 2.], [3., 4.]])
+    assert isinstance(a, sc.DenseArray) and isinstance(a, sc.ArrayLike)
+    assert a.shape == (2, 2) and a.dtype == np.complex128 and a.ndim == 2 and len(a) == 2
+    assert a[0, 0] == 1+1j and a.conj()[0, 0] == 1-1j
+    assert a.T[1, 0] == 2 and a.reshape(4)[2] == 3
+    a[0, 0] = 1
+    for result, expected in ((a + 1, [2, 3, 4, 5]), (1 + a, [2, 3, 4, 5]),
+                             (a - 2, [-1, 0, 1, 2]), (2 - a, [1, 0, -1, -2]),
+                             (-a, [-1, -2, -3, -4]), (a * 2, [2, 4, 6, 8]), (2 * a, [2, 4, 6, 8]),
+                             (a / 2, [.5, 1, 1.5, 2]), (12 / a, [12, 6, 4, 3])):
+        np.testing.assert_array_equal(result.ravel(), expected)
+    vec = np.array([1., -1.])
+    np.testing.assert_array_equal(a @ vec, [-1., -1.])
+    np.testing.assert_array_equal(a.__rmatmul__(vec), [-2., -2.])
+
+
+@pytest.mark.covers("SparseArray", "SparseArray.shape", "SparseArray.dtype", "SparseArray.conj",
+                   "SparseArray.T", "SparseArray.reshape", "SparseArray.__matmul__")
+def test_sparse_protocol_operations_on_a_native_scipy_member():
+    a = sps.csr_array([[0., 2j], [1., 0.]])
+    assert isinstance(a, sc.SparseArray) and a.shape == (2, 2) and a.dtype == np.complex128
+    np.testing.assert_array_equal(a.conj().toarray(), [[0., -2j], [1., 0.]])
+    np.testing.assert_array_equal(a.T.toarray(), [[0., 1.], [2j, 0.]])
+    np.testing.assert_array_equal(a.reshape((1, 4)).toarray(), [[0., 2j, 1., 0.]])
+    np.testing.assert_array_equal(a @ np.array([2., 3.]), [6j, 2.])

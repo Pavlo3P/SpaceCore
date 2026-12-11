@@ -1,11 +1,10 @@
 Checking policy
 ===============
 
-Each bound object (space, operator, functional) validates at its own
-``check_level``, one of ``"none"``, ``"cheap"``, ``"standard"``, ``"strict"``
-(the literal type ``spacecore.CheckLevel``). The :class:`~spacecore.Context`
-carries only backend ops and dtype; passing ``check_level=`` to it raises
-``TypeError``.
+Each space, operator and functional owns its ``check_level``. The literal
+type ``spacecore.CheckLevel`` admits ``"none"``, ``"cheap"``, ``"standard"``
+and ``"strict"``. A :class:`~spacecore.Context` stores only backend
+operations and dtype. Passing ``check_level=`` to it raises ``TypeError``.
 
 .. code-block:: python
 
@@ -16,12 +15,12 @@ carries only backend ops and dtype; passing ``check_level=`` to it raises
    X.check_member(X.ctx.asarray([1.0, 2.0, 3.0]))
    assert X.check_level == "standard"
 
-Checks catch errors; they never coerce inputs. A failed check raises.
+Validation leaves inputs untouched and raises on failure.
 
 Levels
 ------
 
-Each level runs everything the levels below it run.
+Each level includes the checks from all lower levels.
 
 ============  ==================================================================
 Level         Adds
@@ -45,15 +44,15 @@ Use ``"strict"`` while debugging, ``"standard"`` in user-facing code, and
 Setting the level
 -----------------
 
-* Per object: ``check_level=`` at construction; read it back from
-  ``obj.check_level``.
-* Ambient default for objects built without one:
-  :func:`spacecore.set_check_level` (process-wide) or
-  :func:`spacecore.use_check_level` (``with`` block, scoped to the current
-  thread or async task); read it with :func:`spacecore.get_check_level`.
-* Composites (sums, compositions, ``TreeSpace``) built without a level take the
-  least strict level of their parts: ``"strict"`` with ``"cheap"`` gives
-  ``"cheap"``.
+* Set ``check_level=`` when constructing an object and read the result
+  from ``obj.check_level``.
+* For objects constructed without a level, :func:`spacecore.set_check_level`
+  sets the process-wide default. Use :func:`spacecore.use_check_level` for
+  a ``with`` block in the current thread or async task. Read the active
+  default with :func:`spacecore.get_check_level`.
+* A sum, composition or ``TreeSpace`` built without an explicit level
+  inherits the least strict level of its parts. Combining ``"strict"`` with
+  ``"cheap"`` gives ``"cheap"``.
 
 .. code-block:: python
 
@@ -64,25 +63,25 @@ Setting the level
 Under tracing
 -------------
 
-While a backend traces (``jax.jit``, ``jax.vmap``, ``torch.compile``), an object
-checks at the lower of its own level and
-:func:`spacecore.get_traced_check_level`, default ``"none"``. Raise the cap with
-:func:`spacecore.set_traced_check_level`: ``"cheap"`` keeps shape and dtype
-checks, which run once at trace time; ``"standard"`` and above compare values,
-which a tracer cannot do.
+During ``jax.jit``, ``jax.vmap`` and ``torch.compile``, a check uses the
+lower of the object's level and :func:`spacecore.get_traced_check_level`.
+The cap defaults to ``"none"``. To check shape and dtype once at trace time,
+set it to ``"cheap"`` with :func:`spacecore.set_traced_check_level`.
+At ``"standard"`` and above, some checks need values that a tracer cannot
+supply.
 
 Where checks run
 ----------------
 
-Users implement ``_<op>_core`` methods; the public method (``apply``,
-``value``, ``inner``, ...) is a checked wrapper that validates inputs and
-outputs, then calls the core. Composites call the cores of their parts, so
-validation happens once, at the outer boundary.
+Implement the ``_<op>_core`` methods. The public wrapper, such as ``apply``,
+``value`` or ``inner``, checks the inputs and outputs around the core call.
+A composite calls its parts' cores directly. Its public boundary therefore
+performs the checks once.
 
-For implementers:
+Use the following hooks when adding a check.
 
-* Input/output membership: decorate with ``@checked_method``.
-* A ``SpaceCheck`` subclass declares ``minimum_level``; a space runs the checks
-  its level includes.
-* Any other check (scalar output shape, a numerical probe): guard it with
-  ``self._checks_at_least(level)``, which applies the tracing cap.
+* Decorate a method with ``@checked_method`` to check input and output membership.
+* Declare ``minimum_level`` on a ``SpaceCheck`` subclass. A space runs that
+  check at the declared level and above.
+* Guard other checks, such as scalar output shapes or numerical probes, with
+  ``self._checks_at_least(level)`` to respect the tracing cap.

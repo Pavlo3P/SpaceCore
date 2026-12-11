@@ -41,6 +41,10 @@ CASES = {
     "lazy operator algebra built in the trace": lambda H, A, F: lambda a: (A + 2.0 * A).apply(a),
     "lazy functional algebra, value and gradient": lambda H, A, F: lambda a: ((F + 2.0 * F)(a), F.grad(a)),
     "operator applied to an element": lambda H, A, F: lambda a: (A @ sc.DenseElement(H, a)).array,
+    "cg solve with rescaled right-hand side": lambda H, A, F: lambda a: sc.cg(
+        2.0 * sc.IdentityLinOp(H), a, maxiter=3).x,
+    "exponential action with time-scaled Lanczos": lambda H, A, F: lambda a: sc.expm_multiply(
+        2.0 * sc.IdentityLinOp(H), a, t=0.25, max_iter=3).x,
 }
 
 def _torch_version() -> tuple[int, int]:
@@ -61,11 +65,19 @@ TORCH_MATMUL = pytest.mark.xfail(
 )
 
 
+def _known_torch_gap(backend, case):
+    if backend != "torch":
+        return ()
+    if case == "operator applied to an element":
+        return TORCH_MATMUL
+    return ()
+
+
 @pytest.mark.parametrize("level", CHECK_LEVELS)
 @pytest.mark.parametrize(
     "backend, case",
     [
-        pytest.param(b, c, marks=TORCH_MATMUL if (b, c) == ("torch", "operator applied to an element") else ())
+        pytest.param(b, c, marks=_known_torch_gap(b, c))
         for b in ("jax", "torch")
         for c in CASES
     ],
@@ -100,7 +112,7 @@ def test_eager_checks_ignore_the_traced_level(traced_level):
 @pytest.mark.parametrize(
     "backend, case",
     [
-        pytest.param(b, c, marks=TORCH_MATMUL if (b, c) == ("torch", "operator applied to an element") else ())
+        pytest.param(b, c, marks=_known_torch_gap(b, c))
         for b in ("jax", "torch")
         for c in CASES
     ],
@@ -139,3 +151,197 @@ def test_traced_none_skips_shape_checks_too(traced_level):
     ctx, jit = _backend("jax")
     H, _, _ = _objects(ctx, "standard")
     jit(lambda a, b: H.add(a, b))(ctx.asarray(np.ones((2, 2))), ctx.asarray(np.eye(2)))
+
+
+@pytest.mark.regression("torch-compile-dict-tree-spaces")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("op", ["value", "grad", "prox", "conjugate_prox"])
+def test_functionals_on_a_dict_tree_space_compile(backend, op):
+    # Dynamo's optree polyfill can neither compare nor unflatten dict specs built outside
+    # the trace; TreeSpace must still flatten and rebuild dict members under torch.compile.
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((3,), ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    f = sc.L1NormFunctional(T)
+    call = {"value": lambda v: f.value(v), "grad": lambda v: f.grad(v),
+            "prox": lambda v: f.prox(v, 0.5), "conjugate_prox": lambda v: f.conjugate_prox(v, 0.5)}[op]
+    x = T.unflatten(ctx.asarray(np.array([-1.5, 0.2, 0.7, -0.1, 2.0, -3.0])))
+    eager, compiled = call(x), compile_(call)(x)
+    flat = (lambda v: np.asarray(T.flatten(v))) if op != "value" else np.asarray
+    np.testing.assert_allclose(flat(compiled), flat(eager), rtol=1e-6)
+
+
+@pytest.mark.regression("torch-tree-dictionary-compile")
+@pytest.mark.parametrize("wrong", ["keys", "singleton", "missing-container"])
+def test_torch_trace_rejects_same_size_wrong_tree(wrong):
+    # Equal leaf counts do not establish that a dictionary has the expected keys and nesting.
+    ctx, compile_ = _backend("torch")
+    X = sc.DenseCoordinateSpace((1,), ctx)
+    T = sc.TreeSpace.from_template({"a": 0, "b": (0,)}, (X, X), ctx=ctx)
+    a, b = ctx.asarray([1.0]), ctx.asarray([2.0])
+    value = {"keys": {"c": a, "d": (b,)}, "singleton": {"a": (a,), "b": (b,)},
+             "missing-container": {"a": a, "b": b}}[wrong]
+    np.testing.assert_allclose(np.asarray(compile_(lambda x: T._flatten_core(x))({"b": (b,), "a": a})), [1.0, 2.0])
+    import torch
+    torch._dynamo.reset()
+    with pytest.raises(Exception):
+        compile_(lambda x: T._flatten_core(x))(value)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_independent_tree_layouts_compare_inside_a_trace(backend):
+    from collections import OrderedDict
+    from dataclasses import replace
+
+    ctx, compile_ = _backend(backend)
+    leaf = sc.ElementwiseJordanSpace((2,), ctx)
+
+    def space(template):
+        return sc.TreeSpace(template, (leaf,))
+
+    left = space({"x": 0, "empty": ()})
+    right = space({"empty": (), "x": 0})
+    wrong_empty = space({"empty": [], "x": 0})
+    wrong_kind = space(OrderedDict((("empty", ()), ("x", 0))))
+
+    def compare(x):
+        tree = {"empty": (), "x": x}
+        a = left.spectral_decompose(tree)
+        b = right.spectral_decompose(tree)
+        matches = left == right and left != wrong_empty and left != wrong_kind
+        manual = sc.TreeSpectralDecomposition(a.eigvals, a.frames, left.treedef)
+        return a.to_tree()["x"] + matches, (a == b) & (a == manual) & (manual == a)
+
+    x = ctx.asarray([1., 2.])
+    values, equal_spectra = compile_(compare)(x)
+    np.testing.assert_allclose(np.asarray(values), [2., 3.])
+    assert bool(equal_spectra)
+    spectrum = left.spectral_decompose({"empty": (), "x": x})
+    assert not bool(spectrum == replace(spectrum, treedef=wrong_empty.treedef))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_registered_tree_node_preserves_its_value_and_tag(backend):
+    from dataclasses import dataclass
+    import optree
+
+    @dataclass
+    class Block:
+        value: object
+        tag: str
+
+    namespace = "test_spacecore_block"
+    optree.register_pytree_node(Block, lambda b: ((b.value,), b.tag),
+                                lambda tag, children: Block(children[0], tag), namespace=namespace)
+    try:
+        ctx, compile_ = _backend(backend)
+        leaf = sc.DenseCoordinateSpace((2,), ctx)
+        layout = optree.tree_structure(Block(0, "left"), namespace=namespace)
+        space = sc.TreeSpace(layout, (leaf,))
+        nested = sc.TreeSpace(layout, (sc.TreeSpace((0,), (leaf,)),))
+
+        def round_trip(x):
+            (value,) = space.flatten_tree(Block(x, "left"))
+            (subtree,) = nested.flatten_tree(Block((x,), "left"))
+            rebuilt = space.unflatten_tree((value,))
+            try:
+                space.flatten_tree(Block(x, "right"))
+            except TypeError:
+                return rebuilt.value + subtree[0]
+            raise AssertionError("A different static tag must be rejected.")
+
+        x = ctx.asarray([2., 3.])
+        np.testing.assert_array_equal(np.asarray(compile_(round_trip)(x)), [4., 6.])
+    finally:
+        optree.unregister_pytree_node(Block, namespace=namespace)
+
+
+@pytest.mark.regression("compiled-loop-adjoint-and-captured-carry")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_user_loop_with_adjoint_and_captured_start_compiles(backend):
+    # A user's PDHG loop: A.H is first built inside the loop body (its cache write broke
+    # torch.compile), and the start x0 = y is also captured by the body (aliasing).
+    ctx, compile_ = _backend(backend)
+    X, Z = sc.DenseCoordinateSpace((5,), ctx), sc.DenseCoordinateSpace((4,), ctx)
+    D = sc.DenseLinOp(ctx.asarray(np.diff(np.eye(5), axis=0)), X, Z, ctx)
+    F = 0.3 * sc.L1NormFunctional(Z)
+
+    def solve(y):
+        def step(_, state):
+            x, p = state
+            x_new = (x - 0.45 * D.H(p) + 0.45 * y) / 1.45
+            return x_new, F.conjugate_prox(p + 0.45 * D(2 * x_new - x), 0.45)
+        return ctx.ops.fori_loop(0, 20, step, (y, Z.zeros()))[0]
+
+    y = ctx.asarray(np.array([0.0, 1.0, 0.2, 1.1, 0.0]))
+    np.testing.assert_allclose(np.asarray(compile_(solve)(y)), np.asarray(solve(y)), rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+@pytest.mark.parametrize("order", ["left", "right", "multiply", "in-loop"])
+def test_traced_tensor_scales_a_functional(order):
+    torch = pytest.importorskip("torch")
+    # Dynamo handled ``tensor * f`` itself; Algebraic.__torch_function__ routes it to the
+    # rule table, and the 0/1 shortcuts skip reading the traced scalar.
+    ctx, compile_ = _backend("torch")
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    f = sc.SquaredL2NormFunctional(X)
+    call = {"left": lambda x, w: (w * f)(x), "right": lambda x, w: (f * w)(x),
+            "multiply": lambda x, w: torch.multiply(w, f)(x),
+            "in-loop": lambda x, w: ctx.ops.fori_loop(0, 3, lambda i, s: s + (w * f)(x), x.sum() * 0)}[order]
+    x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
+    np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
+
+
+def test_eager_zero_tensor_still_folds_to_the_zero_functional():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), dtype=torch.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
+    assert float((ctx.asarray(0.0) * indicator)(ctx.asarray([-1.0, 2.0]))) == 0.0
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+def test_nested_scaling_by_a_traced_tensor_compiles():
+    # Folding w into the outer coefficient 2 makes a tensor; the 0/1 check must not read it.
+    ctx, compile_ = _backend("torch")
+    f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
+    def call(x, w):
+        return (2 * (w * f))(x)
+    x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
+    np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
+
+
+@pytest.mark.parametrize("weight", [0.0, 1.0])
+def test_differentiable_weight_is_not_folded(weight):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), dtype=torch.float64)
+    f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
+    w = torch.tensor(weight, dtype=torch.float64, requires_grad=True)
+    (grad,) = torch.autograd.grad((w * f)(ctx.asarray([1.0, -2.0])), w)
+    assert float(grad) == 2.5  # d/dw of w * ||x||^2 / 2
+
+
+@pytest.mark.regression("scaled-linop-traced-hermiticity")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("kind", ["scaled identity", "dense", "diagonal"])
+def test_quadratic_constructor_compiles_with_runtime_coefficients(backend, kind):
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+    identity = sc.IdentityLinOp(X, check_level="none")
+
+    def objective(x, weight):
+        if kind == "scaled identity":
+            Q = weight * identity
+        elif kind == "dense":
+            Q = sc.DenseLinOp(weight * ctx.ops.eye(2, dtype=ctx.dtype), X, X, check_level="none")
+        else:
+            Q = sc.DiagonalLinOp(weight * ctx.ops.ones((2,), dtype=ctx.dtype), X, check_level="none")
+        return sc.LinOpQuadraticForm(Q, check_level="none").value_and_grad(x)
+
+    x = ctx.asarray([2., -1.])
+    compiled = compile_(objective)
+    for weight in (2., 0.):
+        value, grad = compiled(x, ctx.asarray(weight))
+        np.testing.assert_allclose(np.asarray(value), 2.5 * weight)
+        np.testing.assert_allclose(np.asarray(grad), np.array([2., -1.]) * weight)

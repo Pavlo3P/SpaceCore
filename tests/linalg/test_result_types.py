@@ -7,11 +7,13 @@
 """
 from __future__ import annotations
 
+import pytest
 import numpy as np
 
 import spacecore as sc
 
 
+@pytest.mark.covers("LinalgResult")
 def test_fields_by_name_and_position():
     x = np.array([1.0, 2.0, 3.0])
     r = sc.LinalgResult(x, True, 4, 1e-7)

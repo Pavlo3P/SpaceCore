@@ -1,9 +1,9 @@
 Contributor documentation
 =========================
 
-The canonical contributor documentation lives in ``docs/dev/contributing``.
-The Markdown files are included here so they are reachable from the built docs
-without adding a Markdown parser dependency to Sphinx.
+The contributor guides are maintained in ``docs/dev/contributing``. Sphinx
+includes the Markdown source as literal text so contributors can read it in
+the built documentation without installing a Markdown parser.
 
 Setup
 -----

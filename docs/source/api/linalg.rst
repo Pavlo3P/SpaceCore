@@ -1,9 +1,9 @@
-Linear Algebra API
+Linear algebra API
 ==================
 
-Linear algebra routines operate on SpaceCore spaces and operators. Preconditions
-are mathematical: square, Hermitian, positive-definite, and residual statements
-refer to the domain and codomain inner products, not only coordinate arrays.
+The solvers take SpaceCore operators and use their domain and codomain for
+square, Hermitian and positive-definite conditions. The spaces' inner products
+also determine how to measure residuals.
 
 Linear solves
 -------------
@@ -14,8 +14,9 @@ Linear solves
    spacecore.linalg.cg
    spacecore.linalg.LinalgResult
 
-* ``LinalgResult`` is returned by every solver below: ``x``, ``converged``, ``num_iters`` and
-  ``residual_norm``, plus ``eigenvalue`` or ``normal_residual_norm`` where the solver produces them.
+Every solver returns a ``LinalgResult`` with ``x``, ``converged``,
+``num_iters`` and ``residual_norm``. Solvers that compute an eigenvalue or a
+normal residual also set ``eigenvalue`` or ``normal_residual_norm``, respectively.
 
 Least squares
 -------------
@@ -32,7 +33,13 @@ Eigenvalue and spectral methods
    :nosignatures:
 
    spacecore.linalg.lanczos_smallest
+   spacecore.linalg.lobpcg
    spacecore.linalg.power_iteration
+
+Pass ``lobpcg(A, X0)`` a starting block in ``A.domain.stacked(k)``. Each
+dense starting vector occupies one row. For a tree or a native element,
+each leaf carries the leading copy axis. The solver applies
+``A.vapply`` to blocks and returns the Ritz vectors in ``result.x``.
 
 Matrix functions
 ----------------
@@ -45,21 +52,21 @@ Matrix functions
 Native elements and JAX
 -----------------------
 
-``lanczos_smallest`` and ``expm_multiply`` retain native space elements and use
-``zeros``, ``add``, ``scale``, and ``inner`` together with the operator action.
-They do not require a coordinate shape or ``flatten``/``unflatten`` methods.
-Built-in dense spaces retain their vectorized basis operations. Custom elements
-are held directly during eager execution; on JAX they must be registered pytrees
-with fixed structure, leaf shapes, and dtypes throughout the recurrence, including
-``space.zeros()``. Basis capacity is fixed by the static ``max_iter`` argument.
-Mathematical linear combinations always use space algebra, even when the
-representation has multiple array leaves.
+``lanczos_smallest`` and ``expm_multiply`` work with native elements through
+the operator action and the space's ``zeros``, ``add``, ``scale`` and ``inner``.
+A custom space can omit coordinate shape, ``flatten`` and ``unflatten``.
+Eager execution stores custom elements directly. Under JAX, register them as
+pytrees and keep their structure, leaf shapes and dtypes fixed throughout the
+recurrence, including for ``space.zeros()``. The static ``max_iter`` sets the
+basis capacity. Built-in dense spaces use vectorized basis operations.
+Linear combinations use space algebra for both single- and multiple-leaf
+representations.
 
-Lanczos requires a nonzero starting element. A zero start raises ``ValueError``
-eagerly. Under JAX tracing, it returns a NaN eigenvalue, a zero eigenvector,
-``num_iters=0``, and ``converged=False``. This replaces the previous coordinate
-vector fallback. ``expm_multiply`` accepts zero and returns zero with
-``num_iters=0`` and a zero ``residual_norm``.
+Lanczos needs a nonzero initial element. A zero start raises ``ValueError`` in
+eager execution. During JAX tracing it returns a NaN eigenvalue, a zero
+eigenvector, ``num_iters=0`` and ``converged=False``. A zero start has no
+coordinate-vector fallback. For ``expm_multiply``, zero input gives zero
+output, ``num_iters=0`` and a zero ``residual_norm``.
 
 Autodoc
 -------
@@ -71,6 +78,8 @@ Autodoc
 .. autofunction:: spacecore.linalg.lsqr
 
 .. autofunction:: spacecore.linalg.lanczos_smallest
+
+.. autofunction:: spacecore.linalg.lobpcg
 
 .. autofunction:: spacecore.linalg.power_iteration
 

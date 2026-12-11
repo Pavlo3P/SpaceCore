@@ -46,8 +46,13 @@ def test_field_laws_geometry_probe_and_missing_coordinates():
     assert isinstance(field, sc.VectorSpace)
     assert isinstance(field, sc.InnerProductSpace)
     assert not isinstance(field, sc.CoordinateSpace)
-    for name in ('shape', 'size', 'flatten', 'stacked'):
+    for name in ('shape', 'size', 'flatten'):
         assert not hasattr(field, name)
+    # Every vector space stacks: n scalars along a leading axis, with the summed inner product.
+    stack = field.stacked(3)
+    v = field.ctx.asarray([1., 2., 3.])
+    stack.check_member(v)
+    np.testing.assert_allclose(stack.inner(v, v), 14.)
     a, b = field.ctx.asarray(2.), field.ctx.asarray(4.)
     np.testing.assert_allclose(field.inner(a, b), a * b)
     assert field.riesz(a) is a
@@ -102,3 +107,74 @@ def test_linop_rejects_field_codomain_at_construction():
     dom = sc.DenseCoordinateSpace((2,), ctx)
     with pytest.raises(TypeError, match='ADR-010'):
         sc.MatrixFreeLinOp(lambda x: x.sum(), lambda y: np.ones(2) * y, dom, sc.RealField(ctx))
+
+
+@pytest.mark.parametrize("cap", ["none", "cheap"])
+@pytest.mark.regression("torch-traced-check-scalar")
+def test_torch_axpy_accepts_a_dynamic_real_scalar(cap):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float32)
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
+    x = ctx.asarray([2., 4.])
+
+    @torch.compile(backend="eager", fullgraph=True)
+    def update(step, x):
+        return X.axpy(-step, x, x)
+
+    previous = sc.get_traced_check_level()
+    try:
+        sc.set_traced_check_level(cap)
+        for step in (.25, .75):
+            torch.testing.assert_close(update(ctx.asarray(step), x), (1. - step) * x)
+    finally:
+        sc.set_traced_check_level(previous)
+
+    with pytest.raises(sc.SpaceValidationError):
+        X.check_scalar(torch.tensor(1 + 2j))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_unchecked_dynamic_scalar_compiles_without_reading_its_value(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.float32)
+        compile_update = jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float32)
+
+        def compile_update(fn):
+            return torch.compile(fn, fullgraph=True)
+
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+
+    @compile_update
+    def update(step, x):
+        return X.axpy(-step, x, x)
+
+    for step in (.25, .75):
+        x = ctx.asarray([2., 4.])
+        np.testing.assert_allclose(np.asarray(update(ctx.asarray(step), x)), (1. - step) * np.array([2., 4.]))
+
+
+def test_empty_native_stack_has_trivial_algebra():
+    # Zero copies of a native element: eager vmap cannot run, the results are the empty input and 0.
+    from tests.linalg.test_native_krylov import PairSpace
+
+    S = PairSpace(sc.Context(sc.NumpyOps(), np.float64)).stacked(0)
+    z = S.zeros()
+    assert S.add(z, z).tail.shape == (0, 2)
+    assert S.scale(2.0, z).head.shape == (0,)
+    assert float(S.inner(z, z)) == 0.0
+
+
+def test_stack_bound_block_must_match_the_tree_structure():
+    # A block bound to stacked({'x','y'}) must not flatten as stacked({'a','b'}): keys are compared.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    leaf = sc.DenseCoordinateSpace((2,), ctx)
+    ab = sc.TreeSpace.from_template({"a": 0, "b": 0}, [leaf, leaf])
+    xy = sc.TreeSpace.from_template({"x": 0, "y": 0}, [leaf, leaf])
+    block = xy.stacked(3).element({"x": np.ones((3, 2)), "y": np.zeros((3, 2))})
+    assert ab.flatten_tree(ab.stacked(3).element({"a": np.ones((3, 2)), "b": np.zeros((3, 2))}))
+    with pytest.raises(TypeError, match="different TreeSpace"):
+        ab.flatten_tree(block)

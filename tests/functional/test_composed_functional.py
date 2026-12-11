@@ -170,6 +170,7 @@ class TestComposedFunctional:
             to_numpy(restored.value(x)), to_numpy(composed.value(x))
         )
 
+    @pytest.mark.covers("ComposedFunctional.convert", "Mapping.convert")
     def test_convert_preserves_value_across_dtype(self, numpy_f32_ctx, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_f32_ctx)
         Y = sc.DenseCoordinateSpace((2,), numpy_f32_ctx)
@@ -196,6 +197,45 @@ _M = np.array([[1.0, 2.0, 0.0], [0.0, 1.0, 3.0], [2.0, 0.0, 1.0]])
 
 
 class TestChainRuleGradient:
+    @pytest.mark.regression("composed-functional-auxiliary-arguments")
+    @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+    def test_data_and_weight_reach_separate_and_fused_calls(self, backend):
+        from tests.test_compile import _backend
+
+        class LeastSquares(sc.Functional):
+            _fields = ("dom", "ctx")
+
+            def _value_core(self, y, data, *, weight):
+                return weight * self.ops.sum((y - data) ** 2) / 2
+
+            def _grad_core(self, y, data, *, weight):
+                return weight * (y - data)
+
+        if backend == "numpy":
+            ctx, compile_fn = sc.Context(sc.NumpyOps(), np.float64), None
+        else:
+            ctx, compile_fn = _backend(backend)
+        level = "standard" if backend == "numpy" else "none"
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([1., 4.])),
+                                    check_level=level)
+        Y = sc.DenseCoordinateSpace((2,), ctx, check_level=level)
+        loss = LeastSquares(Y) @ sc.DenseLinOp(ctx.asarray([[1., 2.], [0., 3.]]), X, Y)
+
+        def evaluate(x, data, weight):
+            value, gradient = loss.value_and_grad(x, data, weight=weight)
+            return (loss(x, data, weight=weight), loss.grad(x, data, weight=weight),
+                    loss.differential(x, data, weight=weight), value, gradient)
+
+        x, data = ctx.asarray([2., -1.]), ctx.asarray([1., -1.])
+        for run in ([evaluate, compile_fn(evaluate)] if compile_fn else [evaluate]):
+            for w in (1., 2.):
+                value, gradient, covector, fused_value, fused_gradient = run(x, data, ctx.asarray(w))
+                for output in (value, fused_value):
+                    np.testing.assert_allclose(to_numpy(output), 2.5 * w)
+                for output in (gradient, fused_gradient):
+                    np.testing.assert_allclose(to_numpy(output), np.array([-1., -2.]) * w)
+                np.testing.assert_allclose(to_numpy(covector), np.array([-1., -8.]) * w)
+
     """``ComposedFunctional`` had no gradient at all; it raised ``NotImplementedError``.
 
     The load-bearing case is **different** non-Euclidean metrics on domain and
@@ -214,6 +254,7 @@ class TestChainRuleGradient:
         return X, Y, A, sc.SquaredL2NormFunctional(Y)
 
     @pytest.mark.parametrize("weighted", [False, True], ids=["euclidean", "weighted"])
+    @pytest.mark.covers("ComposedFunctional.grad")
     def test_matches_the_explicit_formula(self, numpy_ctx, weighted):
         X, Y, A, F = self._setup(numpy_ctx, weighted)
         G = sc.ComposedFunctional(F, A)
@@ -271,6 +312,7 @@ class TestChainRuleGradient:
         np.testing.assert_allclose(to_numpy(value), to_numpy(G.value(x)))
         np.testing.assert_allclose(to_numpy(gradient), to_numpy(G.grad(x)))
 
+    @pytest.mark.covers("ComposedFunctional.value_and_grad")
     def test_value_and_grad_applies_the_operator_once(self, numpy_ctx):
         """The point of the fused path: the base default would apply ``A`` twice."""
         X, Y, A, F = self._setup(numpy_ctx, weighted=False)
@@ -283,6 +325,7 @@ class TestChainRuleGradient:
         sc.ComposedFunctional(F, counting).value_and_grad(numpy_ctx.asarray([1.0, 2.0, -1.0]))
         assert calls == ["apply"]
 
+    @pytest.mark.covers("ComposedFunctional.vgrad")
     def test_batched_gradient(self, numpy_ctx):
         X, Y, A, F = self._setup(numpy_ctx, weighted=True)
         G = sc.ComposedFunctional(F, A)

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Amended for native vector spaces and block eigensolvers.
 
 ## Context
 
@@ -10,9 +10,11 @@ Batching is current SpaceCore behavior. It must be documented before 0.4.0 tests
 
 ## Current design
 
-A space describes one mathematical element. Batched evaluation is represented by leading axes on values, not by changing `domain` or `codomain`. `_batching` contains shared helpers for batched membership checks and batched inner products. `checked_method(..., in_batched=True, out_batched=True)` validates trailing element shape while allowing leading dimensions.
+A space describes one mathematical element. For a vector space `X`, a block of `k` members is a single element of `X.stacked(k)`. Dense members acquire a leading axis of length `k`. A product keeps its tree, and a registered native element keeps its type and acquires that axis on every array leaf. The operator keeps its original domain and codomain.
 
-`LinOp.vapply(xs)` applies `apply` over a leading batch axis. `LinOp.rvapply(ys)` applies the adjoint over a leading batch axis. The base implementation uses `ops.vmap`; dense, sparse, diagonal, algebraic, and product-structured operators provide specialized batched paths where useful. Functionals similarly expose `vvalue` and selected `vgrad` methods. `StackedSpace` is separate: it makes a fixed stack part of one element rather than a transient evaluation batch.
+For an operator from `X` to `Y`, `vapply` maps `X.stacked(k)` to `Y.stacked(k)`. The metric adjoint `rvapply` reverses the endpoints. The defaults map a single action over the leading axis with `ops.vmap`. Dense, sparse, diagonal, algebraic and block operators can supply their own batched cores. Functionals expose `vvalue` and, when they supply a gradient, `vgrad`.
+
+A stack of inner-product space members uses the sum of their inner products. Its Riesz map acts on each copy. LOBPCG accepts its starting Ritz vectors as one block in this representation and applies the operator and preconditioner with `vapply`.
 
 ## Decision
 
@@ -34,5 +36,5 @@ Removing batching was rejected because current operators, tests, and materializa
 
 - `apply` and `rapply` are single-element contracts.
 - `vapply` and `rvapply` own batched LinOp behavior.
-- Batched validation must allow leading axes but still enforce trailing element shape, backend, dtype, and product component structure.
+- Each native leaf has the same leading copy count. Batch validation applies the base space’s membership rules to the copies, including trailing shape, backend, dtype and product structure where these are defined.
 - Backend context conversion must preserve batched behavior and not bypass metric adjoints.

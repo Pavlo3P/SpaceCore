@@ -39,6 +39,24 @@ def _requires_euclidean_or_riesz(dom, cod, opname: str) -> None:
         )
 
 
+def _hermitian_from_entries(op, entries, adjoint_entries, allclose, *, metric_commutes) -> bool | None:
+    """Check coefficient self-adjointness where the metric permits an entrywise comparison."""
+    if op.domain != op.codomain:
+        return False
+    # Tracing cannot read a comparison result, including one obtained from basis actions.
+    if not op.ops._readable(entries):
+        return None
+    if metric_commutes:
+        try:
+            if allclose(entries, adjoint_entries, atol=0):
+                return True
+            if not op.domain._projects_coordinates:
+                return False
+        except Exception:
+            return None
+    return _metric_is_hermitian_by_basis(op)
+
+
 def _metric_is_hermitian_by_basis(op) -> bool | None:
     """Check self-adjointness by comparing forward and adjoint basis actions."""
     # Small square coordinate operators: compare A with A# column by column.
@@ -53,13 +71,16 @@ def _metric_is_hermitian_by_basis(op) -> bool | None:
         eye = op.ops.eye(size, dtype=op.dtype)
         apply_cols = []
         adjoint_cols = []
-        for i in range(size):
-            e_i = op.domain._unflatten_core(eye[:, i])
+        probes = eye
+        if op.domain._projects_coordinates and op.ops.is_complex_dtype(op.dtype):
+            probes = op.ops.concatenate((eye, 1j * eye), axis=0)
+        for coords in probes:
+            e_i = op.domain._unflatten_core(coords)
             apply_cols.append(op.domain._flatten_core(op.apply(e_i)))
             adjoint_cols.append(op.domain._flatten_core(op.rapply(e_i)))
         A = op.ops.stack(tuple(apply_cols), axis=1)
         A_sharp = op.ops.stack(tuple(adjoint_cols), axis=1)
-        return bool(op.ops.allclose(A, A_sharp))
+        return bool(op.ops.allclose(A, A_sharp, atol=0))
     except Exception:
         return None
 

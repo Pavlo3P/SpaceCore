@@ -141,3 +141,16 @@ class TestBatchingAndConversion:
         g = f.convert(numpy_f32_ctx)
         assert g.ctx == numpy_f32_ctx
         assert g.p == 2.0
+
+
+@pytest.mark.parametrize("scale", [1e-150, 1e150])
+@pytest.mark.regression("pnorm-range")
+@pytest.mark.covers("LpNormFunctional.value", "LpNormFunctional.grad")
+def test_lp_norm_and_gradient_respect_homogeneity(numpy_ctx, scale):
+    X = sc.DenseCoordinateSpace((3,), numpy_ctx)
+    x = np.array([1., -2., .5])
+    p = 6.
+    f = sc.LpNormFunctional(X, p)
+    ref = np.linalg.norm(x, ord=p)
+    np.testing.assert_allclose(f.value(x * scale), scale * ref, atol=0.)
+    np.testing.assert_allclose(f.grad(x * scale), np.sign(x) * (np.abs(x) / ref) ** (p - 1))

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from math import prod
+from math import isfinite, prod
+from numbers import Real
+from operator import index
 from typing import Any, NamedTuple
+
+import numpy as np
 
 from ..linop import LinOp
 from .._repr import summarize_value
@@ -54,7 +58,7 @@ def check_maxiter(maxiter: int | None, A: LinOp) -> int:
     """Validate an optional iteration count."""
     if maxiter is None:
         return default_maxiter(A)
-    maxiter = int(maxiter)
+    maxiter = index(maxiter)  # rejects 2.5 instead of truncating it
     if maxiter < 0:
         raise ValueError("maxiter must be nonnegative.")
     return maxiter
@@ -62,10 +66,45 @@ def check_maxiter(maxiter: int | None, A: LinOp) -> int:
 
 def check_interval(interval: int, name: str = "check_every") -> int:
     """Validate a positive integer parameter, such as a convergence-check interval."""
-    interval = int(interval)
+    interval = index(interval)
     if interval < 1:
         raise ValueError(f"{name} must be positive.")
     return interval
+
+
+def check_tol(ops: Any, **tols: Any) -> None:
+    """Reject a tolerance that is not a real scalar, or that is negative or non-finite.
+
+    Arrays are checked for shape and dtype always, and for their value only when concrete:
+    a traced value cannot be read, so it is then the caller's to keep finite and nonnegative.
+    """
+    for name, tol in tols.items():
+        if isinstance(tol, Real):
+            value = tol
+        elif hasattr(tol, "shape") and hasattr(tol, "dtype"):
+            if tuple(tol.shape) != () or ops.is_complex_dtype(tol.dtype):
+                raise TypeError(f"{name} must be a real scalar, got shape {tuple(tol.shape)}, dtype {tol.dtype}.")
+            if not ops._readable(tol):
+                continue
+            value = float(tol)
+        else:
+            raise TypeError(f"{name} must be a real scalar, got {type(tol).__name__}.")
+        if not (isfinite(value) and value >= 0):
+            raise ValueError(f"{name} must be finite and nonnegative, got {tol!r}.")
+
+
+def check_input(space: Any, x: Any) -> None:
+    """Check a solver input: membership, then finite coordinates at ``standard`` (eager only).
+
+    The finiteness check is one reduction per solve. Under tracing, and on spaces without
+    coordinates, finite data is the caller's responsibility.
+    """
+    from ..space.base._coordinate import CoordinateSpace
+
+    space.check_member(x)
+    if (isinstance(space, CoordinateSpace) and space._checks_at_least("standard")
+            and not space.ops._concrete_bool(space.ops.isfinite(space._flatten_core(x)).all(), True)):
+        raise ValueError("Solver input contains NaN or infinite entries.")
 
 
 def require_hermitian_square(A: Any, name: str, message: str | None = None) -> Any:
@@ -109,6 +148,22 @@ def is_converged(residual_norm: Any, threshold_value: Any) -> Any:
     return residual_norm <= threshold_value
 
 
+def coordinate_max(space: Any, x: Any) -> Any:
+    """Return ``max_i |x_i|`` (``0`` for an empty member), or ``None`` when ``space`` has no coordinates.
+
+    Solvers that are linear in their data divide by such a scale so that squared norms
+    neither underflow nor overflow for representable inputs.
+    """
+    from ..space.base._coordinate import CoordinateSpace
+
+    if not isinstance(space, CoordinateSpace):
+        return None
+    coords = space._flatten_core(x)
+    if 0 in tuple(coords.shape):
+        return 0.0
+    return space.ops.max(space.ops.abs(coords))
+
+
 def safe_inverse_nonneg(ops: Any, value: Any) -> Any:
     """
     Return ``1 / value`` where ``value > 0`` and zero otherwise.
@@ -133,6 +188,14 @@ def default_initial_vector(A: LinOp) -> Any:
     from ..space._capabilities import probe_element
     from .._errors import CapabilityError
 
+    from ..space.base._coordinate import CoordinateSpace
+
+    if isinstance(A.domain, CoordinateSpace):
+        # Deterministic but generic coordinates. The ones vector spans the kernel of every
+        # Laplacian and difference operator, where power iteration then returned 0.
+        size = prod(map(int, A.domain.shape))
+        generic = 1.0 + 0.5 * np.cos(0.6180339887498949 * np.arange(size))
+        return normalize(A.domain, A.domain.unflatten(A.ops.asarray(generic, dtype=A.dtype)))[0]
     v = probe_element(A.domain, A.ops, A.dtype)
     if v is None:
         raise CapabilityError(

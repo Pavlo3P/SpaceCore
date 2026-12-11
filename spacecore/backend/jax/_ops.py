@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Sequence, Literal, Tuple, Callable, Optional, Type, cast
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Sequence, Literal, NamedTuple, Tuple, Callable, Optional, Type, cast
 from warnings import warn
 
+from ..._checks import get_traced_check_level
 from .._family import BackendFamily
 from .._ops import BackendOps
 from ..numpy import NumpyOps
@@ -19,6 +21,37 @@ if TYPE_CHECKING:
     NativeArray = Array
 else:
     NativeArray = DenseArray
+
+
+class _PolicyAux(NamedTuple):
+    metadata: Any
+    cap: str
+    levels: tuple[str, ...]
+
+
+def _static_check_levels(metadata: Any) -> Iterator[str]:
+    """Read validation policies of objects held static by a JAX tree, including their children."""
+    import optree
+
+    from .._container import field_values
+    from ...contextual._bound import ContextBound
+
+    # The default optree namespace leaves SpaceCore objects intact. Arrays are never iterated.
+    for obj in optree.tree_leaves(metadata):
+        if isinstance(obj, ContextBound):
+            yield obj.check_level
+            if getattr(type(obj), "_fields", ()):
+                yield from _static_check_levels(tuple(field_values(obj).values()))
+
+
+def _jax_flatten(obj: Any):
+    children, metadata = obj.tree_flatten()
+    cap = get_traced_check_level()
+    if cap == "none":
+        return children, metadata
+    levels = tuple(_static_check_levels(metadata))
+    # Mathematical equality ignores validation. Only JAX's compilation key needs the extra fields.
+    return children, _PolicyAux(metadata, cap, levels)
 
 
 class JaxOps(BackendOps[NativeArray]):
@@ -48,18 +81,19 @@ class JaxOps(BackendOps[NativeArray]):
 
     @classmethod
     def install_pytree_protocol(cls) -> None:
-        """Register SpaceCore containers as JAX pytree nodes.
-
-        JAX's ``register_pytree_node_class`` consumes exactly the protocol
-        :class:`~spacecore.backend._container.PyTreeNode` defines — ``tree_flatten``
-        returning ``(children, aux)`` and a ``tree_unflatten(aux, children)``
-        classmethod — so it *is* the registrar and no translation is needed.
-        """
+        """Register containers with policy-aware static keys for JIT cache lookup."""
         import jax
 
         from .._container import registry
 
-        registry.register_backend("jax", jax.tree_util.register_pytree_node_class)
+        def register(node: type) -> None:
+            def unflatten(aux, children):
+                # Saved JAX trees can contain the original, unwrapped metadata.
+                return node.tree_unflatten(aux.metadata if isinstance(aux, _PolicyAux) else aux, children)
+
+            jax.tree_util.register_pytree_node(node, _jax_flatten, unflatten)
+
+        registry.register_backend("jax", register)
 
     def sanitize_dtype(self, dtype: DType | None) -> DType:
         """Normalize a dtype for JAX, rejecting dtypes JAX would silently canonicalize under the active x64 setting."""
@@ -169,6 +203,13 @@ class JaxOps(BackendOps[NativeArray]):
     ) -> Callable:
         """Vectorize a function using ``jax.vmap``."""
         return self.jax.vmap(fn, in_axes=in_axes, out_axes=out_axes)
+
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        stop, proxy = self.jax.lax.stop_gradient, surrogate()
+        return stop(value) + (proxy - stop(proxy))  # adds exactly zero to the value
+
+    def _krylov_tree(self) -> Any:
+        return self.jax.tree_util
 
     def is_tracing(self) -> bool:
         """Whether a JAX transform (``jit``, ``vmap``, ``grad``, ...) is tracing.

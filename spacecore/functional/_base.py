@@ -132,27 +132,30 @@ class Functional(Mapping, Generic[Domain]):
         sums and linear pullbacks do not acquire a prox automatically.
 
         Prox rules assert a proper, lower-semicontinuous convex real objective
-        (also on complex spaces, using the real inner product). At check level
-        ``"none"``, traced steps must be finite and positive; their values are
+        (also on complex spaces, using the real inner product). At effective check level
+        ``"none"`` (the default while tracing), traced steps must be finite and positive; their values are
         the caller's responsibility. Concrete invalid Python steps still raise.
         """
         from ._prox import apply_prox
 
         return apply_prox(self, x, step)
 
+    @checked_method(in_space="domain", out_space="domain", core=None)
     def conjugate_prox(self, x: Any, step: Any) -> Any:
-        r"""Return the conjugate prox by Hilbert-space Moreau decomposition.
+        r"""Return the conjugate proximal map in the domain metric.
 
         The conjugate is ``f*_X(p) = sup_z Re <p,z>_X - f(z)``: dual variables
         are Riesz representers in the same space, not raw coordinate covectors.
         Thus ``prox_(step f*_X)(x) = x - step prox_(f/step)(x/step)``.
+        Built-in norms, constants and orthants have direct rules that avoid
+        cancellation. A primal-only rule uses Moreau and requires its rescaled
+        argument and reciprocal step to be representable.
         Requires a valid convex prox and a finite, strictly positive step.
+        See Beck, *First-Order Methods in Optimization*, Thm 6.45, p. 160.
         """
-        from ._prox import validate_step
+        from ._prox import apply_conjugate_prox
 
-        validate_step(step, self, "conjugate_prox")
-        X = self.domain
-        return X.axpy(-step, self.prox(X.scale(1 / step, x), 1 / step), x)
+        return apply_conjugate_prox(self, x, step)
 
     @checked_method(in_space="domain")
     def differential(self, x: Any, *args: Any, **kwargs: Any) -> Any:
@@ -236,8 +239,12 @@ class Functional(Mapping, Generic[Domain]):
 
     def _vmap_vvalue(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element value over the leading axis.
-        _warn_vmap_fallback_once(self, "vvalue", _leading_batch_size(self.domain, xs))
-        return self.ops.vmap(self.value, in_axes=0, out_axes=0)(xs)
+        size = _leading_batch_size(self.domain, xs, require_axis=True, check_leaves=self.check_level != "none")
+        if size == 0:
+            # No row is available to vmap; a real-valued functional fixes the output dtype.
+            return self.ops.zeros((0,), dtype=self.codomain.dtype)
+        _warn_vmap_fallback_once(self, "vvalue", size)
+        return self.ops.vmap(self._value_core, in_axes=0, out_axes=0)(xs)
 
     def _vgrad_core(self, xs: Any) -> Any:
         """Check-free batched-gradient core."""

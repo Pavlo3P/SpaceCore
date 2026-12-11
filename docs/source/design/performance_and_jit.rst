@@ -4,25 +4,24 @@ Performance and JIT
 Wrapper cost
 ------------
 
-Each public method call pays a fixed checking cost that does not grow with the
-array size; when it dominates, lower the level or batch.
+Each public call adds a fixed wrapper cost regardless of array size. If that
+cost dominates a loop, lower the check level or batch the calls.
 
-* Order of magnitude on NumPy: under a microsecond over the core at
-  ``"none"``, around ten microseconds at ``"cheap"`` or ``"standard"``. Time
-  your own hot loop with ``timeit`` before lowering the level.
-* ``vapply``, ``rvapply``, ``vvalue`` and ``vgrad`` validate the whole batch in
-  one call (:doc:`batching`).
-* Under tracing, checks run at trace time only, capped by
-  :func:`spacecore.get_traced_check_level` (default ``"none"``); the compiled
-  program carries no checks (:doc:`checking_policy`).
+* On NumPy the wrapper typically adds less than a microsecond over the core
+  at ``"none"`` and about ten microseconds at ``"cheap"`` or ``"standard"``.
+  Measure your own loop with ``timeit`` before lowering its level.
+* ``vapply``, ``rvapply``, ``vvalue`` and ``vgrad`` check a whole batch in
+  one call. See :doc:`batching`.
+* A backend performs checks once at trace time, subject to
+  :func:`spacecore.get_traced_check_level` (default ``"none"``).
+  The compiled program omits the checks. See :doc:`checking_policy`.
 
 Under ``jax.jit``
 -----------------
 
-Build operator expressions outside the jitted function and pass them in as
-arguments; operators are pytrees. ``A @ B`` and ``A + B`` simplify in Python at
-construction, so building them inside the jitted body repeats that work on
-every trace.
+Build operator expressions before entering a jitted function. Operators are
+pytrees, so the function can accept them as arguments. Building ``A @ B`` or
+``A + B`` inside the function reruns the Python simplifications on each trace.
 
 .. code-block:: python
 

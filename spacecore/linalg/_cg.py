@@ -4,12 +4,13 @@ from typing import Any
 
 from ..linop import LinOp
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval, check_maxiter
+from ._utils import check_input, check_tol
 from ._utils import LinalgResult
 from ._utils import require_hermitian_square
 from ._utils import is_converged
 from ._utils import (
+    coordinate_max,
     require_strict_cg_preconditions,
-    safe_inverse_nonneg,
     should_check_iteration,
     threshold,
 )
@@ -30,13 +31,18 @@ def cg(
     Solve :math:`A x = b` by conjugate gradients.
 
     ``A`` must be square (``A.domain == A.codomain``), Hermitian and positive-definite
-    in the domain's inner product. Only ``A.apply`` and that inner product are used.
+    in the domain's inner product. The iteration uses forward actions of ``A``
+    and the optional preconditioner.
+
+    The caller must ensure that ``A`` and any preconditioner are self-adjoint and
+    positive definite in the domain metric, and that inputs are finite under tracing.
+    A successful strict curvature probe checks only its chosen direction.
 
     Parameters
     ----------
     A : LinOp
-        Hermitian positive-definite operator. One that is provably not Hermitian is
-        rejected; definiteness is not checked.
+        Hermitian positive-definite operator. Standard checks reject an operator
+        known to be non-Hermitian. Strict checks also probe one direction.
     b : array-like
         Right-hand side in ``A.codomain``.
     x0 : array-like or None, optional
@@ -73,8 +79,7 @@ def cg(
     Notes
     -----
     JIT-compatible on JAX with ``maxiter`` and ``check_every`` static. Stops early when
-    no useful update remains (residual at machine precision, or non-positive
-    curvature). Trefethen & Bau, *Numerical Linear Algebra*, Algorithm 38.1.
+    the preconditioned residual inner product or curvature becomes non-positive. Trefethen & Bau, *Numerical Linear Algebra*, Algorithm 38.1.
     In an orthonormal basis the metric recurrence is ordinary CG; complex spaces
     use conjugate inner products, and a nonzero ``x0`` starts from ``b - A x0``.
 
@@ -110,7 +115,8 @@ def cg(
         "self-adjoint."
     )
     require_strict_cg_preconditions(A)
-    A.codomain.check_member(b)
+    check_input(A.codomain, b)
+    check_tol(A.ops, tol=tol, atol=atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
 
@@ -125,23 +131,40 @@ def cg(
         def precond(r: Any) -> Any:
             return r
     else:
+        if not isinstance(preconditioner, LinOp):
+            raise TypeError(f"cg: preconditioner must be a LinOp, got {type(preconditioner).__name__}.")
         if preconditioner.domain != A.domain or preconditioner.codomain != A.domain:
             raise ValueError("cg: the preconditioner must map A.domain to itself.")
         precond = preconditioner._apply_core
 
     # Initial residual r = b - A x; the first search direction is z = K r.
     x = A.domain.zeros() if x0 is None else x0
-    A.domain.check_member(x)
+    check_input(A.domain, x)
     r = cod._add_core(b, cod._scale_core(-1.0, apply(x)))
+    # Solve A d = r0 / s for a correction, x = x0 + s d, with s the largest coordinate of r0
+    # (at least the smallest normal number): squared norms of representable residuals neither
+    # underflow nor overflow, 1 / s is finite, and x0 is never divided. ||b|| is rescaled the
+    # same way by its own largest coordinate. Cost: two reductions and three scalings per solve.
+    real_dtype = A.ops.real_dtype(A.dtype)
+    x_start, s = x, 1.0
+    r_max = coordinate_max(cod, r)
+    if r_max is not None:
+        tiny = A.ops.asarray(A.ops.xp.finfo(A.ops.sanitize_dtype(real_dtype)).tiny, dtype=real_dtype)
+        s = A.ops.maximum(A.ops.asarray(r_max, dtype=real_dtype), tiny)
+        s_b = A.ops.maximum(A.ops.asarray(coordinate_max(cod, b), dtype=real_dtype), tiny)
+        # tol ||b|| in units of s. tol multiplies s_b before the division: s_b / s alone can
+        # overflow, and tol = 0 would then give 0 * inf = NaN; s_b * ||b / s_b|| keeps ||b|| finite.
+        tol_norm_b = (max(float(tol), 0.0) * s_b / s) * cod._norm_core(cod._scale_core(1.0 / s_b, b))
+        r = cod._scale_core(1.0 / s, r)
+    else:
+        tol_norm_b = threshold(cod._norm_core(b), tol, 0.0)
+    x = dom.zeros()
     p = precond(r)
     rs = dom._real_inner_core(r, p)
     residual_norm = dom._norm_core(r)
-    # Stop when ||r|| <= atol + tol ||b||; eps guards the divisions below.
-    threshold_value = threshold(cod._norm_core(b), tol, atol)
+    # Stop when ||r|| <= atol + tol ||b||, measured in units of s (tol_norm_b already is).
+    threshold_value = tol_norm_b + max(float(atol), 0.0) / s
     # Scalar diagnostics are real even for a complex operator (ADR-015).
-    real_dtype = A.ops.real_dtype(A.dtype)
-    eps = A.ops.asarray(A.ops.eps(A.dtype), dtype=real_dtype)
-    eps2 = eps * eps
 
     def cond_fun(carry: tuple[Any, Any, Any, Any, Any, int, Any]) -> Any:
         _x, _r, _p, _rs, res_norm, k, active = carry
@@ -155,17 +178,19 @@ def cg(
         # Step length alpha = <r, z> / <p, A p>; freeze once curvature or residual vanishes.
         Ap = apply(p)
         pAp = dom._real_inner_core(p, Ap)
-        active = (rs > eps2) & (pAp > eps * rs)
-        alpha = A.ops.where(active, rs * safe_inverse_nonneg(A.ops, pAp), A.ops.zeros_like(rs))
+        active = (rs > 0) & (pAp > 0)
+        # Divide directly: reciprocals of small positive curvatures can overflow
+        # even when the CG step is exactly one.
+        safe_pAp = A.ops.where(active, pAp, A.ops.ones_like(pAp))
+        alpha = A.ops.where(active, rs / safe_pAp, A.ops.zeros_like(rs))
         # Move x along p and update the residual without another apply.
         x_next = dom._axpy_core(alpha, p, x)
         r_next = cod._axpy_core(-alpha, Ap, r)
         z_next = precond(r_next)
         rs_next = dom._real_inner_core(r_next, z_next)
         # New direction p = z + beta p, with beta = <r_new, z_new> / <r, z>.
-        beta = A.ops.where(
-            active, rs_next * safe_inverse_nonneg(A.ops, rs), A.ops.zeros_like(rs_next)
-        )
+        safe_rs = A.ops.where(active, rs, A.ops.ones_like(rs))
+        beta = A.ops.where(active, rs_next / safe_rs, A.ops.zeros_like(rs_next))
         p_next = dom._axpy_core(beta, p, z_next)
         k_next = k + 1
         # Refresh the reported residual norm only on check iterations.
@@ -184,4 +209,5 @@ def cg(
         body_fun,
         (x, r, p, rs, residual_norm, 0, A.ops.asarray(True)),
     )
-    return LinalgResult(x, is_converged(residual_norm, threshold_value), num_iters, residual_norm)
+    converged = is_converged(residual_norm, threshold_value)
+    return LinalgResult(dom._axpy_core(s, x, x_start), converged, num_iters, s * residual_norm)

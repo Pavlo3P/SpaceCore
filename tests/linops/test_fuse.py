@@ -321,3 +321,50 @@ class TestFuseMetricAdjoint:
         y = numpy_ctx.asarray(rng.standard_normal(n))
         np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
         np.testing.assert_allclose(to_numpy(fused.rapply(y)), to_numpy(lazy.rapply(y)), rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.regression("fusion-projection")
+@pytest.mark.covers("ComposedLinOp.fuse")
+def test_fusion_preserves_intermediate_hermitian_projection(numpy_complex_ctx):
+    ctx = numpy_complex_ctx
+    X = sc.DenseCoordinateSpace((2, 2), ctx)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    identity = ctx.asarray(np.eye(4).reshape((2, 2, 2, 2)))
+    project = sc.DenseLinOp(identity, X, H)
+    include = sc.DenseLinOp(identity, H, X)
+    x = ctx.asarray([[0, 1j], [2, 1]])
+    expected = (x + x.conj().T) / 2
+    fused = (include @ project).fuse()
+    for evaluate in (fused.apply, fused.rapply):
+        np.testing.assert_allclose(evaluate(x), expected)
+    for evaluate in (fused.vapply, fused.rvapply):
+        np.testing.assert_allclose(evaluate(x[None]), expected[None])
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.regression("hermitian-materialization")
+@pytest.mark.covers("MatrixFreeLinOp.to_matrix", "MatrixFreeLinOp.fuse")
+def test_materialize_imaginary_hermitian_directions(backend):
+    from tests.linalg._helpers import ops_for_backend
+
+    if backend != "numpy":
+        pytest.importorskip(backend)
+    ctx = sc.Context(ops_for_backend(backend), np.complex64)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    X = sc.DenseCoordinateSpace((2, 2), ctx)
+    h = ctx.asarray([[1, 1j], [-1j, -2]])
+    x = ctx.asarray([[1j, 2j], [1, -3]])
+    expected = (to_numpy(x) + to_numpy(x).conj().T) / 2
+    conj = sc.MatrixFreeLinOp(lambda h: h.conj(), lambda h: h.conj(), H, H)
+    proj = sc.MatrixFreeLinOp(H.symmetrize, lambda h: h, X, H)
+    np.testing.assert_allclose(to_numpy(conj.to_matrix()) @ to_numpy(h).ravel(),
+                               to_numpy(h).conj().ravel())
+    np.testing.assert_allclose(to_numpy(proj.fuse(materialize=True).apply(x)), expected)
+
+
+@pytest.mark.regression("conjugation-materialization")
+def test_real_linear_map_without_complex_matrix(numpy_complex_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_complex_ctx)
+    conj = sc.MatrixFreeLinOp(np.conj, np.conj, X, X)
+    with pytest.raises(sc.CapabilityError, match="complex coordinate matrix"):
+        conj.fuse(materialize=True)

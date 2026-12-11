@@ -223,3 +223,21 @@ class TestMetricRvapply:
                        for w in recorded)
         # R_X(ys) = ys * weights, identity, R_X^{-1}(...) = ys.
         np.testing.assert_allclose(out, ys)
+
+
+@pytest.mark.parametrize("scale", [1., pytest.param(1e-20, marks=pytest.mark.regression("small-nonhermitian"))])
+def test_self_adjointness_is_scale_invariant(numpy_ctx, scale):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    A = sc.DenseLinOp(numpy_ctx.asarray([[0, scale], [0, 0]]), X, X)
+    assert A.is_hermitian() is False
+    with pytest.raises(ValueError, match="Hermitian"):
+        sc.LinOpQuadraticForm(A)
+
+
+@pytest.mark.regression("projected-self-adjointness")
+@pytest.mark.covers("DenseLinOp.is_hermitian")
+def test_projected_self_adjointness(numpy_complex_ctx):
+    H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
+    # Multiplication by i followed by Hermitian projection is the zero map.
+    A = sc.DenseLinOp((1j * np.eye(4)).reshape((2, 2) * 2), H, H)
+    assert A.is_hermitian() is True

@@ -12,6 +12,7 @@ shared lazy nodes. A family provides ``_family``, ``_init_map`` and its
 from __future__ import annotations
 
 from abc import abstractmethod
+from functools import lru_cache
 from typing import Any, Callable
 
 from .._checks import minimum_check_level
@@ -39,6 +40,26 @@ def register(op: str, left: type, right: type, rule: Callable[..., Any]) -> None
     a separate geometry object; register it only for geometry-independent rules.
     """
     _RULES[op, left, right] = rule
+    _resolve.cache_clear()
+
+
+@lru_cache(maxsize=None)
+def _resolve(op: str, lefts: tuple[type, ...], rights: tuple[type, ...]) -> Callable[..., Any] | None:
+    # Most specific on both operands: the candidate at or before every other one in both MROs.
+    found = [(i, j, _RULES[op, L, R]) for i, L in enumerate(lefts) for j, R in enumerate(rights)
+             if (op, L, R) in _RULES]
+    if not found:
+        return None
+    i, j, rule = min(found, key=lambda c: c[0] + c[1])
+    for i2, j2, _ in found:
+        if not (i <= i2 and j <= j2):
+            raise TypeError(
+                f"Ambiguous {op!r} rules for ({lefts[0].__name__}, {rights[0].__name__}): "
+                f"({lefts[i].__name__}, {rights[j].__name__}) and "
+                f"({lefts[i2].__name__}, {rights[j2].__name__}) are both most specific; "
+                f"register a rule for the more specific pair."
+            )
+    return rule
 
 
 def _kinds(x: Any) -> tuple[type, ...]:
@@ -52,13 +73,8 @@ def _is_zero(x: Any) -> bool:
 
 
 def _find_rule(op: str, a: Any, b: Any) -> Callable[..., Any] | None:
-    # Most specific rule wins: walk both MROs, left operand first.
-    for left in _kinds(a):
-        for right in _kinds(b):
-            rule = _RULES.get((op, left, right))
-            if rule is not None:
-                return rule
-    return None
+    # Most specific rule on both operands wins; incomparable candidates raise TypeError.
+    return _resolve(op, _kinds(a), _kinds(b))
 
 
 def _combine(op: str, a: Any, b: Any) -> Any:
@@ -87,6 +103,20 @@ class Algebraic:
     """Operator overloads driven by the rule table; shared by ``Mapping`` and ``Element``."""
 
     __slots__ = ()
+
+    @classmethod
+    def __torch_function__(cls, func: Any, types: Any, args: Any = (), kwargs: Any = None) -> Any:
+        # Under torch.compile, Dynamo handles ``tensor * f`` itself and never reaches our
+        # reflected operator; torch's override protocol hands the call to this hook instead.
+        # Multiplication only, matched by identity: addition still reads scalar values.
+        import torch
+
+        muls = (torch.mul, torch.multiply, torch.Tensor.mul, torch.Tensor.multiply,
+                torch.Tensor.__mul__, torch.Tensor.__rmul__)
+        if kwargs or func not in muls:
+            return NotImplemented
+        a, b = args
+        return _combine("mul", b, a) if func is torch.Tensor.__rmul__ else _combine("mul", a, b)
 
     def __add__(self, other: Any) -> Any:
         """Return ``self + other`` per the registered ``add`` rule."""
@@ -154,8 +184,8 @@ class Mapping(Algebraic, PyTreeNode, ContextBound):
         """Codomain: a space for operators, a :class:`~spacecore.space.RealField` for functionals."""
 
     def __hash__(self) -> int:
-        # Consistent with __eq__: arrays compare with allclose, so only the structure that
-        # equality also requires is hashed; without ``_fields`` equality is identity.
+        # Hash structural fields without reading array values on the host.
+        # Without declared fields, equality is by identity.
         if not getattr(type(self), "_fields", ()) or not hasattr(self, "_ctx"):
             return object.__hash__(self)  # identity equality, or not yet bound (torch tracing)
         return hash((type(self), self.ops.family, str(self.dtype), self.domain, self.codomain))
@@ -171,9 +201,9 @@ class Mapping(Algebraic, PyTreeNode, ContextBound):
             if name in ("ctx", "check_level"):
                 continue
             if ops.is_dense(a) or ops.is_dense(b):
-                # Arrays: same shape and numerically close, NaN matching NaN.
+                # Arrays: same shape and equal values, NaN matching NaN.
                 if not (ops.is_dense(a) and ops.is_dense(b) and tuple(a.shape) == tuple(b.shape)
-                        and bool(ops.allclose(a, b, equal_nan=True))):
+                        and bool(ops.allclose(a, b, rtol=0, atol=0, equal_nan=True))):
                     return False
             elif callable(a) and not isinstance(a, Mapping):
                 # User callables: equal only when they are the same object.
@@ -321,12 +351,16 @@ def make_scaled_of(family: type, scalar: Any, operand: Any) -> Any:
         raise TypeError(f"operand must be a {family.__name__}, got {type(operand).__name__}.")
     if not is_scalar_like(scalar):
         raise TypeError(f"scalar must be scalar-like, got {type(scalar).__name__}.")
-    # 0 gives zero, 1 gives the operand, nested scalars multiply out.
+    # 0 gives zero, 1 gives the operand, nested scalars multiply out. The shortcuts read the
+    # scalar's value: not for a traced scalar (torch.compile raises on the read), nor for a
+    # differentiable one (folding drops it from autograd). Re-checked after every fold, since
+    # folding a tensor into a Python coefficient makes the product a tensor.
     current = operand
     while True:
-        if scalar_eq(scalar, 0):
+        readable = operand.ops._readable(scalar) and not getattr(scalar, "requires_grad", False)
+        if readable and scalar_eq(scalar, 0):
             return family._Zero._of(operand.domain, operand.codomain, operand.ctx)
-        if scalar_eq(scalar, 1) or isinstance(current, ZeroNode):
+        if (readable and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):
             return current
         if not isinstance(current, ScaledNode):
             return family._Scaled(scalar, current)

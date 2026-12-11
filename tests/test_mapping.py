@@ -57,8 +57,60 @@ register("add", _Num, _Num, lambda a, b: _Num(a.v + b.v))
 register("mul", Scalar, _Num, lambda s, a: _Num(s * a.v))
 
 
+@pytest.mark.covers("Algebraic", "Scalar", "register")
 def test_new_family_plugs_in_by_registering_rules():
     a, b = _Num(5.0), _Num(2.0)
     assert (a - b).v == 3.0 and (-a).v == -5.0 and sum([a, b]).v == 7.0
     with pytest.raises(TypeError):
         a * 2.0  # only scalar-on-the-left was registered
+
+
+def test_rule_lookup_is_most_specific_on_both_operands():
+    """A rule for a subclass on one side must not shadow a rule for a subclass on the other."""
+    from spacecore.mapping._base import _RULES, _find_rule, _resolve
+
+    class L: ...
+    class L2(L): ...
+    class R: ...
+    class R2(R): ...
+
+    a, b = L2(), R2()
+    added = [("matmul", L, R), ("matmul", L2, R), ("matmul", L, R2), ("matmul", L2, R2)]
+    try:
+        register("matmul", L, R, lambda *_: "generic")
+        assert _find_rule("matmul", a, b)() == "generic"  # fallback
+        register("matmul", L2, R, lambda *_: "left")
+        register("matmul", L, R2, lambda *_: "right")
+        with pytest.raises(TypeError, match="Ambiguous"):  # crossed specializations
+            _find_rule("matmul", a, b)
+        register("matmul", L2, R2, lambda *_: "both")
+        assert _find_rule("matmul", a, b)() == "both"  # the intersection resolves it
+        assert _find_rule("matmul", a, R())() == "left"
+        assert _find_rule("matmul", L(), b)() == "right"
+    finally:
+        for key in added:
+            _RULES.pop(key, None)
+        _resolve.cache_clear()
+
+
+@pytest.mark.covers("ZeroNode", "ZeroNode.__eq__", "ZeroNode.tree_flatten", "ZeroNode.tree_unflatten",
+                   "ScaledLinOp.op", "SumLinOp.ops_tuple", "ScaledFunctional.functional",
+                   "ProductFunctional.factors", "same_space_for_algebra")
+def test_lazy_nodes_preserve_their_operands_and_space():
+    from spacecore.mapping import same_space_for_algebra
+
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X, Y = sc.DenseCoordinateSpace((2,), ctx), sc.DenseCoordinateSpace((3,), ctx)
+    identity = sc.IdentityLinOp(X)
+    scaled = sc.ScaledLinOp(2, identity)
+    assert scaled.op is identity and sc.SumLinOp((identity, scaled)).ops_tuple == (identity, scaled)
+    f = sc.SquaredL2NormFunctional(X)
+    scaled_f = sc.ScaledFunctional(3, f)
+    assert scaled_f.functional is f
+    assert sc.ProductFunctional(f, scaled_f).factors == (f, scaled_f)
+    zero = sc.ZeroLinOp(X, Y)
+    children, aux = zero.tree_flatten()
+    rebuilt = type(zero).tree_unflatten(aux, children)
+    assert children == () and zero == rebuilt and zero != sc.ZeroLinOp(X, X)
+    assert same_space_for_algebra(X, sc.DenseCoordinateSpace((2,), ctx))
+    assert not same_space_for_algebra(X, Y)

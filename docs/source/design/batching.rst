@@ -1,10 +1,10 @@
-Batching and Vectorization
+Batching and vectorization
 ==========================
 
-A space describes one element; a batch is a leading axis handled by the
-``v``-methods, never a different space. For :math:`A : X \to Y`,
-``A.vapply(xs)`` takes shape ``(B,) + X.shape`` and returns
-``(B,) + Y.shape``.
+For a linear operator from ``X`` to ``Y``, ``A.vapply(xs)`` takes an element of
+``X.stacked(k)`` and returns an element of ``Y.stacked(k)``. Each of the
+``k`` outputs is the image of the corresponding input. With dense vectors
+the arrays have shapes ``(k,) + X.shape`` and ``(k,) + Y.shape``.
 
 .. code-block:: python
 
@@ -14,7 +14,9 @@ A space describes one element; a batch is a leading axis handled by the
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx)
    A = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0]), X, ctx)
-   print(A.vapply(ctx.asarray([[1.0, 1.0], [2.0, 4.0]])))
+   xs = ctx.asarray([[1.0, 1.0], [2.0, 4.0]])
+   X.stacked(2).check_member(xs)
+   print(A.vapply(xs))
 
 .. code-block:: text
 
@@ -33,14 +35,25 @@ Method                      Batched form of
 ``Functional.vgrad``        ``grad``, where the functional implements it
 ==========================  ================================================
 
-* Implement ``_vapply_core`` / ``_rvapply_core`` for a vectorized path. Without
-  one, the base class maps ``apply`` over the batch with the backend's ``vmap``:
-  native on JAX and Torch, a Python loop on NumPy, which emits a
-  ``RuntimeWarning`` once per class for batches larger than 32.
-* Only the leading axis batches; use ``moveaxis`` for other layouts. Every leaf
-  of a ``TreeSpace`` batch has the same batch size.
-* When the stack itself is the mathematical object, use ``StackedSpace(base,
-  count)``: a space of ``count`` copies of ``base``.
-* The solvers (``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration``,
-  ``expm_multiply``) are unbatched; a batched right-hand side fails the
-  membership check. Loop over the batch.
+* Implement ``_vapply_core`` and ``_rvapply_core`` to vectorize an
+  operator. By default the base class maps ``apply`` over the batch using
+  the backend's ``vmap``. JAX and Torch provide native implementations. NumPy
+  uses a Python loop and emits a ``RuntimeWarning`` once per class for
+  batches larger than 32.
+* For data with a different batch axis, put it first with ``moveaxis``.
+  A tree keeps its keys and nested containers. A registered native element
+  keeps its type. Every array leaf has the same leading length and retains
+  its own trailing shape.
+* ``X.stacked(k)`` works for any vector space. If ``X`` has an inner product,
+  the stack sums the inner products of the corresponding copies and applies
+  the Riesz map to each copy. ``StackedSpace(base, count)`` is the concrete
+  stack for a single coordinate base. A second stack adds an outer copy axis. For
+  a base of shape ``(3,)``, ``base.stacked(2).stacked(4)`` has shape
+  ``(4, 2, 3)``. Use ``base.stacked(8)`` for one axis of eight copies.
+* Call ``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration`` and
+  ``expm_multiply`` separately for each right-hand side. A batched right-hand
+  side fails the solver's membership check.
+* ``lobpcg(A, X0)`` uses one block of starting vectors in
+  ``A.domain.stacked(k)``. Its returned ``result.x`` has the same structure.
+  For dense vectors, stack the starts as rows. For a native element,
+  stack the matching array leaves and keep the element's outer type.

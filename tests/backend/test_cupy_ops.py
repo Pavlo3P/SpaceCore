@@ -35,6 +35,7 @@ def ops():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("CuPyOps")
 def test_cupy_ops_family_string(ops):
     assert ops.family == "cupy"
 

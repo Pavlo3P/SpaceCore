@@ -16,6 +16,7 @@ CASES = tree_space_generated_cases()
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("TreeSpace.leaf_paths", "TreeSpace.check_member", "TreeSpace.add", "TreeSpace.scale")
 def test_generated_tree_structure_arithmetic_and_paths(case):
     space = case.obj
     ref = case.reference
@@ -35,6 +36,7 @@ def test_generated_tree_structure_arithmetic_and_paths(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("TreeSpace.convert", "TreeSpace.convert_element")
 def test_generated_tree_conversion_preserves_structure_and_capabilities(case):
     space = case.obj
     ref = case.reference
@@ -54,6 +56,7 @@ def test_generated_tree_conversion_preserves_structure_and_capabilities(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("TreeSpace.add_batch", "TreeSpace.scale_batch", "TreeSpace.flatten_batch", "TreeSpace.unflatten_batch", "TreeSpace.arity")
 def test_generated_tree_batching_preserves_structure_and_matches_pointwise(case):
     space = case.obj
     ref = case.reference

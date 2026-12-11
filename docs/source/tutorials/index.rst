@@ -1,16 +1,15 @@
 Tutorials
 =========
 
-Start with the four foundations, then choose a worked example. Each page
-states prerequisites, explains the mathematical choices, and ends with
-checks and a small experiment. Examples use real float64 arrays unless
-stated otherwise.
+Each page sets up one problem as it is written on paper, solves it with a short
+loop and checks the answer against an independent computation. Unless a tutorial specifies
+otherwise, its arrays use real float64 values.
 
 Run the examples
 ----------------
 
-From a checkout of the version you want to learn, create an environment
-with Python 3.11 or newer, then install the package and documentation tools:
+Check out the version you want to use. Create an environment with Python
+3.11 or newer and install SpaceCore with its documentation tools.
 
 .. code-block:: console
 
@@ -18,19 +17,17 @@ with Python 3.11 or newer, then install the package and documentation tools:
    source .venv/bin/activate
    python -m pip install -e ".[docs]"
 
-On Windows, activate with ``.venv\Scripts\activate`` instead. The docs
-extra includes Matplotlib for the plots. Run each page's Python blocks
-from top to bottom in a fresh Python session or notebook. NumPy is the
-baseline; the optional JAX comparison in tutorial 1 is skipped if JAX is
-not installed. To enable it, install ``python -m pip install -e ".[jax]"``.
+On Windows, activate the environment with ``.venv\Scripts\activate``. The docs
+extra includes Matplotlib for the plots. Run a page's Python blocks in order
+in a fresh session or notebook. The examples use NumPy.
 
-The examples target the API in this checkout. Check ``spacecore.__version__``
-if an installed release behaves differently. Numerical tolerances matter;
-exact iteration counts, timing results, and final printed digits can vary.
-The explanatory loops use NumPy for plotting and diagnostics and are not
-JIT-ready solvers merely because their operators support other backends.
+The examples use the API from this checkout. If an installed release behaves
+differently, check ``spacecore.__version__``. Use the stated numerical
+tolerances. Iteration counts, timings and the last printed digits can vary.
+Tutorial 4 shows how to make a loop JIT-ready; the other pages use NumPy.
 
-To execute every tutorial and its assertions without opening plot windows:
+Run the examples and their assertions without opening plot windows with the
+following command.
 
 .. code-block:: console
 
@@ -39,41 +36,29 @@ To execute every tutorial and its assertions without opening plot windows:
 Choose a path
 -------------
 
-New to SpaceCore? Follow 1 → 2 → 3 → 4. For inverse problems, continue to 5;
-for smooth constrained optimisation, choose 6 or 7; for primal-dual methods,
-choose 8. Read 9 after you can build and verify an operator expression.
+Read :doc:`01_getting_started` first. Every later page assumes it and is
+otherwise independent.
 
-Foundations
------------
-
-* :doc:`01_backend_and_context` — Why the backend is an explicit ``Context``; one routine on NumPy and JAX; check levels.
-* :doc:`02_linear_algebra` — Spaces with geometry, operators :math:`A:X\to Y`, and a conjugate-gradient solve.
-* :doc:`03_functionals` — Scalar objectives, metric-aware gradients, and gradient descent.
-* :doc:`04_tree_spaces` — Structured unknowns, block operators, and a block solve over a ``TreeSpace``.
-
-Worked examples
----------------
-
-* :doc:`05_weighted_tikhonov` — An inverse problem solved with metric adjoints and weighted geometry.
-* :doc:`06_optimal_transport` — Marginalisation as a matrix-free operator; named dual potentials, functional pullbacks, and gradient ascent.
-* :doc:`07_manifold_descent` — An operator-based non-Euclidean geometry and Riemannian gradient descent.
-* :doc:`08_pdhg_conic_program` — A primal--dual solver for a conic program with a Jordan-cone projection.
-
-Performance and internals
--------------------------
-
-* :doc:`09_kernels_and_fusion` — Lazy operator algebra and explicit fusion with ``fuse()``.
+* :doc:`01_getting_started` sets up a problem as it is written on paper, with a space,
+  an operator and two functionals, and solves it with a proximal gradient loop.
+* :doc:`02_geometry` puts a noise model into the metric of a space. Adjoints, gradients and
+  the solver follow the new inner product without changes to the loop.
+* :doc:`03_structured_unknowns` puts several unknowns in one ``TreeSpace`` and solves a
+  block system with block operators.
+* :doc:`04_compiled` writes one solver loop and runs it on NumPy, under ``jax.jit`` and
+  under ``torch.compile``, then compares its time with a plain-array loop.
+* :doc:`05_duality_and_constraints` writes a primal-dual method from proximal maps and
+  adjoints, and handles constraints through their projections.
+* :doc:`06_low_rank_maxcut` solves a semidefinite relaxation for a factor of the matrix,
+  certifies the answer with a dual matrix and rounds it to a cut.
 
 .. toctree::
    :hidden:
    :maxdepth: 1
 
-   01_backend_and_context
-   02_linear_algebra
-   03_functionals
-   04_tree_spaces
-   05_weighted_tikhonov
-   06_optimal_transport
-   07_manifold_descent
-   08_pdhg_conic_program
-   09_kernels_and_fusion
+   01_getting_started
+   02_geometry
+   03_structured_unknowns
+   04_compiled
+   05_duality_and_constraints
+   06_low_rank_maxcut

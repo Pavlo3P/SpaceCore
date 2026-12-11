@@ -1,9 +1,9 @@
-Architecture Decision Records
+Architecture decision records
 =============================
 
-The canonical ADR infrastructure lives in ``docs/dev/adr``. The README is
-included here so the ADR index is reachable from the built developer
-documentation without requiring Markdown parser support in Sphinx.
+The source records and their index live in ``docs/dev/adr``. Sphinx includes
+the README as literal text so the index is available in the built developer
+documentation without a Markdown parser.
 
 .. literalinclude:: ../../dev/adr/README.md
    :language: markdown

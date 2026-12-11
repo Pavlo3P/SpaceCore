@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import numpy as np
+import optree
 import pytest
 
-from tests.generators import vector_space_law_cases
-from tests.spaces._generated_helpers import assert_allclose, case_params
+import spacecore as sc
+
+from tests.generators import jordan_space_cases, vector_space_law_cases
+from tests.spaces._generated_helpers import assert_allclose, case_params, tolerances
 
 
 CASES = vector_space_law_cases()
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("VectorSpace.zeros", "VectorSpace.add", "VectorSpace.scale")
 def test_generated_vector_space_laws(case):
     space = case.obj
     ref = case.reference
@@ -32,3 +37,67 @@ def test_generated_vector_space_laws(case):
         space.add(space.scale(a, x), space.scale(b, x)),
     )
     assert_allclose(space, space.scale(a * b, x), space.scale(a, space.scale(b, x)))
+
+
+def _coordinates(value):
+    """C-order leaf coordinates as a NumPy reference, independent of SpaceCore."""
+    return np.concatenate([np.ravel(leaf) for leaf in optree.tree_leaves(value)])
+
+
+ALL_CASES = tuple({case.id: case for case in (*CASES, *jordan_space_cases(check_level="standard"))}.values())
+
+
+@pytest.mark.parametrize("case", case_params(ALL_CASES))
+@pytest.mark.covers("VectorSpace.zeros", "VectorSpace.add", "VectorSpace.scale", "VectorSpace.axpy")
+def test_vector_operations_match_coordinate_arithmetic(case):
+    space, ref = case.obj, case.reference
+    x, y = ref["x"], ref["y"]
+    cx, cy = _coordinates(x), _coordinates(y)
+    for result, reference in (
+        (space.zeros(), np.zeros_like(cx)), (space.add(x, y), cx + cy),
+        (space.scale(2., x), 2 * cx), (space.axpy(2., x, y), 2 * cx + cy),
+    ):
+        np.testing.assert_allclose(_coordinates(result), reference)
+
+
+@pytest.mark.parametrize("case", case_params([c for c in ALL_CASES if isinstance(c.obj, sc.CoordinateSpace)]))
+@pytest.mark.covers("CoordinateSpace.flatten", "CoordinateSpace.unflatten", "CoordinateSpace.size",
+                   "CoordinateSpace.flatten_batch", "CoordinateSpace.unflatten_batch", "CoordinateSpace.stacked",
+                   "CoordinateSpace.pair", "CoordinateSpace.vpair", "CoordinateSpace.add_batch",
+                   "CoordinateSpace.scale_batch")
+def test_single_and_batched_coordinates_preserve_leaf_order(case):
+    space, x, y = case.obj, case.reference["x"], case.reference["y"]
+    cx, cy = _coordinates(x), _coordinates(y)
+    rows = np.stack((cx, cy))
+    batch = optree.tree_map(lambda a, b: np.stack((a, b)), x, y)
+    assert space.size == cx.size and space.stacked(2).size == 2 * cx.size
+    np.testing.assert_array_equal(space.flatten(x), cx)
+    np.testing.assert_allclose(_coordinates(space.unflatten(cx)), cx)
+    np.testing.assert_array_equal(space.flatten_batch(batch), rows)
+    for actual, expected in zip(optree.tree_leaves(space.unflatten_batch(rows)), optree.tree_leaves(batch), strict=True):
+        np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(space.flatten_batch(space.add_batch(batch, batch)), 2 * rows)
+    np.testing.assert_allclose(space.flatten_batch(space.scale_batch(-.5, batch)), -.5 * rows)
+    np.testing.assert_allclose(space.pair(x, y), np.vdot(cx, cy).real, **_tolerance(space))
+    np.testing.assert_allclose(space.vpair(x, batch), np.real(rows @ cx.conj()), **_tolerance(space))
+
+
+def _tolerance(space):
+    rtol, atol = tolerances(space.dtype)
+    return {"rtol": rtol, "atol": atol}
+
+
+@pytest.mark.parametrize("case", case_params([c for c in ALL_CASES if isinstance(c.obj, sc.InnerProductSpace)]))
+@pytest.mark.covers("InnerProductSpace.norm", "InnerProductSpace.inner", "InnerProductSpace.real_inner",
+                   "InnerProductSpace.is_euclidean", "InnerProductSpace.riesz", "InnerProductSpace.riesz_inverse",
+                   "InnerProductSpace.dual_norm")
+def test_euclidean_geometry_against_numpy(case):
+    space, x, y = case.obj, case.reference["x"], case.reference["y"]
+    cx, cy = _coordinates(x), _coordinates(y)
+    assert space.is_euclidean
+    np.testing.assert_allclose(space.inner(x, y), np.vdot(cx, cy), **_tolerance(space))
+    np.testing.assert_allclose(space.real_inner(x, y), np.vdot(cx, cy).real, **_tolerance(space))
+    np.testing.assert_allclose(space.norm(x), np.linalg.norm(cx), **_tolerance(space))
+    np.testing.assert_allclose(space.dual_norm(x), np.linalg.norm(cx), **_tolerance(space))
+    np.testing.assert_allclose(_coordinates(space.riesz(x)), cx)
+    np.testing.assert_allclose(_coordinates(space.riesz_inverse(x)), cx)

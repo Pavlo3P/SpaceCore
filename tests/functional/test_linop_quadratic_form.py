@@ -94,6 +94,7 @@ class TestConstruction:
 # value / grad / hess_apply
 # ===========================================================================
 class TestValueGradHess:
+    @pytest.mark.covers("LinOpQuadraticForm.hess_apply")
     def test_value_grad_hess_match_hand_computation(self, numpy_ctx):
         q = _quadratic_problem(numpy_ctx)
         x = numpy_ctx.asarray([2.0, -1.0])

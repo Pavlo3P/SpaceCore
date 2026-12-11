@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+import optree
+
 from ..base import (
     CoordinateSpace,
     InnerProductSpace,
+    VectorSpace,
     JordanAlgebraSpace,
     Space,
     StarSpace,
@@ -15,17 +18,18 @@ from .._capabilities import (
     _CAP_INNER, _CAP_STAR, _CAP_JORDAN,
     _space_capabilities, registry_key,
 )
-from ..._checks import CheckLevel
+from ..._checks import CheckLevel, effective_check_level
 from ...contextual import resolve_context_priority
 from ...contextual import Context
 from ...backend import BackendOps
 from ...backend import PyTreeNode
 from ...types import DenseArray
-from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck
+from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck, SpaceCheck, SpaceValidationError
+from ..base._inner_product import InnerProduct
 
 _STACKED_FALLBACK_ERRORS = (TypeError, ValueError, AttributeError, IndexError)
 
-_STACKED_REGISTRY: dict[frozenset[type], type[StackedSpace]] = {}
+_STACKED_REGISTRY: dict[tuple[str, ...], type[StackedSpace]] = {}
 
 
 def _validate_stacked_base(base: Any, owner: str = "StackedSpace") -> CoordinateSpace:
@@ -62,6 +66,18 @@ def _require_base(base: Space, capability: type, owner: str) -> None:
         raise TypeError(
             f"{owner} requires base to be a {capability.__name__}; base is {type(base).__name__}."
         )
+
+
+class _StackedMembership(SpaceCheck):
+    """Apply base-space constraints over the copy and batch axes."""
+
+    def is_valid(self, space, x):
+        level = effective_check_level(space.check_level, space.ops)
+        return all(check.validate(space.base, x, allow_leading=True)
+                   for check in space.base._checks_for_level(level))
+
+    def error_message(self, space, x):
+        return f"Invalid stacked member of {space.base!r}."
 
 
 class StackedSpace(PyTreeNode, CoordinateSpace):
@@ -118,6 +134,14 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
             (self.count,) + tuple(self.base.shape), ctx, check_level=check_level
         )
 
+    @property
+    def scalar_field(self):
+        return self.base.scalar_field
+
+    @property
+    def _projects_coordinates(self):
+        return self.base._projects_coordinates
+
     def _eq_algebra(self, other: Any) -> bool:
         # Tier 2: count + base. ``base == other.base`` is load-bearing — the
         # __new__ capability dispatch can map different bases onto the same
@@ -136,7 +160,7 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
 
     def _local_checks(self):
         """Return membership checks local to stacked dense coordinate spaces."""
-        return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
+        return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck(), _StackedMembership("copies")
 
     def zeros(self) -> DenseArray:
         """Return the stacked zero element."""
@@ -164,26 +188,24 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
 
     def _flatten_core(self, x: Any) -> DenseArray:
         """Flatten the whole stacked element to one coordinate vector."""
-        return x.reshape((-1,))
+        return self.base._flatten_batch_core(x).reshape((self.size,))
 
     def _unflatten_core(self, v: DenseArray) -> DenseArray:
         """Unflatten one coordinate vector to the stacked element shape."""
         v = self._coerce_dense(v)
-        return v.reshape(self.shape)
+        return self.base._unflatten_batch_core(v.reshape((self.count, self.base.size)))
 
     def _flatten_batch_core(self, xs: DenseArray) -> DenseArray:
         """Flatten a batch of stacked elements to ``(N, count * base.size)``."""
         xs = self._coerce_dense(xs)
-        return xs.reshape((xs.shape[0], -1))
+        rows = xs.reshape((xs.shape[0] * self.count,) + tuple(self.base.shape))
+        return self.base._flatten_batch_core(rows).reshape((xs.shape[0], self.size))
 
     def _unflatten_batch_core(self, vs: DenseArray) -> DenseArray:
         """Unflatten rows to a batch of stacked elements."""
         vs = self._coerce_dense(vs)
-        return vs.reshape((vs.shape[0],) + self.shape)
-
-    def stacked(self, count: int) -> StackedSpace:
-        """Return a flattened stack of this stack: ``base.stacked(count * k)``."""
-        return StackedSpace(self.base, self.count * int(count), self.ctx)
+        rows = vs.reshape((vs.shape[0] * self.count, self.base.size))
+        return self.base._unflatten_batch_core(rows).reshape((vs.shape[0],) + self.shape)
 
 class _StackedHostMixin:
     """Type-only declarations of the StackedSpace host surface used by stack mixins."""
@@ -207,6 +229,11 @@ class _StackedHostMixin:
 
 class _StackedInnerProductMixin(_StackedHostMixin):
     """Inner-product operations for stacks whose base supports them."""
+
+    @property
+    def geometry(self):
+        """The per-copy geometry, broadcast across the leading copy axis."""
+        return self.base.geometry
 
     def _inner_core(self, x: Any, y: Any) -> Any:
         """Return ``sum_i base.inner(x[i], y[i])`` as a scalar."""
@@ -301,6 +328,97 @@ _STACKED_REGISTRY.update(build_dispatch_classes(
     module_globals=globals(),
     namespace={"__init__": _guarded_init},
 ))
+
+
+
+def _copy(x: Any, i: int) -> Any:
+    """Return copy ``i`` of a stacked element: index the leading axis of every leaf."""
+    return optree.tree_map(lambda leaf: leaf[i], x, namespace="spacecore")
+
+
+class _CopySumGeometry(InnerProduct):
+    """The base inner product summed over the copies; Riesz maps act copy by copy."""
+
+    def __init__(self, base: InnerProductSpace, count: int):
+        self.base, self.count = base, count
+        self.is_euclidean = base.is_euclidean
+
+    def __eq__(self, other: Any) -> bool:
+        return type(other) is _CopySumGeometry and other.base == self.base and other.count == self.count
+
+    __hash__ = None
+
+    def inner(self, ops, x, y):
+        if self.count == 0:  # eager vmap cannot run an empty batch; the empty sum is zero
+            return ops.zeros((), dtype=self.base.dtype)
+        return ops.sum(ops.vmap(self.base._inner_core)(x, y))
+
+    def riesz(self, ops, x):
+        return x if self.count == 0 else ops.vmap(self.base._riesz_core)(x)
+
+    def riesz_inverse(self, ops, x):
+        return x if self.count == 0 else ops.vmap(self.base._riesz_inverse_core)(x)
+
+
+class _ElementStack(VectorSpace):
+    """``count`` elements of any vector space along a leading axis of every leaf.
+
+    The algebra is the base algebra mapped over the copies with ``ops.vmap``, so elements
+    need no coordinates; they must be arrays or pytrees of arrays with a shared leading axis.
+    """
+
+    def __init__(self, base: VectorSpace, count: int, check_level: CheckLevel | None = None):
+        self.base = base
+        self.count = _validate_count(count, "stacked")
+        super().__init__(base.ctx, check_level=check_level)
+
+    @property
+    def scalar_field(self):
+        return self.base.scalar_field
+
+    def _convert(self, ctx: Context) -> "_ElementStack":
+        return type(self)(self.base.convert(ctx), self.count)
+
+    def _eq_algebra(self, other: Any) -> bool:
+        return super()._eq_algebra(other) and self.count == other.count and self.base == other.base
+
+    def _space_descriptor(self) -> str:
+        from ..._repr import describe_space
+
+        return f"{self.count}×{describe_space(self.base)}"
+
+    def _check_member(self, x: Any) -> None:
+        leaves = optree.tree_leaves(x, namespace="spacecore")
+        if not leaves or any(tuple(getattr(leaf, "shape", ()))[:1] != (self.count,) for leaf in leaves):
+            raise SpaceValidationError(f"Expected {self.count} copies along the leading axis of every leaf.")
+        for i in range(self.count):
+            self.base.check_member(_copy(x, i))
+
+    def zeros(self) -> Any:
+        from ..._batching import _broadcast_space_element
+
+        return _broadcast_space_element(self.base, self.base.zeros(), self.count)
+
+    # No copies: eager vmap cannot run an empty batch, and the result is the empty input.
+    def _add_core(self, x: Any, y: Any) -> Any:
+        return x if self.count == 0 else self.base._add_batch_core(x, y)
+
+    def _scale_core(self, a: Any, x: Any) -> Any:
+        return x if self.count == 0 else self.base._scale_batch_core(a, x)
+
+
+class _InnerElementStack(_ElementStack, InnerProductSpace):
+    """An element stack of an inner-product space, with the copy-sum geometry."""
+
+    @property
+    def geometry(self) -> InnerProduct:
+        return _CopySumGeometry(self.base, self.count)
+
+
+def _stack_elements(base: VectorSpace, count: int) -> _ElementStack:
+    """Return the element stack of ``base``, with an inner product when the base has one."""
+    cls = _InnerElementStack if isinstance(base, InnerProductSpace) else _ElementStack
+    return cls(base, count)
 
 
 __all__ = [

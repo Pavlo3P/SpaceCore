@@ -39,6 +39,7 @@ def ops():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("TorchOps")
 def test_torch_ops_family_string(ops):
     assert ops.family == "torch"
 
@@ -51,6 +52,7 @@ def test_torch_ops_has_native_vmap_is_true(ops):
     assert ops.has_native_vmap is True
 
 
+@pytest.mark.covers("TorchOps.xp")
 def test_torch_ops_xp_is_array_api_compat_torch():
     import spacecore as sc
 
@@ -191,21 +193,23 @@ def test_torch_ops_sparse_matmul_from_scipy_input(ops):
 
 
 # ---------------------------------------------------------------------------
-# index_add: torch implements scatter-assign, not np.add.at-style accumulate.
+# take: torch.take needs int64; NumPy semantics accept any integer dtype.
 # ---------------------------------------------------------------------------
-def test_torch_ops_index_add_is_scatter_assign_at_repeated_indices(ops):
-    """At repeated indices, TorchOps.index_add behaves as last-write-wins.
+@pytest.mark.regression("torch-take-int32")
+@pytest.mark.covers("TorchOps.take")
+def test_torch_ops_take_accepts_int32_indices(ops):
+    import torch
+    out = ops.take(ops.asarray(np.arange(4.0)), torch.tensor([1, 2], dtype=torch.int32))
+    np.testing.assert_allclose(to_numpy(out), [1.0, 2.0])
 
-    The generic conformance suite skips torch for accumulate semantics;
-    this test pins the actual torch behavior so a future refactor cannot
-    silently change it without flagging here.
-    """
-    x = ops.asarray(np.zeros(5, dtype=np.float32))
-    out = ops.index_add(x, [1, 1, 3], ops.asarray(np.asarray([2.0, 3.0, 5.0], dtype=np.float32)))
-    # ``y[index] = y[index] + values`` — both writes to idx=1 are evaluated
-    # in source order on the same right-hand side ``y[index]==0``, so the
-    # final value at idx=1 is 3.0 (the last write), not 5.0 (the sum).
-    np.testing.assert_allclose(to_numpy(out), np.asarray([0.0, 3.0, 0.0, 5.0, 0.0]))
+
+@pytest.mark.regression("torch-index-add-repeated")
+@pytest.mark.covers("TorchOps.index_add")
+def test_torch_ops_index_add_accumulates_under_compile(ops):
+    import torch
+    f = torch.compile(lambda x, v: ops.index_add(x, torch.tensor([1, 1, 3]), v), fullgraph=True)
+    out = f(torch.zeros(5, dtype=torch.float64), torch.tensor([2.0, 3.0, 5.0], dtype=torch.float64))
+    np.testing.assert_allclose(to_numpy(out), [0.0, 5.0, 0.0, 5.0, 0.0])
 
 
 # ---------------------------------------------------------------------------
@@ -221,3 +225,69 @@ def test_torch_ops_constants_are_cached(ops):
 def test_torch_ops_astype_none_is_identity(ops):
     x = ops.asarray(np.asarray([1.0, 2.0], dtype=np.float32))
     assert ops.astype(x, None) is x
+
+
+@pytest.mark.regression("torch-sparse-compressed-transpose")
+@pytest.mark.parametrize("layout", ["csr", "csc"])
+def test_sparse_linop_accepts_compressed_torch_layouts(layout):
+    # torch CSR/CSC tensors reject .T; the adjoint must come from transpose(0, 1).
+    torch = pytest.importorskip("torch")
+    import spacecore as sc
+
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    dense = ctx.asarray([[0.0, 2.0], [3.0, 0.0]])
+    S = dense.to_sparse_csr() if layout == "csr" else dense.to_sparse_csc()
+    op = sc.SparseLinOp(S, X, X, ctx)
+    x = ctx.asarray([1.0, -2.0])
+    torch.testing.assert_close(op(x), dense @ x)
+    torch.testing.assert_close(op.H(x), dense.T @ x)
+
+
+@pytest.mark.parametrize("returned", ["slice", "detach"])
+def test_compiled_while_loop_carry_may_share_storage(ops, returned):
+    import torch
+
+    def run(x):
+        def step(state):
+            count, value = state
+            alias = value[:] if returned == "slice" else value.detach()
+            return count + 1, alias
+
+        return ops.while_loop(lambda state: state[0] < 2, step, (0, x))[1]
+
+    x = torch.tensor([1.0, 2.0])
+    torch.testing.assert_close(torch.compile(run, fullgraph=True)(x), x)
+
+
+@pytest.mark.regression("torch-dense-batched-loop-alias")
+def test_two_dense_vapply_calls_in_a_compiled_loop():
+    # Row-major (2, 5) block: the _A2T view was lifted twice (aliasing); A2 @ v.T broke carry strides.
+    torch = pytest.importorskip("torch")
+    import spacecore as sc
+
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    X = sc.DenseCoordinateSpace((5,), ctx)
+    M = np.random.default_rng(0).normal(size=(5, 5))
+    M = M + M.T
+    A = sc.DenseLinOp(ctx.asarray(M), X, X, ctx)
+    f = torch.compile(lambda x: ctx.ops.fori_loop(0, 3, lambda i, y: A.vapply(A.vapply(y)) / 10, x), fullgraph=True)
+    x = torch.ones(2, 5, dtype=torch.float64)
+    expected = x.numpy()
+    for _ in range(3):
+        expected = expected @ M @ M / 10
+    np.testing.assert_allclose(f(x).numpy(), expected, rtol=1e-12)
+
+
+@pytest.mark.regression("torch-space-pickle-cached-namespace")
+def test_space_pickle_after_using_torch_namespace(ops):
+    import pickle
+    import spacecore as sc
+
+    ctx = sc.Context(ops, ops.torch.float64)
+    space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
+    assert ops.xp is not None
+    restored = pickle.loads(pickle.dumps(space))
+    assert restored == space
+    assert restored.check_level == "strict"
+    ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))

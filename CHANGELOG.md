@@ -5,6 +5,103 @@ All notable changes to SpaceCore are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-12-11
+
+### Migration
+
+- Pass the context as `HermitianSpace(n, ctx)`. Supply tolerances by keyword, for example
+  `HermitianSpace(n, ctx, atol=1e-7, rtol=1e-6)`.
+- Each `stacked` call adds a leading axis. For a coordinate space `X` the shape of
+  `X.stacked(m).stacked(k)` is `(k, m) + X.shape`. Use `X.stacked(m * k)` for a single flat axis.
+- For `A: X → Y`, pass one element of `X.stacked(k)` to `A.vapply` and one element of
+  `Y.stacked(k)` to `A.rvapply`. This applies to every vector space on which the corresponding
+  action is defined. Stack dense starts as rows and native or tree starts along the first axis
+  of each array leaf. LOBPCG uses this same layout for `X0` and for `result.x`.
+
+### Added
+
+- `lobpcg(A, X0, *, largest=False, preconditioner=None, max_iter=100, tol=1e-6)`: the k smallest or
+  largest eigenpairs of a Hermitian operator by LOBPCG, on any space and metric, eager or compiled
+  (`jax.jit`, `torch.compile(fullgraph=True)`).
+
+### Fixed
+
+- `HermitianSpace` accepts a `LowRankElement` in membership checks, `inner`, `norm` and `trace`
+  (and therefore in `SquaredL2NormFunctional`). Narrow factors use a small QR reduction for the
+  pairing and a weighted Gram expression for differentiation. Signed and repeated columns retain
+  their forward accuracy and first derivatives. Trace and mixed dense pairings weight each column
+  before contracting, which avoids overflow for rescaled representations of a finite matrix.
+  Call `densify()` for operations that require dense members.
+
+- `TorchOps.index_add` accumulates repeated indices, as the base contract and NumPy's `add.at` do; it
+  kept one term per repeat, so a graph incidence adjoint was wrong. `TorchOps.take` accepts int32
+  indices without an axis.
+- `power_iteration`'s default start is generic, so it no longer lies in the kernel of a
+  Laplacian-like operator; `HermitianSpace` defaults its tolerances to the square root of machine
+  epsilon, so computed products such as `K R K^H` are members.
+- `torch.compile` handles functionals on dict-structured tree spaces and native-element operands
+  of `cond`.
+
+- CG now handles small positive curvature and small right-hand sides or preconditioners
+  without stopping solely because of their scale.
+- Power iteration preserves a unit vector when the operator maps it to zero, rejects
+  a zero start eagerly, and reports the starting Rayleigh quotient and residual when
+  the iteration budget is zero.
+- Torch now supports complex Lanczos Ritz vectors, complex-time exponential actions
+  on complex Hermitian operators, and Hermitian PSD projection.
+- Checked low-rank elements validate the backend, shape and field of their factors
+  at construction.
+- Proximal operators now honor the configured tracing check level for dynamic steps.
+
+- Dense fusion preserves intermediate Hermitian projections. Materialization probes
+  imaginary directions and detects real-linear actions without a complex matrix representation.
+- Hermitian Lanczos uses real coefficients, and Lanczos and exponential action recognize
+  exact breakdown at zero tolerance. Self-adjointness checks account for coordinate
+  projections and the scale of the operator.
+- Space and mapping equality distinguish numerically different coefficients used in
+  compiled functions. Element application checks the operator's domain geometry.
+- Stacks preserve their base scalar field, membership constraints and coordinate
+  projection. Coordinate L1 proximal steps respect per-copy and per-leaf weights.
+- Block and batched zero maps preserve nested product endpoints. Eager vectorization
+  preserves tree layouts and checks the mapped axis length on every input.
+- Coordinate p-norm values and gradients rescale finite inputs before raising them to powers.
+- Rule lookup for `+`, `*`, `@` and `prox` picks the rule most specific on both operands;
+  two incomparable candidates raise `TypeError` instead of the left operand winning.
+- Scaling a low-rank element by a real scalar with a complex dtype keeps its weights real.
+- `cg` solves for a correction scaled by the largest coordinate of the initial residual, so
+  right-hand sides near the underflow or overflow limits and warm starts stay finite.
+- `expm_multiply` stops on and reports its indicator for `t A`, so it no longer depends on
+  how the time is split between `t` and `A`.
+- All five solvers reject negative or non-finite tolerances, non-integer iteration counts and,
+  from `standard` checks on eager coordinate spaces, NaN or infinite data.
+- The solver tests cover NumPy, JAX JIT and Torch full graphs on dense, weighted, complex,
+  Hermitian, tree and native-element inputs. Torch uses its native `while_loop` and `cond`.
+- LOBPCG recomputes operator images for the updated Ritz vectors and search directions.
+  Its residuals refer to the returned vectors, including for clustered eigenvalues.
+- Tree and native batches preserve container structure, including zero-copy blocks. Checked
+  block operators reject inconsistent copy counts. Rectangular block actions and adjoints
+  return bound trees in the corresponding output stack.
+- Composed losses forward auxiliary arguments. Matrix-free functional batches validate one
+  scalar per input, and traced scaling handles runtime weights in values, gradients and proxes.
+  Small conjugate-proximal steps avoid cancellation.
+- JAX distinguishes nested validation policies on SpaceCore arguments when traced checks are
+  enabled. Tree-space serialization preserves structure and equality. Torch-backed spaces can
+  be pickled after the first use of the array namespace.
+- A Torch `SparseLinOp` constructed before compilation supports forward, adjoint and batched
+  application in a full graph. The original sparse matrix remains available via `to_sparse()`.
+- The MaxCut tutorial checks its corrected dual certificate. The solver documentation and
+  executable examples state the residual and iteration conventions.
+- CuPy: `assparse` accepts SciPy sparse input; it is copied to the device as a
+  `cupyx.scipy.sparse` matrix instead of failing in `cupy.asarray`.
+- CuPy: `vectorize(..., excluded=...)` uses the portable loop, since
+  `cupy.vectorize` does not support `excluded`.
+
+### Known limitations
+
+- With Torch older than 2.14, `torch.compile(fullgraph=True)` rejects the syntax `A @ x` when both
+  operands are SpaceCore objects (Dynamo has no rule for the builtin `@` between user-defined
+  objects). Use `A.apply(x)` for a raw member or `A.__matmul__(e)` for a bound element; both compile.
+
 ## [0.5.0] — 2026-10-17
 
 SpaceCore is now a toolbox for first-order optimization: spaces with geometry,

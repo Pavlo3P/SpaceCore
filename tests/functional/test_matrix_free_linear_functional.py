@@ -76,6 +76,54 @@ class TestConstruction:
 # vvalue: supplied callable vs base fallback
 # ===========================================================================
 class TestVValue:
+    @pytest.mark.regression("matrix-free-functional-tree-batch-shape")
+    @pytest.mark.parametrize("leading", [(3,), (0,), (2, 3)])
+    def test_custom_callback_checks_the_batch_shape(self, numpy_ctx, leading):
+        X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
+        a = np.arange(2 * np.prod(leading), dtype=float).reshape(*leading, 2)
+        xs = {"a": a, "b": np.ones_like(a)}
+
+        def evaluate(z):
+            return z["a"][..., 0] + z["b"][..., 1]
+
+        f = sc.MatrixFreeLinearFunctional(evaluate, T, vvalue=evaluate, check_level="standard")
+        np.testing.assert_array_equal(f.vvalue(xs), a[..., 0] + 1)
+        wrong = sc.MatrixFreeLinearFunctional(evaluate, T, vvalue=lambda z: np.asarray(0.), check_level="standard")
+        with pytest.raises(ValueError, match="scalar batch output"):
+            wrong.vvalue(xs)
+        dense = sc.MatrixFreeLinearFunctional(lambda z: z[..., 0], X, vvalue=lambda z: z[..., 0])
+        np.testing.assert_array_equal(dense.vvalue(a), a[..., 0])
+
+    @pytest.mark.regression("matrix-free-functional-tree-batch-shape")
+    def test_custom_callback_on_native_pair(self, numpy_ctx):
+        from tests.linalg.test_native_krylov import Pair, PairSpace
+
+        X = PairSpace(numpy_ctx)
+        xs = Pair(np.arange(3.), np.ones((3, 2)))
+
+        def evaluate(z):
+            return z.head + z.tail[..., 0]
+
+        f = sc.MatrixFreeLinearFunctional(evaluate, X, vvalue=evaluate, check_level="strict")
+        np.testing.assert_array_equal(f.vvalue(xs), np.arange(3.) + 1)
+
+    @pytest.mark.regression("matrix-free-functional-tree-batch-shape")
+    @pytest.mark.parametrize("backend", ["jax", "torch"])
+    def test_custom_tree_callback_compiles(self, backend):
+        from tests.test_compile import _backend
+
+        ctx, compile_fn = _backend(backend)
+        X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=ctx, check_level="none")
+
+        def evaluate(z):
+            return z["a"][..., 0] + z["b"][..., 1]
+
+        f = sc.MatrixFreeLinearFunctional(evaluate, T, vvalue=evaluate, check_level="none")
+        xs = {"a": ctx.asarray([[2., 1.], [3., 0.]]), "b": ctx.asarray([[1., 3.], [0., 4.]])}
+        np.testing.assert_array_equal(to_numpy(compile_fn(f.vvalue)(xs)), [5., 7.])
+
     def test_uses_supplied_batched_callable(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
         c = numpy_ctx.asarray([1.0, -2.0])
@@ -159,6 +207,7 @@ class TestPytreeAndConvert:
         assert restored.vvalue_fn is vvalue_fn
         assert restored == f
 
+    @pytest.mark.covers("MatrixFreeLinearFunctional.convert")
     def test_convert_preserves_callable_and_converts_domain(
         self, numpy_f32_ctx, numpy_ctx
     ):

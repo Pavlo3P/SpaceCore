@@ -97,21 +97,26 @@ def _matches(op_name: str, backend_result, reference, *, dtype, equal_nan: bool 
 # Properties — pinned per family, not tolerance-based
 # ===========================================================================
 class TestProperties:
+    @pytest.mark.covers("BackendOps.family")
     def test_family_string(self, backend_ops):
         ref = native_reference(backend_ops)
         assert backend_ops.family == ref.expected_family
 
+    @pytest.mark.covers("BackendOps.allow_sparse")
     def test_allow_sparse_matches_family(self, backend_ops):
         ref = native_reference(backend_ops)
         assert backend_ops.allow_sparse == ref.expected_allow_sparse
 
+    @pytest.mark.covers("BackendOps.has_native_vmap")
     def test_has_native_vmap_matches_family(self, backend_ops):
         ref = native_reference(backend_ops)
         assert backend_ops.has_native_vmap == ref.expected_has_native_vmap
 
+    @pytest.mark.covers("BackendOps.dense_array")
     def test_dense_array_type(self, backend_ops):
         ref = native_reference(backend_ops)
         x = backend_ops.zeros((2, 2))
+        assert backend_ops.dense_array is ref.dense_array_type
         assert isinstance(x, ref.dense_array_type)
 
     def test_sparse_array_type_present_when_supported(self, backend_ops):
@@ -119,12 +124,13 @@ class TestProperties:
             return
         assert all(isinstance(t, type) for t in backend_ops.sparse_array)
 
+    @pytest.mark.covers("BackendOps.sparse_array")
     def test_sparse_array_concrete_classes_per_family(self, backend_ops):
         """backend-002: pin the CONCRETE sparse classes, not just ``isinstance(t, type)``.
 
         NumpyOps must expose the scipy.sparse base classes; TorchOps must expose
         ``torch.Tensor`` (the sparse-layout carrier). JAX/cupy are checked
-        loosely since their sparse class set is environment-dependent.
+        against a sparse array constructed by the native library.
         """
         types = backend_ops.sparse_array
         if backend_ops.family == "numpy":
@@ -138,13 +144,16 @@ class TestProperties:
             # Torch carries every sparse layout on the single Tensor class.
             assert types == (torch.Tensor,)
         else:
-            assert types is None or all(isinstance(t, type) for t in types)
+            ref = native_reference(backend_ops)
+            sparse = ref.assparse_csr(ref.asarray([[1.]], dtype=np.float32))
+            assert isinstance(sparse, types)
 
 
 # ===========================================================================
 # Predicates
 # ===========================================================================
 class TestPredicates:
+    @pytest.mark.covers("BackendOps.is_dense")
     def test_is_dense_for_native_dense_array(self, backend_ops):
         x = backend_ops.zeros((2, 2))
         assert backend_ops.is_dense(x) is True
@@ -152,6 +161,7 @@ class TestPredicates:
     def test_is_dense_false_for_python_list(self, backend_ops):
         assert backend_ops.is_dense([1.0, 2.0]) is False
 
+    @pytest.mark.covers("BackendOps.is_array")
     def test_is_array_for_native_dense(self, backend_ops):
         x = backend_ops.zeros((2, 2))
         assert backend_ops.is_array(x) is True
@@ -159,6 +169,7 @@ class TestPredicates:
     def test_is_array_false_for_python_list(self, backend_ops):
         assert backend_ops.is_array([1.0, 2.0]) is False
 
+    @pytest.mark.covers("BackendOps.is_sparse")
     def test_is_sparse_false_for_dense_array(self, backend_ops):
         """gap-1: is_sparse(dense_array) is False on every backend."""
         x = backend_ops.zeros((2, 2))
@@ -191,6 +202,7 @@ class TestPredicates:
 # Dtype helpers
 # ===========================================================================
 class TestDtypeHelpers:
+    @pytest.mark.covers("BackendOps.sanitize_dtype")
     def test_sanitize_none_returns_default_dtype(self, backend_ops):
         ref = native_reference(backend_ops)
         sanitized = backend_ops.sanitize_dtype(None)
@@ -200,6 +212,7 @@ class TestDtypeHelpers:
         (np.float32, False), (np.float64, False),
         (np.complex64, True), (np.complex128, True),
     ])
+    @pytest.mark.covers("BackendOps.is_complex_dtype")
     def test_is_complex_dtype(self, backend_ops, dtype, expected_complex):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         assert backend_ops.is_complex_dtype(dtype) is expected_complex
@@ -208,6 +221,7 @@ class TestDtypeHelpers:
         (np.complex64, np.float32),
         (np.complex128, np.float64),
     ])
+    @pytest.mark.covers("BackendOps.real_dtype")
     def test_real_dtype_strips_complex(self, backend_ops, complex_in, real_out):
         _skip_if_dtype_unsupported(backend_ops, complex_in)
         out = backend_ops.real_dtype(complex_in)
@@ -220,6 +234,7 @@ class TestDtypeHelpers:
         assert backend_ops.sanitize_dtype(out) == backend_ops.sanitize_dtype(real_in)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.get_dtype")
     def test_get_dtype_round_trip(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         x = backend_ops.zeros((2, 2), dtype=dtype)
@@ -230,6 +245,7 @@ class TestDtypeHelpers:
             backend_ops.get_dtype([1.0, 2.0])
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.eps")
     def test_eps_matches_finfo(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         assert backend_ops.eps(dtype) == pytest.approx(float(np.finfo(dtype).eps))
@@ -239,15 +255,18 @@ class TestDtypeHelpers:
 # Shape / size
 # ===========================================================================
 class TestShape:
+    @pytest.mark.covers("BackendOps.shape")
     def test_shape_returns_tuple(self, backend_ops):
         x = backend_ops.zeros((3, 4, 5))
         assert backend_ops.shape(x) == (3, 4, 5)
         assert isinstance(backend_ops.shape(x), tuple)
 
+    @pytest.mark.covers("BackendOps.ndim")
     def test_ndim(self, backend_ops):
         x = backend_ops.zeros((3, 4, 5))
         assert backend_ops.ndim(x) == 3
 
+    @pytest.mark.covers("BackendOps.size")
     def test_size_product_of_shape(self, backend_ops):
         x = backend_ops.zeros((3, 4, 5))
         assert backend_ops.size(x) == 60
@@ -257,15 +276,19 @@ class TestShape:
 # Constants
 # ===========================================================================
 class TestConstants:
+    @pytest.mark.covers("BackendOps.inf")
     def test_inf_is_positive_infinity(self, backend_ops):
         assert float(to_numpy(backend_ops.inf)) == float("inf")
 
+    @pytest.mark.covers("BackendOps.nan")
     def test_nan_is_nan(self, backend_ops):
         assert np.isnan(float(to_numpy(backend_ops.nan)))
 
+    @pytest.mark.covers("BackendOps.pi")
     def test_pi(self, backend_ops):
         assert float(to_numpy(backend_ops.pi)) == pytest.approx(np.pi, rel=1e-7)
 
+    @pytest.mark.covers("BackendOps.e")
     def test_e(self, backend_ops):
         assert float(to_numpy(backend_ops.e)) == pytest.approx(np.e, rel=1e-7)
 
@@ -280,6 +303,7 @@ class TestConstants:
 # ===========================================================================
 class TestConstruction:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.zeros")
     def test_zeros_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -287,6 +311,7 @@ class TestConstruction:
                  ref.zeros((3, 3), dtype=dtype), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.ones")
     def test_ones_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -298,6 +323,7 @@ class TestConstruction:
         assert backend_ops.get_dtype(x) == backend_ops.sanitize_dtype(None)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.full")
     def test_full_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -305,6 +331,7 @@ class TestConstruction:
                  ref.full((2, 3), 1.5, dtype=dtype), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.eye")
     def test_eye_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -314,6 +341,7 @@ class TestConstruction:
                  ref.eye(3, dtype=dtype), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.arange")
     def test_arange_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -325,6 +353,7 @@ class TestConstruction:
                  ref.arange(0, 10, 2, dtype=dtype), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.asarray")
     def test_asarray_round_trip(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -349,6 +378,7 @@ class TestConstruction:
         (np.float64, np.float32),
         (np.float32, np.complex64),
     ])
+    @pytest.mark.covers("BackendOps.astype")
     def test_astype_round_trip(self, backend_ops, src_dtype, dst_dtype):
         _skip_if_dtype_unsupported(backend_ops, src_dtype)
         _skip_if_dtype_unsupported(backend_ops, dst_dtype)
@@ -361,6 +391,7 @@ class TestConstruction:
         assert backend_ops.astype(x, None) is x
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.zeros_like")
     def test_zeros_like_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -370,6 +401,7 @@ class TestConstruction:
                  ref.zeros_like(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.ones_like")
     def test_ones_like_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -379,6 +411,7 @@ class TestConstruction:
                  ref.ones_like(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.full_like")
     def test_full_like_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -393,6 +426,7 @@ class TestConstruction:
 # ===========================================================================
 class TestReshape:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.ravel")
     def test_ravel(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -402,6 +436,7 @@ class TestReshape:
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("new_shape", [(6,), (3, 2), (1, 6), (-1, 2)])
+    @pytest.mark.covers("BackendOps.reshape")
     def test_reshape(self, backend_ops, dtype, new_shape):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -419,6 +454,7 @@ class TestReshape:
         _matches("transpose", backend_ops.transpose(x_be), ref.transpose(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.transpose")
     def test_transpose_with_axes(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -427,6 +463,7 @@ class TestReshape:
         _matches("transpose", backend_ops.transpose(x_be, (1, 0, 2)),
                  ref.transpose(x_ref, (1, 0, 2)), dtype=dtype)
 
+    @pytest.mark.covers("BackendOps.swapaxes")
     def test_swapaxes(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -435,6 +472,7 @@ class TestReshape:
         _matches("swapaxes", backend_ops.swapaxes(x_be, 0, 2),
                  ref.swapaxes(x_ref, 0, 2), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.broadcast_to")
     def test_broadcast_to(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -444,6 +482,7 @@ class TestReshape:
                  ref.broadcast_to(x_ref, (4, 3)), dtype=dt)
 
     @pytest.mark.parametrize("axis", [0, 1, 2, -1])
+    @pytest.mark.covers("BackendOps.expand_dims")
     def test_expand_dims_int(self, backend_ops, axis):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -469,6 +508,7 @@ class TestReshape:
         assert backend_ops.shape(out_be) == tuple(out_ref.shape)
 
     @pytest.mark.parametrize("axis", [0, 2])
+    @pytest.mark.covers("BackendOps.squeeze")
     def test_squeeze_explicit_axis(self, backend_ops, axis):
         ref = native_reference(backend_ops)
         x_be = backend_ops.zeros((1, 3, 1, 4))
@@ -478,6 +518,7 @@ class TestReshape:
         assert backend_ops.shape(out_be) == tuple(out_ref.shape)
 
     @pytest.mark.parametrize("source,destination", [(0, 2), (2, 0), (-1, 0), (0, -1)])
+    @pytest.mark.covers("BackendOps.moveaxis")
     def test_moveaxis(self, backend_ops, source, destination):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -486,6 +527,7 @@ class TestReshape:
         _matches("moveaxis", backend_ops.moveaxis(x_be, source, destination),
                  ref.moveaxis(x_ref, source, destination), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.stack")
     def test_stack(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -494,7 +536,12 @@ class TestReshape:
         _matches("stack", backend_ops.stack(xs_be, axis=0),
                  ref.stack(xs_ref, axis=0), dtype=dt)
 
-    @pytest.mark.parametrize("op_name", ["hstack", "vstack", "dstack", "column_stack"])
+    @pytest.mark.parametrize("op_name", [
+        pytest.param("hstack", marks=pytest.mark.covers("BackendOps.hstack")),
+        pytest.param("vstack", marks=pytest.mark.covers("BackendOps.vstack")),
+        pytest.param("dstack", marks=pytest.mark.covers("BackendOps.dstack")),
+        pytest.param("column_stack", marks=pytest.mark.covers("BackendOps.column_stack")),
+    ])
     @pytest.mark.parametrize("shape", [(3,), (2, 3)])
     def test_stacking_helpers(self, backend_ops, op_name, shape):
         """hstack/vstack/dstack/column_stack match the native reference.
@@ -510,6 +557,7 @@ class TestReshape:
         ref_fn = getattr(ref, op_name)
         _matches(op_name, be_fn(xs_be), ref_fn(xs_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.concatenate")
     def test_concatenate(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -518,6 +566,7 @@ class TestReshape:
         _matches("concatenate", backend_ops.concatenate(xs_be, axis=0),
                  ref.concatenate(xs_ref, axis=0), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.take")
     def test_take(self, backend_ops):
         ref = native_reference(backend_ops)
         # take operates on integer indices; result dtype follows source.
@@ -536,6 +585,7 @@ class TestReshape:
 # ===========================================================================
 class TestElementwise:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.conj")
     def test_conj(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -544,6 +594,7 @@ class TestElementwise:
         _matches("conj", backend_ops.conj(x_be), ref.conj(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.real", "BackendOps.imag")
     def test_real_imag_on_complex(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -576,6 +627,7 @@ class TestElementwise:
         _matches("imag", backend_ops.imag(x_be), ref.imag(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.abs")
     def test_abs(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -589,6 +641,7 @@ class TestElementwise:
         _matches("abs", backend_ops.abs(x_be), ref.abs(x_ref), dtype=tol_dt)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.sign")
     def test_sign_on_real(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -597,6 +650,7 @@ class TestElementwise:
         _matches("sign", backend_ops.sign(x_be), ref.sign(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.sqrt")
     def test_sqrt(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -613,6 +667,7 @@ class TestElementwise:
         _matches("sqrt", backend_ops.sqrt(x_be), ref.sqrt(x_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.exp", "BackendOps.log")
     def test_exp_log(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -621,6 +676,7 @@ class TestElementwise:
         _matches("exp", backend_ops.exp(x_be), ref.exp(x_ref), dtype=dtype)
         _matches("log", backend_ops.log(x_be), ref.log(x_ref), dtype=dtype)
 
+    @pytest.mark.covers("BackendOps.where")
     def test_where(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -636,6 +692,7 @@ class TestElementwise:
         _matches("where", backend_ops.where(cond_be, x_be, y_be),
                  ref.where(cond_ref, x_ref, y_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.maximum", "BackendOps.minimum")
     def test_maximum_minimum(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -650,6 +707,7 @@ class TestElementwise:
         _matches("minimum", backend_ops.minimum(x_be, y_be),
                  ref.minimum(x_ref, y_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.clip")
     def test_clip(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -659,6 +717,7 @@ class TestElementwise:
         _matches("clip", backend_ops.clip(x_be, -1.0, 1.0),
                  ref.clip(x_ref, -1.0, 1.0), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.isfinite", "BackendOps.isnan")
     def test_isfinite_isnan(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -674,7 +733,13 @@ class TestElementwise:
 # Reductions — axis tuples, negative axes, keepdims
 # ===========================================================================
 class TestReductions:
-    @pytest.mark.parametrize("op_name", ["sum", "mean", "min", "max", "prod"])
+    @pytest.mark.parametrize("op_name", [
+        pytest.param("sum", marks=pytest.mark.covers("BackendOps.sum")),
+        pytest.param("mean", marks=pytest.mark.covers("BackendOps.mean")),
+        pytest.param("min", marks=pytest.mark.covers("BackendOps.min")),
+        pytest.param("max", marks=pytest.mark.covers("BackendOps.max")),
+        pytest.param("prod", marks=pytest.mark.covers("BackendOps.prod")),
+    ])
     @pytest.mark.parametrize("axis", [None, 0, 1, -1, (0, 1)])
     @pytest.mark.parametrize("keepdims", [False, True])
     def test_reduction(self, backend_ops, op_name, axis, keepdims):
@@ -690,6 +755,7 @@ class TestReductions:
         _matches(op_name, be_fn(x_be, axis=axis, keepdims=keepdims),
                  ref_fn(x_ref, axis=axis, keepdims=keepdims), dtype=dtype)
 
+    @pytest.mark.covers("BackendOps.trace")
     def test_trace(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -717,6 +783,7 @@ class TestReductions:
 # Index reductions
 # ===========================================================================
 class TestIndexReductions:
+    @pytest.mark.covers("BackendOps.argsort", "BackendOps.sort")
     def test_argsort_and_sort(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -728,6 +795,7 @@ class TestIndexReductions:
         _matches("sort", backend_ops.sort(x_be), ref.sort(x_ref), dtype=dt)
 
     @pytest.mark.parametrize("axis", [None, 0, 1, -1])
+    @pytest.mark.covers("BackendOps.argmin", "BackendOps.argmax")
     def test_argmin_argmax(self, backend_ops, axis):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -748,6 +816,7 @@ class TestIndexReductions:
 # ===========================================================================
 class TestLinalg:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.vdot")
     def test_vdot(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -758,6 +827,7 @@ class TestLinalg:
         _matches("vdot", backend_ops.vdot(x_be, y_be), ref.vdot(x_ref, y_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.matmul")
     def test_matmul(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -768,6 +838,7 @@ class TestLinalg:
         _matches("matmul", backend_ops.matmul(A_be, B_be),
                  ref.matmul(A_ref, B_ref), dtype=dtype)
 
+    @pytest.mark.covers("BackendOps.kron")
     def test_kron(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -778,6 +849,7 @@ class TestLinalg:
         _matches("kron", backend_ops.kron(a_be, b_be),
                  ref.kron(a_ref, b_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.einsum")
     def test_einsum(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -789,6 +861,7 @@ class TestLinalg:
                  ref.einsum("ij,jk->ik", a_ref, b_ref), dtype=dt)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+    @pytest.mark.covers("BackendOps.eigh")
     def test_eigh_satisfies_eigen_identity(self, backend_ops, dtype):
         """``A v_i = lambda_i v_i`` per column. Avoids eigvec-sign ambiguity."""
         _skip_if_dtype_unsupported(backend_ops, dtype)
@@ -803,6 +876,7 @@ class TestLinalg:
         )
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.eigvalsh")
     def test_eigvalsh_matches_native(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -813,6 +887,7 @@ class TestLinalg:
         _matches("eigvalsh", be_eigvals, ref_eigvals, dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.svd")
     def test_svd_singular_values_match(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -823,6 +898,7 @@ class TestLinalg:
         _matches("svd", be_s, ref_s, dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.solve")
     def test_solve(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -834,6 +910,7 @@ class TestLinalg:
                  ref.solve(A_ref, b_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.cholesky")
     def test_cholesky_lower_factor(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -843,6 +920,7 @@ class TestLinalg:
                  ref.cholesky(A_ref), dtype=dtype)
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.norm")
     def test_norm_default(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -863,6 +941,7 @@ class TestLinalg:
 # Matrix helpers
 # ===========================================================================
 class TestMatrixHelpers:
+    @pytest.mark.covers("BackendOps.diag")
     def test_diag_extract(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -878,6 +957,7 @@ class TestMatrixHelpers:
         v_ref = ref.asarray(v_np, dtype=dt)
         _matches("diag", backend_ops.diag(v_be), ref.diag(v_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.diagonal")
     def test_diagonal(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -886,6 +966,7 @@ class TestMatrixHelpers:
         _matches("diagonal", backend_ops.diagonal(x_be),
                  ref.diagonal(x_ref), dtype=dt)
 
+    @pytest.mark.covers("BackendOps.tril", "BackendOps.triu")
     def test_tril_triu(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -904,6 +985,7 @@ class TestAllclose:
         x = _make_real(backend_ops, (3, 4), dt)
         assert backend_ops.allclose(x, x) is True
 
+    @pytest.mark.covers("BackendOps.allclose")
     def test_allclose_false_on_perturbed(self, backend_ops):
         dt = _default_real_dtype(backend_ops)
         x = _make_real(backend_ops, (3, 4), dt)
@@ -924,6 +1006,7 @@ class TestAllclose:
 # ===========================================================================
 class TestSpecial:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.covers("BackendOps.logsumexp")
     def test_logsumexp_no_weights(self, backend_ops, dtype):
         _skip_if_dtype_unsupported(backend_ops, dtype)
         ref = native_reference(backend_ops)
@@ -941,6 +1024,7 @@ class TestSparse:
         if not backend_ops.allow_sparse:
             pytest.skip(f"{backend_ops.family} does not support sparse arrays")
 
+    @pytest.mark.covers("BackendOps.assparse")
     def test_assparse_round_trips_through_dense(self, backend_ops):
         self._csr_skip(backend_ops)
         ref = native_reference(backend_ops)
@@ -955,6 +1039,7 @@ class TestSparse:
         np.testing.assert_allclose(be_dense_back, dense_np.astype(np.float64))
         np.testing.assert_allclose(ref_dense_back, dense_np.astype(np.float64))
 
+    @pytest.mark.covers("BackendOps.sparse_matmul")
     def test_sparse_matmul_matches_dense_reference(self, backend_ops):
         self._csr_skip(backend_ops)
         ref = native_reference(backend_ops)
@@ -977,6 +1062,7 @@ class TestSparse:
         b = backend_ops.assparse(backend_ops.asarray(dense_np, dtype=dt))
         assert backend_ops.allclose_sparse(a, b) is True
 
+    @pytest.mark.covers("BackendOps.allclose_sparse")
     def test_allclose_sparse_false_on_perturbed(self, backend_ops):
         self._csr_skip(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -1002,6 +1088,7 @@ def _densify_via_helper(backend_ops, sparse_obj) -> Any:
 # Index ops (index_set, index_add, ix_)
 # ===========================================================================
 class TestIndexOps:
+    @pytest.mark.covers("BackendOps.index_set")
     def test_index_set_writes_at_indices(self, backend_ops):
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
@@ -1014,6 +1101,7 @@ class TestIndexOps:
         ref_out = ref.index_set(x_ref, idx, ref.asarray(vals_np, dtype=dt))
         _matches("index_set", be_out, ref_out, dtype=dt)
 
+    @pytest.mark.covers("BackendOps.index_add")
     def test_index_add_distinct_indices(self, backend_ops):
         """All backends agree when indices are distinct (no accumulation)."""
         ref = native_reference(backend_ops)
@@ -1030,13 +1118,9 @@ class TestIndexOps:
         np.testing.assert_allclose(to_numpy(be_out), expected)
         np.testing.assert_allclose(to_numpy(ref_out), expected)
 
+    @pytest.mark.covers("BackendOps.index_add")
     def test_index_add_accumulates_at_repeated_indices(self, backend_ops):
-        """np.add.at semantics for repeated indices — torch lacks this."""
-        if backend_ops.family == "torch":
-            pytest.skip(
-                "TorchOps.index_add implements scatter-assign, not accumulate. "
-                "Last-write-wins semantics tested in tests/backend/test_torch_ops.py."
-            )
+        """np.add.at semantics for repeated indices, on every backend."""
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
         x_np = np.zeros(5, dtype=dt)
@@ -1051,6 +1135,7 @@ class TestIndexOps:
         np.testing.assert_allclose(to_numpy(be_out), expected)
         np.testing.assert_allclose(to_numpy(ref_out), expected)
 
+    @pytest.mark.covers("BackendOps.ix_")
     def test_ix_open_mesh(self, backend_ops):
         ref = native_reference(backend_ops)
         # Compare the broadcast result on a small array.
@@ -1071,6 +1156,8 @@ class TestIndexOps:
 # Control flow
 # ===========================================================================
 class TestControlFlow:
+    @pytest.mark.covers("BackendOps.fori_loop")
+    @pytest.mark.covers("EagerControlFlowMixin", "EagerControlFlowMixin.fori_loop")
     def test_fori_loop_accumulates(self, backend_ops):
         ref = native_reference(backend_ops)
         init = backend_ops.asarray(np.asarray(0.0))
@@ -1078,6 +1165,8 @@ class TestControlFlow:
         ref_out = ref.fori_loop(0, 5, lambda i, acc: acc + (i + 1), 0.0)
         assert float(to_numpy(be_out)) == pytest.approx(float(ref_out))
 
+    @pytest.mark.covers("BackendOps.while_loop")
+    @pytest.mark.covers("EagerControlFlowMixin.while_loop")
     def test_while_loop_reaches_terminal(self, backend_ops):
         ref = native_reference(backend_ops)
         init = backend_ops.asarray(np.asarray(0.0))
@@ -1085,6 +1174,8 @@ class TestControlFlow:
         ref_out = ref.while_loop(lambda v: v < 5.0, lambda v: v + 1.0, 0.0)
         assert float(to_numpy(be_out)) == pytest.approx(float(ref_out))
 
+    @pytest.mark.covers("BackendOps.scan")
+    @pytest.mark.covers("EagerControlFlowMixin.scan")
     def test_scan_accumulates_and_stacks(self, backend_ops):
         # JAX scan body must return matching pytree structures; keep simple.
         xs_be = backend_ops.asarray(np.arange(5.0))
@@ -1098,6 +1189,8 @@ class TestControlFlow:
         assert float(to_numpy(final_carry)) == pytest.approx(0 + 1 + 2 + 3 + 4)
         np.testing.assert_allclose(to_numpy(ys), np.arange(5.0) * 2.0)
 
+    @pytest.mark.covers("BackendOps.cond")
+    @pytest.mark.covers("EagerControlFlowMixin.cond")
     def test_cond_selects_expected_branch(self, backend_ops):
         ref = native_reference(backend_ops)
 
@@ -1121,6 +1214,7 @@ class TestControlFlow:
 # vmap — fallback semantics; JAX-native path lives in test_jax_ops.py
 # ===========================================================================
 class TestVmap:
+    @pytest.mark.covers("BackendOps.vmap")
     def test_vmap_in_axes_0_matches_python_loop(self, backend_ops):
         xs = backend_ops.asarray(np.arange(12.0).reshape(4, 3))
 
@@ -1177,6 +1271,7 @@ class TestVmap:
 # vectorize — native path (NumPy/JAX) and Python-loop fallback (Torch/CuPy)
 # ===========================================================================
 class TestVectorize:
+    @pytest.mark.covers("BackendOps.vectorize")
     def test_vectorize_elementwise_preserves_shape(self, backend_ops):
         """``vectorize(f)`` applies ``f`` to each element and keeps the shape."""
         data = np.arange(6.0).reshape(2, 3)
@@ -1388,3 +1483,53 @@ class TestBackendKwargsPassthrough:
         out = backend_ops.matmul(a, b, backend_kwargs={})
         expected = np.asarray([[1.0, 2.0], [3.0, 4.0]]) @ np.asarray([[5.0, 6.0], [7.0, 8.0]])
         np.testing.assert_allclose(to_numpy(out), expected)
+
+
+@pytest.mark.covers("BackendOps.empty")
+def test_empty_allocates_the_native_shape_and_dtype(backend_ops):
+    ref = native_reference(backend_ops)
+    expected = ref.asarray(np.empty((0, 3), np.float32), dtype=np.float32)
+    actual = backend_ops.empty((0, 3), dtype=np.float32)
+    assert isinstance(actual, ref.dense_array_type)
+    assert actual.shape == expected.shape and actual.dtype == expected.dtype
+
+
+@pytest.mark.covers("BackendOps.complex_dtype")
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_complex_dtype_preserves_component_precision(backend_ops, dtype):
+    ref = native_reference(backend_ops)
+    expected = ref.asarray([1j], dtype=np.complex64).dtype
+    assert backend_ops.complex_dtype(dtype) == expected
+
+
+@pytest.mark.covers("BackendOps.__eq__", "BackendOps.__hash__")
+def test_providers_of_one_family_are_interchangeable_keys(backend_ops):
+    other = type(backend_ops)()
+    assert other == backend_ops
+    assert {backend_ops: 1}[other] == 1
+    assert backend_ops != object()
+
+
+@pytest.mark.covers("BackendOps.is_tracing")
+def test_eager_operation_reports_no_trace(backend_ops):
+    assert backend_ops.is_tracing() is False
+
+
+@pytest.mark.covers("BackendOps")
+def test_backend_interface_requires_an_implementation():
+    from spacecore import BackendOps
+
+    with pytest.raises(TypeError, match="abstract"):
+        BackendOps()
+
+
+@pytest.mark.covers("BackendOps.install_pytree_protocol")
+def test_pytree_installation_uses_the_native_registrar(backend_ops, monkeypatch):
+    from spacecore.backend import _container
+
+    # Isolate the registrar so an installation done at import cannot satisfy the check.
+    fresh = _container.PyTreeRegistry()
+    monkeypatch.setattr(_container, "registry", fresh)
+    backend_ops.install_pytree_protocol()
+    expected = (backend_ops.family,) if backend_ops.family in {"jax", "torch"} else ()
+    assert fresh.backends() == expected

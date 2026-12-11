@@ -1,8 +1,8 @@
 Spaces API
 ==========
 
-Spaces describe valid elements, array representation, geometry, flattening, and
-validation.
+A space defines its members and their validation rules. Coordinate spaces
+supply flattening and reconstruction. Inner-product spaces own their geometry.
 
 Coordinate and vector spaces
 ----------------------------
@@ -16,6 +16,11 @@ Coordinate and vector spaces
    spacecore.space.DenseCoordinateSpace
    spacecore.space.DenseVectorSpace
 
+``X.stacked(k)`` is the space of blocks of ``k`` members of a vector space
+``X``. A dense block adds one leading axis. A registered native element keeps
+its type and adds that axis to every array leaf. A tree stacks each component
+in place. The inner product on a stack sums the component inner products.
+
 Structured spaces
 -----------------
 
@@ -28,8 +33,9 @@ Structured spaces
    spacecore.space.TreeSpectralDecomposition
    spacecore.space.StackedSpace
 
-* ``TreeSpace`` is the single structured finite direct-product abstraction. Its
-  Python tree records representation, not a tensor product.
+``TreeSpace`` represents every structured finite direct product with a Python
+tree. Its branches describe the storage of product components. Tensor products
+have a different mathematical structure.
 
 Inner products and geometries
 -----------------------------

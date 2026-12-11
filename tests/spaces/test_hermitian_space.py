@@ -26,6 +26,7 @@ from tests._helpers import has_jax, jax_complex_dtype, to_numpy
 # Construction
 # ===========================================================================
 class TestConstruction:
+    @pytest.mark.covers("HermitianSpace.n")
     def test_n_property_and_shape(self, numpy_complex_ctx):
         H = sc.HermitianSpace(3, ctx=numpy_complex_ctx)
         assert H.n == 3
@@ -121,6 +122,7 @@ class TestMembershipAndSymmetrize:
         sym = H.symmetrize(bad)
         H.check_member(sym)
 
+    @pytest.mark.covers("HermitianSpace.symmetrize")
     def test_symmetrize_on_already_hermitian_is_identity(self, numpy_complex_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         good = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
@@ -171,6 +173,7 @@ class TestSpectrum:
         recon = H.from_spectrum(evals, evecs)
         np.testing.assert_allclose(recon, A, atol=1e-10)
 
+    @pytest.mark.covers("HermitianSpace.eig_to_dense")
     def test_eig_to_dense_reconstructs_via_independent_formula(self):
         """``eig_to_dense(λ, V)`` equals the independent ``V diag(λ) Vᴴ``.
 
@@ -249,3 +252,42 @@ class TestConvert:
         H = sc.HermitianSpace(2, ctx=sc.Context(sc.NumpyOps(), dtype=dt))
         K = H.convert(sc.Context(sc.JaxOps(), dtype=dt))
         assert K.ctx.ops.family == "jax"
+
+
+@pytest.mark.regression("torch-psd-projection")
+@pytest.mark.covers("HermitianSpace.psd_proj")
+def test_torch_complex_psd_projection():
+    torch = pytest.importorskip("torch")
+    H = sc.HermitianSpace(2, ctx=sc.Context(sc.TorchOps(), torch.complex128))
+    matrix = H.ctx.asarray([[0, 1j], [-1j, 0]])
+    projected = H.psd_proj(matrix)
+    torch.testing.assert_close(projected, (H.unit() + matrix) / 2)
+
+
+@pytest.mark.regression("hermitian-batching")
+@pytest.mark.covers("HermitianSpace.unflatten_batch", "DenseLinOp.vapply")
+def test_dense_coordinate_batch_projects_each_hermitian_member(numpy_complex_ctx):
+    ctx = numpy_complex_ctx
+    X = sc.DenseCoordinateSpace((2, 2), ctx)
+    H = sc.HermitianSpace(2, ctx=ctx)
+    P = sc.DenseLinOp(ctx.asarray(np.eye(4).reshape((2, 2) * 2)), X, H)
+    x = ctx.asarray([[[0, 1], [0, 0]], [[2j, -3j], [1, 4]]])
+    expected = (x + x.conj().swapaxes(-1, -2)) / 2
+    np.testing.assert_allclose(P.vapply(x), expected)
+    np.testing.assert_allclose(H.unflatten_batch(x.reshape(2, 4)), expected)
+
+
+@pytest.mark.regression("hermitian-default-tolerance-rejects-rounding")
+def test_default_tolerance_accepts_computed_hermitian_products():
+    # K R K^H is Hermitian in exact arithmetic; its rounding asymmetry must not be rejected,
+    # while an explicit zero tolerance stays exact and a non-Hermitian matrix is still rejected.
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    rng = np.random.default_rng(1)
+    K = rng.standard_normal((4, 4)) + 1j * rng.standard_normal((4, 4))
+    product = K @ (K + K.conj().T) @ K.conj().T
+    sc.HermitianSpace(4, ctx=ctx).check_member(ctx.asarray(product))
+    with pytest.raises(sc.SpaceValidationError):
+        sc.HermitianSpace(4, ctx=ctx).check_member(ctx.asarray(K))
+    if np.max(np.abs(product - product.conj().T)) > 0:
+        with pytest.raises(sc.SpaceValidationError):
+            sc.HermitianSpace(4, atol=0.0, rtol=0.0, ctx=ctx).check_member(ctx.asarray(product))

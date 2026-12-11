@@ -16,6 +16,7 @@ CASES = dense_vector_space_cases()
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("DenseVectorSpace.field", "DenseVectorSpace.dtype", "DenseVectorSpace.add", "DenseVectorSpace.scale", "DenseVectorSpace.star", "DenseVectorSpace.add_batch")
 def test_generated_dense_vector_shape_operations_and_field(case):
     space = case.obj
     ref = case.reference
@@ -35,6 +36,7 @@ def test_generated_dense_vector_shape_operations_and_field(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("DenseVectorSpace.convert", "DenseVectorSpace.flatten_batch", "DenseVectorSpace.unflatten_batch")
 def test_generated_dense_vector_conversion_and_batch_roundtrip(case):
     space = case.obj
     ref = case.reference

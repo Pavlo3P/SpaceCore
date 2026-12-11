@@ -1,10 +1,10 @@
 Tree-structured spaces
 ======================
 
-``TreeSpace(treedef, leaf_spaces, ctx=None, check_level=None)`` is the finite
-direct product :math:`X = \prod_{\ell} X_\ell` of coordinate spaces; an element
-is a Python tree with one array per leaf. Coordinates of different leaves are
-concatenated, not multiplied: this is not a tensor or Kronecker product.
+``TreeSpace(treedef, leaf_spaces, ctx=None, check_level=None)`` constructs the
+finite direct product :math:`X = \prod_{\ell} X_\ell` of coordinate spaces.
+An element is a Python tree with one array per leaf. Flattening concatenates
+the leaf coordinates. A tensor or Kronecker product would multiply dimensions.
 
 * ``treedef`` is an ``optree.PyTreeSpec`` or an example element (see below).
   Leaves follow optree order, so dictionary keys are sorted. ``optree`` is a
@@ -44,29 +44,24 @@ concatenated, not multiplied: this is not a tensor or Kronecker product.
 The template is an example element
 ----------------------------------
 
-An element of a tree space is a plain Python container — tuple, dict,
-``NamedTuple``, or any nesting of them — with one array per leaf. You describe the
-space by handing it one such container, ``TreeSpace.from_template(UV(0, 0), (U, V))``
-or ``TreeSpace(UV(0, 0), (U, V))``. SpaceCore reads only its structure; the leaf
-values are placeholders and are discarded.
+Use a tuple, dictionary, ``NamedTuple`` or a nested combination to specify the
+container type. ``TreeSpace.from_template(UV(0, 0), (U, V))`` and
+``TreeSpace(UV(0, 0), (U, V))`` keep the template's structure and discard
+its placeholder values. Each actual leaf contains an array.
 
-The leaf spaces already fix each leaf's shape, dtype and geometry. The template
-supplies the one thing they cannot: the container.
+The leaf spaces supply the shape, dtype and geometry of each array.
 
-* **Results keep the type.** ``zeros``, ``add``, ``scale``, gradients and operator
-  outputs come back as ``UV``, so code reads ``z.u`` and ``z.v`` instead of
+* ``zeros``, ``add``, ``scale``, gradients and operator outputs preserve the
+  ``UV`` type. Refer to its fields as ``z.u`` and ``z.v``, or use the positions
   ``z[0]`` and ``z[1]``.
-* **Leaves pair with leaf spaces in order.** The k-th leaf of the template, in
-  optree order, is an element of ``leaf_spaces[k]``; ``T.leaf_paths`` lists the
-  order.
-* **Membership checks the container first.** At ``"cheap"`` and above, a value
-  with another structure is rejected before any leaf is looked at: a plain tuple
-  is not a member of a ``UV`` space, even with the right arrays.
+* In optree order, the k-th template leaf belongs to ``leaf_spaces[k]``.
+  ``T.leaf_paths`` lists the paths in that order.
+* At ``"cheap"`` and above, the space checks the container before checking
+  any array. A plain tuple with the right arrays still fails a ``UV`` check.
 
-``T.element(value)`` wraps a tree as a ``TreeElement`` bound to ``T``, and
-``.value`` returns the plain tree. It has no arithmetic; plain trees are the
-normal representation, and the template is how the space knows what they look
-like.
+Plain trees support the usual operations. To attach the space to a value,
+``T.element(value)`` returns a ``TreeElement`` bound to ``T``. This wrapper has
+no arithmetic of its own. Retrieve the plain tree with ``.value``.
 
 .. code-block:: python
 
@@ -94,8 +89,8 @@ like.
 Block operators
 ---------------
 
-Block operators map between tree spaces they infer from their blocks; all blocks
-must share one context and one check level.
+Block operators infer their domain and codomain from the blocks. Each
+block must use the same context and check level.
 
 * ``BlockDiagonalLinOp(blocks)``: ``blocks`` is a tree of ``LinOp``; the domain
   tree comes from the block domains, the codomain tree from the block codomains.

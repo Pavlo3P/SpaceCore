@@ -49,6 +49,9 @@ class CoordinateSpace(VectorSpace):
             field = None
         return shape_descriptor(field, self.shape)
 
+    # Whether unflattening can project arbitrary ambient coordinates onto a subspace.
+    _projects_coordinates = False
+
     @property
     def size(self) -> int:
         """Return the flat coordinate dimension of this space."""
@@ -132,14 +135,8 @@ class CoordinateSpace(VectorSpace):
     def _vpair_core(self, xi: Any, xs: Any) -> Any:
         return self.ops.real(self._flatten_batch_core(xs) @ self.ops.conj(self._flatten_core(xi)))
 
-    def _add_batch_core(self, x: Any, y: Any) -> Any:
-        return self.ops.vmap(self._add_core, in_axes=(0, 0), out_axes=0)(x, y)
-
-    def _scale_batch_core(self, a: Any, x: Any) -> Any:
-        return self.ops.vmap(lambda xi: self._scale_core(a, xi), in_axes=0, out_axes=0)(x)
-
     def stacked(self, count: int) -> CoordinateSpace:
         """Return ``count`` leading-axis copies of this leaf space as one space."""
         from ..concrete import StackedSpace
 
-        return StackedSpace(self, count, self.ctx)
+        return StackedSpace(self, count, self.ctx, check_level=self.check_level)

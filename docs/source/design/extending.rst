@@ -1,16 +1,16 @@
 Extending SpaceCore
 ===================
 
-A new operator, functional or space needs its check-free cores and a ``_fields``
-declaration; it needs hand-written hooks only for state its fields cannot rebuild.
-A custom ``Set`` has no cores: it overrides ``contains``/``project`` directly
-(:doc:`proximal_contract`).
+Implement the check-free cores and declare ``_fields`` for each new operator,
+functional or space. Write hooks for any state those fields cannot rebuild.
+A ``Set`` uses a different interface. Override ``contains`` and ``project``
+directly (:doc:`proximal_contract`).
 
 Cores, not public methods
 -------------------------
 
-**You implement the cores; SpaceCore owns the public methods.** Each public method
-validates at the object's ``check_level``, then calls its check-free core.
+The public method checks its arguments at the object's ``check_level`` and
+passes them to the core you implement.
 
 ==========================  ==============================================  ===========================================
 Base class                  Public (checked, inherited)                     Core (you write)
@@ -27,81 +27,81 @@ Base class                  Public (checked, inherited)                     Core
                             ``riesz``, ``riesz_inverse``                    ``_riesz_core``, ``_riesz_inverse_core``
 ==========================  ==============================================  ===========================================
 
-Write only the cores your object needs; the rest have defaults. A functional
-needs ``_value_core`` and, if it is differentiable, ``_grad_core``;
-``_value_and_grad_core`` defaults to calling both, and the differential and
-derivative cores are built from ``_grad_core``. A ``LinOp`` needs ``_apply_core``
-and, for an adjoint, ``_rapply_core``. The batched cores default to ``vmap`` of
-the single-element core, with a one-time warning; write them only for a genuinely
-batched implementation. ``InnerProductSpace`` cores default to
-the space's geometry.
+A functional implements ``_value_core`` and, when differentiable,
+``_grad_core``. The default ``_value_and_grad_core`` calls both. The
+differential and derivative cores use ``_grad_core``. A ``LinOp`` implements
+``_apply_core`` and adds ``_rapply_core`` to supply an adjoint. Default batch
+cores call ``vmap`` on a single-element core and issue a one-time warning.
+Override them when you have a batched implementation. The default
+``InnerProductSpace`` cores delegate to the space's geometry.
 
-``_grad_core`` returns the **Riesz gradient** in the domain's own geometry, not
-the coordinate derivative. When you compute the coordinate derivative, finish
-with ``self.domain.riesz_inverse(...)``; on a Euclidean space that is the
-identity.
+``_grad_core`` returns the Riesz gradient in the domain's geometry. If your
+formula gives the coordinate derivative, apply ``self.domain.riesz_inverse(...)``.
+In a Euclidean space this last operation is the identity.
 
-A core receives valid inputs and must not validate them. Composites, tree
-operators and ``linalg`` solvers call their parts' cores directly, so validation
-runs once, at the outer boundary.
+Composites, tree operators and ``linalg`` solvers call the cores of their
+constituents directly. The outer method validates once. A core can assume
+valid inputs.
 
-Do not override a public method. An undecorated override is treated as that
-class's core and wrapped in the base's checks; an override that calls
-``super().<name>`` is left alone. A class that
-defines neither the core nor a default raises ``NotImplementedError`` on use.
+Implement the core by name. If a subclass overrides a public method without a
+decorator, SpaceCore treats the override as the core and supplies the base
+checks. An override that calls ``super().<name>`` keeps its own wrapper. Calling
+an operation with neither a core nor a default raises ``NotImplementedError``.
 
-Capability requirements (e.g. "an adjoint needs inner products") must hold at every
-check level, so raise them in the core, not as validation: on a ``LinOp`` call
-``self._require(capability, name)``, as ``MatrixFreeLinOp._rapply_core`` does.
+Enforce capability requirements in the core so they hold at every check
+level. For example, an adjoint requires inner products. A ``LinOp`` can call
+``self._require(capability, name)`` as ``MatrixFreeLinOp._rapply_core`` does.
 
 Fields
 ------
 
-A class lists the constructor keywords that rebuild it:
+List the constructor keywords needed to recreate the object.
 
 .. code-block:: python
 
    _fields = ("A", "dom", "cod", "ctx")   # "param:attr" when the attribute is named differently
    _dynamic = ("A",)                       # the pytree children; the rest is static aux
 
-From it the bases derive:
+The base classes use this declaration for pytree traversal, conversion and
+equality.
 
-* **pytree** — ``tree_flatten`` returns the ``_dynamic`` fields as children and the
-  rest as ``(field, value)`` pairs; ``tree_unflatten`` calls the constructor with
-  them, keeping the exact class so that a traced rebuild re-runs its invariants;
-* **conversion** — ``convert(new_ctx)`` rebuilds from the fields, replacing ``ctx``,
-  converting every value that has a ``convert`` method (spaces, geometries, other
-  operators, tuples of them) and moving dense arrays with ``new_ctx.asarray``; other
-  values pass through. A class whose ``__new__`` chooses a subclass (``StackedSpace``,
-  ``TreeSpace``, ``ElementwiseJordanSpace``) is rebuilt through that factory, so a
-  real Euclidean space converted to complex becomes the general one;
-* **equality** (operators and functionals) — two objects of the same type and
-  mathematical context are equal when their fields are: arrays by shape and
-  ``allclose`` (NaN matching NaN), user callables by identity, everything else by
-  ``scalar_eq``. ``ctx`` and ``check_level`` are ignored.
+* ``tree_flatten`` returns the ``_dynamic`` fields as children and the remaining
+  fields as ``(field, value)`` pairs. ``tree_unflatten`` calls the original
+  class's constructor, so rebuilding a traced object also runs its invariants.
+* ``convert(new_ctx)`` replaces ``ctx``, recursively converts fields that expose
+  ``convert`` (including spaces, geometries, operators and tuples of these),
+  and moves dense arrays with ``new_ctx.asarray``. Other values pass through.
+  Classes whose ``__new__`` selects a subtype rebuild through that factory.
+  This applies to ``StackedSpace``, ``TreeSpace`` and ``ElementwiseJordanSpace``,
+  so a real Euclidean space can become the general space on conversion to complex.
+* Operators and functionals compare mathematical context, type and fields.
+  Arrays must have the same shape and compare equal under ``allclose`` with zero
+  tolerance and matching NaNs. Callables compare by identity. Other fields use
+  ``scalar_eq``. The field comparison skips ``ctx`` and ``check_level``.
 
-A ``PyTreeNode`` with no ``_fields`` and no ``tree_flatten`` refuses construction
-(this keeps ``Functional`` and ``QuadraticForm`` abstract).
+A ``PyTreeNode`` must declare ``_fields`` or implement ``tree_flatten`` to allow
+construction. This keeps ``Functional`` and ``QuadraticForm`` abstract.
 
 When to write the hooks yourself
 --------------------------------
 
-Override ``tree_flatten``/``tree_unflatten``, ``_convert`` or ``__eq__`` only when
-the fields cannot express the object:
+Supply your own ``tree_flatten`` and ``tree_unflatten``, ``_convert`` or ``__eq__``
+when reconstruction from fields loses information.
 
-* **derived or cached state** — precomputed matrices, factorizations, a chosen
-  computation mode. Keep it out of ``_fields`` and rebuild it in ``__init__``, so a
-  traced rebuild cannot resurrect a stale cache.
-* **arrays that need more than** ``asarray`` — ``SparseLinOp`` converts its matrix
-  with ``assparse`` and a dtype cast.
-* **a structure that is not a constructor argument** — ``BlockMatrixLinOp`` and
-  ``BlockDiagonalLinOp`` flatten their blocks and keep the tree definitions as aux.
+* Recompute caches, factorizations and execution modes in ``__init__``.
+  Keeping derived values outside ``_fields`` prevents traced reconstruction
+  from restoring stale state.
+* Some arrays need conversion beyond ``asarray``. ``SparseLinOp`` converts its
+  matrix with ``assparse`` and a dtype cast.
+* ``BlockMatrixLinOp`` and ``BlockDiagonalLinOp`` flatten the blocks and store
+  the tree definitions as auxiliary data because the tree description is not
+  a constructor argument.
 
 Custom space, checks and geometry
 ---------------------------------
 
-A space is the minimum a value must satisfy, so custom validation lives in the
-space as ``SpaceCheck`` objects; the geometry is a separate ``InnerProduct``.
+Put membership conditions in the space as ``SpaceCheck`` objects. Define its
+geometry separately with ``InnerProduct``.
 
 * **A check** subclasses the frozen dataclass ``sc.SpaceCheck``: ``is_valid(space, x)``
   returns a bool, ``error_message(space, x)`` the diagnostic, and the class attribute
@@ -120,8 +120,7 @@ space as ``SpaceCheck`` objects; the geometry is a separate ``InnerProduct``.
   geometries), ``convert`` when it stores arrays, and optionally
   ``validate_for(space)``. See :doc:`geometry`.
 
-The example below is the subspace of zero-mean vectors in R^3 with a weighted
-inner product.
+These zero-mean vectors in R^3 form a subspace with a weighted inner product.
 
 .. code-block:: python
 
@@ -181,7 +180,7 @@ inner product.
                raise ValueError("weights must have the space's shape")
 
        def __eq__(self, other):             # spaces compare their geometries
-           return isinstance(other, Weighted) and np.allclose(self.w, other.w)
+           return isinstance(other, Weighted) and np.array_equal(self.w, other.w)
 
        __hash__ = None
 
@@ -210,9 +209,9 @@ inner product.
    assert Z == ZeroMeanSpace((3,), ctx, geometry=Weighted(w))
    assert Z != ZeroMeanSpace((3,), ctx, geometry=Weighted(w), atol=1e-6)
 
-The check runs at ``"standard"`` and above, after ``DenseCoordinateSpace``'s
-backend, shape, field and dtype checks. ``SquaredL2NormFunctional(Z).grad`` and
-``DenseLinOp`` adjoints on ``Z`` use ``Weighted`` without further code.
+From ``"standard"`` upward, ``DenseCoordinateSpace`` checks the backend, shape,
+field and dtype before testing the zero-mean condition. ``SquaredL2NormFunctional(Z).grad``
+and ``DenseLinOp`` adjoints on ``Z`` both use ``Weighted``.
 
 Example: operator and functional
 --------------------------------
@@ -265,9 +264,10 @@ Example: operator and functional
    A == ScalarLinOp(2.0, X)                    # True: equal fields
    A.convert(sc.Context(sc.JaxOps(), dtype=np.float32))   # rebuilt from the fields
 
-Both classes work under ``jax.jit`` as pytrees without further code.
+``jax.jit`` accepts both classes as pytrees with these declarations.
 
-A new array library is a backend, not a space: see *Adding a backend* in
-:doc:`backend_conformance`.
+For an extension that introduces an array library, follow *Adding a backend*
+in :doc:`backend_conformance`.
 
-Related: :doc:`context_dtype_conversion`, :doc:`checking_policy`, :doc:`performance_and_jit`.
+For context conversion, validation levels and tracing, see
+:doc:`context_dtype_conversion`, :doc:`checking_policy` and :doc:`performance_and_jit`.

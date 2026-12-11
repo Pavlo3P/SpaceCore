@@ -56,6 +56,7 @@ class TestApplyRapply:
 # Complex diagonal — conjugate adjoint and hermitian predicate
 # ===========================================================================
 class TestComplexHermitian:
+    @pytest.mark.covers("DiagonalLinOp.is_hermitian")
     def test_complex_adjoint_identity_and_hermitian_predicate(self, numpy_complex_ctx):
         ctx = numpy_complex_ctx
         space = sc.DenseCoordinateSpace((2,), ctx)

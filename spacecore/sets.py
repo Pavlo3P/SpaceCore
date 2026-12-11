@@ -23,7 +23,7 @@ class Set(ContextBound, PyTreeNode):
 
     Notes
     -----
-    A custom set implements ``project``, and optionally ``contains``. An
+    A custom set implements ``_project_core`` and optionally ``_contains_core``. An
     indicator's conjugate-prox contract additionally requires convexity;
     custom sets must explicitly declare ``is_convex = True`` to assert it.
     """
@@ -35,12 +35,20 @@ class Set(ContextBound, PyTreeNode):
             ambient.ctx, ambient, check_level=check_level,
         )
 
+    @checked_method(in_space="ambient")
     def contains(self, x: Any) -> Any:
         """Return a backend Boolean, or None when membership is unavailable."""
+        return self._contains_core(x)
+
+    def _contains_core(self, x: Any) -> Any:
         return None
 
+    @checked_method(in_space="ambient", out_space="ambient")
     def project(self, x: Any) -> Any:
         """Return a nearest element in the ambient metric, if implemented."""
+        return self._project_core(x)
+
+    def _project_core(self, x: Any) -> Any:
         raise CapabilityError(f"{type(self).__name__} does not implement metric projection.")
 
 
@@ -69,12 +77,10 @@ class NonnegativeOrthant(Set):
             )
         super().__init__(ambient, check_level=check_level)
 
-    @checked_method(in_space="ambient")
-    def contains(self, x: Any) -> Any:
+    def _contains_core(self, x: Any) -> Any:
         """Return whether every coordinate is nonnegative."""
         return self.ops.xp.all(x >= 0)
 
-    @checked_method(in_space="ambient", out_space="ambient")
-    def project(self, x: Any) -> Any:
+    def _project_core(self, x: Any) -> Any:
         """Return the metric projection, coordinatewise ``max(x, 0)``."""
         return self.ops.maximum(x, self.ops.zeros_like(x))

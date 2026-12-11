@@ -50,7 +50,7 @@ class RealScalarCheck(SpaceCheck):
 
 class RealField(InnerProductSpace):
     """
-    Real scalars, represented in a real floating dtype, with no coordinate or batching capability.
+    Real scalars represented in a real floating dtype. A batch stores one scalar per entry.
 
     Its context records the representation of values, independently of the
     storage dtype of a vector space they are computed on.

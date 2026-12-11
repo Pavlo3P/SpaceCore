@@ -8,6 +8,7 @@ elementwise reduction, and the direct-sum (stacked) semantics.
 from __future__ import annotations
 
 import numpy as np
+import optree
 import pytest
 
 import spacecore as sc
@@ -26,6 +27,7 @@ def _numpy_ctx(dtype=np.float64):
 # Registry-wide invariants (every Jordan family)
 # ===========================================================================
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.trace")
 def test_trace_matches_spectrum_sum(case):
     space = case.obj
     x = case.reference["x"]
@@ -43,6 +45,7 @@ def test_trace_matches_spectrum_sum(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.determinant")
 def test_determinant_matches_spectrum_prod(case):
     space = case.obj
     x = case.reference["x"]
@@ -65,6 +68,7 @@ def test_determinant_matches_spectrum_prod(case):
 
 
 @pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.unit")
 def test_unit_is_jordan_identity(case):
     space = case.obj
     x = case.reference["x"]
@@ -183,3 +187,11 @@ def test_stacked_trace_determinant_preserve_batch_axis():
         rtol=1e-6,
         atol=1e-8,
     )
+
+
+@pytest.mark.parametrize("case", case_params(CASES))
+@pytest.mark.covers("JordanAlgebraSpace.spectral_apply")
+def test_spectral_square_matches_matrix_or_coordinate_product(case):
+    space, x = case.obj, case.reference["x"]
+    expected = x @ x if isinstance(space, sc.HermitianSpace) else optree.tree_map(np.square, x)
+    assert_allclose(space, space.spectral_apply(x, np.square), expected)

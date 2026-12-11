@@ -151,6 +151,7 @@ class TestInputOutputValidation:
         with pytest.raises(ValueError, match="invalid member"):
             demo.apply("bad")
 
+    @pytest.mark.covers("checked_method")
     def test_invalid_output_raises_when_enabled(self):
         demo = _CheckedDemo()
         demo.apply_result = "bad"

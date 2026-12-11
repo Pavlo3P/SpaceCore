@@ -1,16 +1,15 @@
 Context, dtype and conversion
 =============================
 
-A ``Context`` is a frozen pair ``(ops, dtype)``: the backend operations and the
-dtype of the arrays it creates. Arrays, devices, autograd state and
-``check_level`` are not part of it; the check level belongs to each object
-(:doc:`checking_policy`).
+A ``Context`` stores a frozen pair ``(ops, dtype)`` that determines how to
+create arrays. The context holds no arrays, device placement or autograd state.
+Each object owns its ``check_level``. See :doc:`checking_policy`.
 
 Normalization
 -------------
 
-``sc.normalize_context(ctx, dtype=None)`` turns any context specification into
-a ``Context``:
+``sc.normalize_context(ctx, dtype=None)`` accepts a context specification
+and returns a ``Context``.
 
 ====================================  ======================================================
 ``ctx``                               result
@@ -20,17 +19,18 @@ a backend name or ``BackendFamily``   a new context for that backend with ``dtyp
 ``None``                              the active default context
 ====================================  ======================================================
 
-``dtype`` is ignored, with a warning, for a ``Context`` or ``None``.
+When given a ``Context`` or ``None``, normalization issues a warning if a
+``dtype`` was supplied and ignores that argument.
 
-A constructor with several context-bearing inputs uses an explicit ``ctx=`` when
-given. Otherwise the inputs must share one backend family (else ``ValueError``)
-and their dtypes are promoted by that backend's ``result_type``.
+A constructor uses an explicit ``ctx=`` first. Otherwise all inputs with a
+context must belong to the same backend family. Mixed families raise
+``ValueError``. The backend's ``result_type`` promotes the input dtypes.
 
 Process-wide defaults
 ---------------------
 
-**Set the backend, dtype and check levels once; objects built without them use
-the defaults.** An explicit ``ctx`` or ``check_level`` argument always wins.
+Set the default backend, dtype and check levels once for objects that omit
+them. An explicit ``ctx`` or ``check_level`` takes precedence.
 
 =============================================  =========================================  ====================================
 Default                                        Set for the process                        Set inside a ``with`` block
@@ -40,66 +40,66 @@ check level of new objects                     ``set_check_level(level)``       
 check cap while tracing (``"none"``)           ``set_traced_check_level(level)``          —
 =============================================  =========================================  ====================================
 
-* Read them back with ``get_context()``, ``get_check_level()``,
+* Read the active defaults with ``get_context()``, ``get_check_level()`` and
   ``get_traced_check_level()``.
-* ``use_*`` overrides are scoped to the current thread or async task;
-  ``set_*`` is visible to every thread, but a ``use_*`` block in progress keeps
-  winning until it exits.
-* Defaults are read at construction: changing them does not modify existing
-  objects. Move an existing object with ``convert``.
-* ``None`` restores the built-in default for both check-level setters
-  (``"standard"`` and ``"none"``). ``set_context(None)`` keeps the current
-  context; restore the built-in one with ``set_context("numpy", dtype="float64")``.
+* A ``use_*`` override applies to the current thread or async task.
+  A ``set_*`` change is visible to every thread, but an active ``use_*``
+  block keeps its override until it exits.
+* Constructors read these defaults once. To move an existing object, call ``convert``.
+* Pass ``None`` to either check-level setter to restore its built-in default
+  (``"standard"`` or ``"none"``). ``set_context(None)`` keeps the current
+  context. Restore the built-in context with ``set_context("numpy", dtype="float64")``.
 
 Dtype and scalar field
 ----------------------
 
-The dtype is the representation; ``space.field`` (``"real"`` or ``"complex"``)
-is derived from it and has no separate override.
+The storage dtype determines ``space.field``, either ``"real"`` or
+``"complex"``. The field has no independent override.
 
-* ``ctx.asarray`` and ``ctx.assparse`` always produce ``ctx.dtype``.
-* ``float32``/``float64`` give a real space, ``complex64``/``complex128`` a
-  complex one.
-* ``FieldCheck`` tests real/complex compatibility; ``DTypeCheck`` requires the
-  exact dtype, precision included. Real data passes the field check of a complex
-  space and fails its dtype check.
-* Conversion never narrows complex to real: converting a complex array to a real
-  dtype raises ``TypeError`` even when every imaginary part is zero. Pass
-  ``x.real`` to discard it.
-* ``WeightedInnerProduct`` weights must be real, finite and positive, also in a
-  complex space (``ValueError``, checked from ``standard``).
-* ``EuclideanElementwiseJordanSpace`` requires a real field (``ValueError``); use
-  ``ElementwiseJordanSpace`` for complex data.
+* ``ctx.asarray`` and ``ctx.assparse`` construct arrays with ``ctx.dtype``.
+* ``float32`` and ``float64`` give real entries. ``complex64`` and
+  ``complex128`` give complex entries.
+* ``FieldCheck`` checks real or complex compatibility. ``DTypeCheck`` checks
+  the exact dtype, including precision. Real data in a complex space passes
+  the field check and fails the dtype check.
+* Converting a complex array to a real dtype raises ``TypeError`` even if
+  every imaginary part is zero. Pass ``x.real`` to discard the imaginary part.
+* ``WeightedInnerProduct`` requires finite, positive, real-valued weights,
+  including on a complex space. From ``standard`` upwards, invalid weights
+  raise ``ValueError``.
+* ``EuclideanElementwiseJordanSpace`` requires a real field and raises
+  ``ValueError`` otherwise. Use ``ElementwiseJordanSpace`` for complex data.
 
-Membership failures raise ``SpaceValidationError``, a subclass of both
+A membership check raises ``SpaceValidationError``, which inherits from both
 ``TypeError`` and ``ValueError``.
 
 Where conversion happens
 ------------------------
 
-SpaceCore converts arrays only in constructors and on request; operations such
-as ``space.add`` or ``A.apply`` never convert their arguments. The object's check
-level decides how much of an argument is validated; under ``"none"`` it is
-forwarded unchanged and a backend error may surface later.
+Constructors and explicit conversions can change array representation.
+``space.add`` and ``A.apply`` take their arguments as supplied. The object's
+check level determines which properties they validate. At ``"none"`` a
+backend error may surface later.
 
-* ``ctx.asarray(x)``, ``ctx.assparse(x)``: a dense or sparse array in ``ctx``.
-* ``obj.convert(new_ctx)``: the object rebuilt in ``new_ctx``. It returns ``obj``
-  when the context is unchanged and keeps ``obj.check_level``.
+* ``ctx.asarray(x)`` builds a dense array in ``ctx``. ``ctx.assparse(x)``
+  builds a sparse one.
+* ``obj.convert(new_ctx)`` rebuilds the object in ``new_ctx`` and preserves
+  ``obj.check_level``. When the context already matches, it returns ``obj``.
 
-How ``convert`` rebuilds an object:
+The steps in ``convert`` depend on the object's declared fields.
 
-* By default from its declared ``_fields`` (:doc:`extending`): ``ctx`` is
-  replaced, fields with a ``convert`` method (spaces, operators, geometries such
-  as ``WeightedInnerProduct``) convert recursively, dense arrays go through
-  ``new_ctx.asarray``. A class with other needs overrides ``_convert``, as sparse
-  operators do with ``assparse``.
-* ``MatrixFreeLinOp`` keeps its callables and converts only its spaces and
-  context, so the callables must already run on the target backend.
+* For the default implementation, declare ``_fields`` as described in
+  :doc:`extending`. It replaces ``ctx``, calls ``convert`` recursively
+  on spaces, operators and geometries such as ``WeightedInnerProduct``, and
+  sends dense arrays through ``new_ctx.asarray``. Override ``_convert`` for
+  other storage types. Sparse operators use ``assparse``.
+* A ``MatrixFreeLinOp`` converts its spaces and context and keeps the
+  callables. Those callables must already work on the target backend.
 
-Conversion fails when the target backend lacks a needed sparse format or dtype,
-when user callables cannot run on the target arrays, or when the converted data
-fails validation. JAX follows ``jax_enable_x64``; Torch tensors are never moved
-across devices.
+Conversion fails if the target lacks a required sparse format or dtype, if
+a callable cannot operate on the target arrays or if the new data fails
+validation. JAX follows ``jax_enable_x64``. Torch tensors stay on the
+same device.
 
 Example
 -------
@@ -120,7 +120,8 @@ Example
    except ValueError as exc:
        print(exc)
 
-Expected output:
+The example prints the converted dtype check, the preserved check level and
+the error from constructing the complex Euclidean Jordan space.
 
 .. code-block:: text
 

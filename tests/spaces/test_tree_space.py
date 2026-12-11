@@ -89,6 +89,7 @@ def _nested_value(ctx):
 # Construction and validation
 # ===========================================================================
 class TestConstruction:
+    @pytest.mark.covers("TreeSpace.from_leaf_spaces")
     def test_from_leaf_spaces_tuple_style(self, numpy_ctx):
         leaves = (
             sc.DenseCoordinateSpace((2,), numpy_ctx),
@@ -100,6 +101,7 @@ class TestConstruction:
         assert tree.arity == 2
         assert len(tree.leaf_spaces) == 2
 
+    @pytest.mark.covers("TreeSpace.from_template")
     def test_from_template_named_tuple(self, numpy_ctx):
         template = _State(0, 0)
         leaves = (
@@ -175,6 +177,7 @@ class TestTreeElement:
         rebuilt = element.value
         np.testing.assert_allclose(rebuilt["bias"], value["bias"])
 
+    @pytest.mark.covers("TreeSpace.element", "TreeElement")
     def test_element_leaves_match_flatten_tree(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
         value = _nested_value(numpy_ctx)
@@ -191,6 +194,7 @@ class TestTreeElement:
 # zero / zeros / ones / add / scale (leafwise)
 # ===========================================================================
 class TestLeafwiseOperations:
+    @pytest.mark.covers("TreeSpace.zero")
     def test_zero_returns_leafwise_zeros(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
         zero = tree.zero()
@@ -259,6 +263,7 @@ class TestBatched:
 # check_member — reports leaf path
 # ===========================================================================
 class TestCheck:
+    @pytest.mark.covers("TreeSpace.check")
     def test_check_reports_leaf_path(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
         leaves = list(tree.element(_nested_value(numpy_ctx)).leaves)
@@ -468,6 +473,7 @@ class TestJaxPytree:
         assert rebuilt == tree
         assert rebuilt.treedef == tree.treedef
 
+    @pytest.mark.covers("TreeElement.tree_flatten", "TreeElement.tree_unflatten")
     def test_tree_element_round_trip(self):
         import jax
         ctx = sc.Context(sc.JaxOps(), dtype=jax_real_dtype())
@@ -490,3 +496,15 @@ class TestJaxPytree:
         flat, treedef = jax.tree_util.tree_flatten(tree)
         rebuilt = jax.tree_util.tree_unflatten(treedef, flat)
         assert rebuilt == tree
+
+
+@pytest.mark.regression("nested-tree-round-trip")
+@pytest.mark.covers("TreeSpace.flatten_tree", "TreeSpace.unflatten_tree")
+def test_nested_dictionary_is_one_declared_component(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    inner = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    outer = sc.TreeSpace.from_leaf_spaces([inner])
+    component = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
+    expected = (component,)
+    np.testing.assert_equal(outer.unflatten_tree((component,)), expected)
+    np.testing.assert_equal(outer.flatten_tree(expected), (component,))

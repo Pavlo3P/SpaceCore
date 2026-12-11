@@ -1,7 +1,7 @@
 API reference
 =============
 
-Look up classes and functions by topic.
+Choose a topic to find its classes and functions.
 
 .. toctree::
    :maxdepth: 1

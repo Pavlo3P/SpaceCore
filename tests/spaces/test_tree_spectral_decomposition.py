@@ -23,6 +23,7 @@ from tests._helpers import has_jax, jax_real_dtype, to_numpy
 # Construction and access
 # ===========================================================================
 class TestConstruction:
+    @pytest.mark.covers("TreeSpectralDecomposition")
     def test_constructed_from_eigvals_and_frames(self, numpy_ctx):
         eigvals = (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0]))
         frames = (None, None)
@@ -66,6 +67,7 @@ class TestProducedByTreeSpace:
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
 class TestJaxPytree:
+    @pytest.mark.covers("TreeSpectralDecomposition.tree_flatten", "TreeSpectralDecomposition.tree_unflatten")
     def test_round_trip(self):
         import jax
         ctx = sc.Context(sc.JaxOps(), dtype=jax_real_dtype())
@@ -122,6 +124,8 @@ class TestStructuredSpectrum:
 
 
 class TestTreedefShapedDecomposition:
+    @pytest.mark.covers("TreeSpectralDecomposition.to_tree")
+    @pytest.mark.covers("TreeSpace.treedef")
     def test_decomposition_carries_treedef_and_to_tree(self, numpy_ctx):
         space, x = _flat_jordan_tree(numpy_ctx)
         decomp = space.spectral_decompose(x)
@@ -221,3 +225,72 @@ class TestStructuredSpectrumEdges:
         assert decomp.treedef == space.treedef
         rebuilt = space.from_spectrum(decomp)
         np.testing.assert_allclose(to_numpy(space.flatten(rebuilt)), to_numpy(space.flatten(x)))
+
+
+@pytest.mark.covers("TreeSpace.ones", "TreeElement.value", "TreeSpectralDecomposition.__eq__",
+                   "TreeSpectralDecomposition.__hash__")
+def test_tree_members_preserve_the_structure_of_their_leaves(numpy_ctx):
+    leaves = (sc.DenseVectorSpace((2,), numpy_ctx), sc.DenseVectorSpace((1,), numpy_ctx))
+    space = sc.TreeSpace.from_template({"a": 0, "b": 0}, leaves, ctx=numpy_ctx)
+    values = space.element(space.ones()).value
+    assert set(values) == {"a", "b"}
+    np.testing.assert_array_equal(values["a"], [1., 1.])
+    np.testing.assert_array_equal(values["b"], [1.])
+    # Immutable spectral payloads are hashable; native array payloads are not.
+    spectral = sc.TreeSpectralDecomposition((1., 2.), (None, None))
+    rebuilt = type(spectral)((1., 2.), (None, None))
+    assert spectral == rebuilt and {spectral: 3}[rebuilt] == 3
+    with pytest.raises(TypeError):
+        hash(sc.TreeSpectralDecomposition((np.array([1., 2.]),), (None,)))
+
+
+@pytest.mark.regression("tree-spectral-array-equality")
+def test_spectral_equality_checks_frames_shapes_and_structure(numpy_ctx):
+    cls = sc.TreeSpectralDecomposition
+    w, frame = numpy_ctx.asarray([1., 2.]), np.eye(2)
+    spec = optree.tree_structure((0,))
+    original = cls((w,), (frame,), spec)
+    equivalent_spec = optree.tree_structure((0,))
+    assert equivalent_spec is not spec
+    assert original == cls((w.copy(),), (frame.copy(),), equivalent_spec)
+    assert original != cls((w + 1,), (frame,), spec)
+    assert original != cls((w,), (frame.T[::-1],), spec)
+    assert original != cls((w[None, :],), (frame,), spec)
+    assert original != cls((w, w), (frame,), spec)
+    assert original != cls((w,), (None,), spec)
+    assert original != cls((w,), (frame,), optree.tree_structure([0]))
+    nested = cls((w,), ({"basis": [frame]},))
+    assert nested == cls((w.copy(),), ({"basis": [frame.copy()]},))
+    assert nested != cls((w,), ({"basis": (frame,)},))
+    with pytest.raises(TypeError):
+        hash(original)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.covers("TreeSpectralDecomposition.__ne__")
+def test_spectral_equal_and_unequal_in_compiled_code(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.float32)
+        compile_ = jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float32)
+        def compile_(f):
+            return torch.compile(f, fullgraph=True)
+
+    same_layout = optree.tree_structure({"a": (0,)})
+
+    def compare(x, y):
+        a = sc.TreeSpectralDecomposition((x,), (None,), same_layout)
+        b = sc.TreeSpectralDecomposition((y,), (None,), same_layout)
+        return a == b, a != b
+
+    f = compile_(compare)
+    x = ctx.asarray([1., 2.])
+    for y, equal in (([1., 2.], True), ([1., -2.], False)):
+        same, different = f(x, ctx.asarray(y))
+        assert bool(same) is equal and bool(different) is not equal
+    if backend == "torch":
+        with pytest.raises(TypeError):
+            hash(sc.TreeSpectralDecomposition((x,), (None,)))

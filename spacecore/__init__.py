@@ -62,6 +62,7 @@ from .linalg import (
     cg,
     expm_multiply,
     lanczos_smallest,
+    lobpcg,
     lsqr,
     power_iteration,
 )
@@ -180,6 +181,7 @@ __all__ = [
     "cg",
     "expm_multiply",
     "lanczos_smallest",
+    "lobpcg",
     "lsqr",
     "power_iteration",
     "BackendCheck",

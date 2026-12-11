@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import math
+from numbers import Number
 from typing import Any, Sequence, Tuple, Callable, Optional, Type, ClassVar, Generic, cast
 
 from ..types._array import DenseT
@@ -59,7 +60,7 @@ class BackendOps(ABC, Generic[DenseT]):
         return isinstance(other, BackendOps) and self.family == other.family
 
     def __hash__(self) -> int:
-        return hash((type(self).__name__, self.family))
+        return hash(self.family)
 
     @property
     @abstractmethod
@@ -111,6 +112,51 @@ class BackendOps(ABC, Generic[DenseT]):
     ) -> DenseT | Tuple[DenseT, DenseT]:
         """Compute a stable log-sum-exp reduction."""
         ...
+
+    # Private helpers that keep backend and trace branches in backend/ (defaults: no tracing).
+    def _matvec(self, M: DenseArray, v: DenseArray) -> DenseT:
+        return M @ v
+
+    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+        """Prepare native sparse products once per operator."""
+        return matrix.__matmul__, adjoint.__matmul__
+
+    def _sparse_transpose(self, A: SparseArray) -> Any:
+        return A.T
+
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        """``value``, whose gradient is the gradient of ``surrogate()`` on autodiff backends."""
+        return value
+
+    def _tree_leaves(self, layout, value, nested):
+        """Return ordered leaves, or None for an incompatible layout."""
+        import optree
+
+        if nested:  # Stop at the outer leaves when a component is itself a tree.
+            return tuple(layout.spec.flatten_up_to(value))
+        leaves, actual = optree.tree_flatten(value, **layout.options)
+        return tuple(leaves) if actual == layout.spec else None
+
+    def _tree_unflatten(self, layout, leaves):
+        return layout.spec.unflatten(leaves)
+
+    def _krylov_tree(self) -> Any:
+        """Return a ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
+        return None
+
+    def _readable(self, value: Any) -> bool:
+        """Python numbers are known during tracing; backend scalars can be read only eagerly."""
+        return isinstance(value, Number) or not self.is_tracing()
+
+    def _concrete_bool(self, condition: Any, default: bool) -> bool:
+        """Read a concrete predicate, using the caller's default for a traced value."""
+        return bool(condition) if self._readable(condition) else default
+
+    def _cache(self, mapping: Any, key: Any, value: Any) -> Any:
+        """Store and return ``value``; skip the store while tracing (torch.compile breaks on it)."""
+        if not self.is_tracing():
+            mapping[key] = value
+        return value
 
     def _copy(self, x: DenseArray) -> DenseT:
         """Return a mutable copy of ``x``.
@@ -347,7 +393,10 @@ class BackendOps(ABC, Generic[DenseT]):
             ``True`` when ``dtype`` represents complex floating values.
         """
         dtype = self.sanitize_dtype(dtype)
-        return getattr(dtype, "kind", None) == "c" or str(dtype).startswith("torch.complex")
+        kind = getattr(dtype, "kind", None)
+        # NumPy-style dtypes answer by kind; only kindless ones (torch) pay for str(dtype),
+        # which costs microseconds and runs on every membership check.
+        return kind == "c" if kind is not None else str(dtype).startswith("torch.complex")
 
     def real_dtype(self, dtype: DType) -> DType:
         """
@@ -583,69 +632,34 @@ class BackendOps(ABC, Generic[DenseT]):
         out_axes: int | Sequence[int | None] | None = 0,
     ) -> Callable:
         """Vectorize ``fn`` over array axes using a Python-loop fallback."""
-
-        # Fallback vmap: loop over the mapped axis in Python and stack the outputs.
-        # in_axes is one axis for all arguments or one per argument.
-        def axis_for_arg(i: int) -> int | Sequence[int | None] | None:
-            if isinstance(in_axes, tuple) or isinstance(in_axes, list):
-                return in_axes[i]
-            return in_axes
-
-        def normalize_axis(axis: int, ndim: int) -> int:
-            return axis + ndim if axis < 0 else axis
-
-        # Batch size of the first mapped leaf; tuples are walked recursively.
-        def tree_size(x: Any, axis: Any) -> int | None:
-            if axis is None:
-                return None
-            if isinstance(x, tuple):
-                axes = axis if isinstance(axis, (tuple, list)) else (axis,) * len(x)
-                for xi, ai in zip(x, axes):
-                    size = tree_size(xi, ai)
-                    if size is not None:
-                        return size
-                return None
-            shape = tuple(getattr(x, "shape", ()))
-            axis = normalize_axis(int(axis), len(shape))
-            return int(cast(Any, shape[axis]))
-
-        # The i-th slice of every mapped leaf.
-        def tree_take(x: Any, axis: Any, i: int) -> Any:
-            if axis is None:
-                return cast(DenseT, x)
-            if isinstance(x, tuple):
-                axes = axis if isinstance(axis, (tuple, list)) else (axis,) * len(x)
-                return tuple(tree_take(xi, ai, i) for xi, ai in zip(x, axes))
-            shape = tuple(getattr(x, "shape", ()))
-            axis = normalize_axis(int(axis), len(shape))
-            index: list[Any] = [slice(None)] * len(shape)
-            index[axis] = i
-            return x[tuple(index)]
-
-        # Stack the per-index outputs along out_axes, recursing into tuples.
-        def tree_stack(xs: Sequence[Any], axis: Any) -> Any:
-            first = xs[0]
-            if isinstance(first, tuple):
-                axes = axis if isinstance(axis, (tuple, list)) else (axis,) * len(first)
-                return tuple(tree_stack(tuple(x[i] for x in xs), ai) for i, ai in enumerate(axes))
-            if axis is None:
-                return first
-            return self.stack(xs, axis=int(axis))
+        import optree
 
         def mapped(*args: Any) -> Any:
-            axes = tuple(axis_for_arg(i) for i in range(len(args)))
-            size = None
-            for arg, axis in zip(args, axes):
-                size = tree_size(arg, axis)
-                if size is not None:
-                    break
-            # No argument is mapped: one plain call.
-            if size is None:
+            leaves, spec = optree.tree_flatten(args, none_is_leaf=True, namespace="spacecore")
+            prefix = tuple(in_axes) if isinstance(in_axes, (tuple, list)) else in_axes
+            axes = optree.broadcast_prefix(prefix, args, none_is_leaf=True, namespace="spacecore")
+            sizes = {leaf.shape[axis] for leaf, axis in zip(leaves, axes) if axis is not None}
+            if not sizes:
                 return fn(*args)
-            outputs = tuple(
-                fn(*(tree_take(arg, axis, i) for arg, axis in zip(args, axes))) for i in range(size)
+            if len(sizes) != 1:
+                raise ValueError("vmap requires the same mapped axis length in every argument.")
+            size = sizes.pop()
+            if size == 0:
+                raise ValueError("Eager vmap cannot infer the output of an empty batch.")
+
+            moved = [leaf if axis in (None, 0) else self.moveaxis(leaf, axis, 0)
+                     for leaf, axis in zip(leaves, axes)]
+
+            def row(i):
+                return spec.unflatten(leaf if axis is None else leaf[i]
+                                      for leaf, axis in zip(moved, axes))
+
+            outputs = [fn(*row(i)) for i in range(size)]
+            output_axes = optree.tree_broadcast_prefix(out_axes, outputs[0], none_is_leaf=True, namespace="spacecore")
+            return optree.tree_map(
+                lambda axis, *values: values[0] if axis is None else self.stack(values, axis=axis),
+                output_axes, *outputs, none_is_leaf=True, namespace="spacecore",
             )
-            return tree_stack(outputs, out_axes)
 
         return mapped
 

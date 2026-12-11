@@ -2,6 +2,10 @@
 import numpy as np
 import pytest
 
+from tests._helpers import to_numpy
+from tests.linalg._helpers import backend_params, make_ctx
+from tests.linalg.test_native_krylov import Pair, PairSpace
+
 from spacecore import Context, NumpyOps, DenseCoordinateSpace
 from spacecore._batching import _batched_inner
 from spacecore import CapabilityError
@@ -10,7 +14,7 @@ from spacecore.linop._algebra import _same_space_for_algebra
 from spacecore.linop._metric import _metric_is_hermitian_by_basis, metric_rapply
 from spacecore.space.base import CoordinateSpace, InnerProduct, InnerProductSpace, VectorSpace
 from spacecore.space._capabilities import (
-    _CAP_BATCH, _NON_DISPATCH_CAPABILITIES, _space_capabilities, probe_element,
+    _CAP_BATCH, _CAP_COORDINATE, _space_capabilities, probe_element,
     registry_key, require,
 )
 
@@ -83,7 +87,7 @@ def test_noncoordinate_algebra_and_metric_adjoint(example):
     assert isinstance(op.domain, VectorSpace)
     assert isinstance(op.domain, InnerProductSpace)
     assert not isinstance(op.domain, CoordinateSpace)
-    for name in ('shape', 'size', 'flatten', 'unflatten', 'stacked'):
+    for name in ('shape', 'size', 'flatten', 'unflatten'):
         assert not hasattr(op.domain, name)
     np.testing.assert_allclose(op.apply(x), matrix @ x)
     np.testing.assert_allclose(op.rapply(y), expected)
@@ -100,31 +104,90 @@ def test_noncoordinate_algebra_and_metric_adjoint(example):
     assert _metric_is_hermitian_by_basis(op.H @ op) is None
 
 
-@pytest.mark.parametrize('method', ['to_dense', 'to_matrix', 'vapply', 'rvapply'])
-@pytest.mark.parametrize('variant', ['original', 'scaled', 'sum', 'composed', 'adjoint', 'zero', 'identity'])
-def test_coordinate_operations_reject_noncoordinate_endpoints(example, method, variant):
+@pytest.fixture(params=['original', 'scaled', 'sum', 'composed', 'adjoint', 'zero', 'identity'])
+def algebra_op(example, request):
     op, _ = example
-    op = {
+    return {
         'original': op, 'scaled': 2 * op, 'sum': op + op,
         'composed': op.H @ op, 'adjoint': op.H,
         'zero': ZeroLinOp(op.domain, op.codomain, check_level=op.check_level),
         'identity': IdentityLinOp(op.domain, check_level=op.check_level),
-    }[variant]
-    args = (np.ones((3, 2)),) if method in ('vapply', 'rvapply') else ()
+    }[request.param]
+
+
+@pytest.mark.parametrize('method', ['to_dense', 'to_matrix'])
+def test_materialization_requires_coordinates(algebra_op, method):
     with pytest.raises(CapabilityError, match='CoordinateSpace'):
-        getattr(op, method)(*args)
+        getattr(algebra_op, method)()
 
 
-@pytest.mark.parametrize('method', ['vapply', 'rvapply'])
-def test_explicit_batch_callbacks_require_coordinates(example, method):
-    op, _ = example
+@pytest.mark.parametrize(('batch', 'single'), [('vapply', 'apply'), ('rvapply', 'rapply')])
+def test_noncoordinate_batch_matches_individual_actions(algebra_op, batch, single):
+    rows = np.array([[1., -2.], [3., 4.], [-1., 0.]])
+    expected = np.stack([getattr(algebra_op, single)(row) for row in rows])
+    np.testing.assert_allclose(getattr(algebra_op, batch)(rows), expected)
+
+
+@pytest.mark.parametrize(('backend', 'dtype'), backend_params())
+def test_native_pair_block_actions(backend, dtype):
+    ctx = make_ctx(backend, dtype, check_level='none')
+    X = PairSpace(ctx)
+
+    def forward(x):
+        u, v = x.tail
+        return Pair(x.head + u, ctx.ops.stack((2 * x.head - v, 3 * u)))
+
+    def adjoint(y):
+        s, t = y.tail
+        return Pair(y.head + s, ctx.ops.stack((2 * y.head + 3 * t, -s)))
+
+    A = MatrixFreeLinOp(forward, adjoint, X, X, euclidean_adjoint=False)
+
+    def both(rows):
+        return A.vapply(rows), A.rvapply(rows)
+
+    actions = [both]
+    if backend == 'jax':
+        import jax
+        actions.append(jax.jit(both))
+    elif backend == 'torch':
+        import torch
+        torch.compiler.reset()
+        actions.append(torch.compile(both, fullgraph=True))
+
+    rows = Pair(ctx.asarray([1., -2., .5]), ctx.asarray([[1., 2.], [3., 4.], [-1., 0.]]))
+    for action in actions:
+        for n in (3, 0):
+            block = Pair(rows.head[:n], rows.tail[:n])
+            for result, single in zip(action(block), (A.apply, A.rapply)):
+                assert isinstance(result, Pair)
+                expected = [single(Pair(block.head[i], block.tail[i])) for i in range(n)]
+                np.testing.assert_allclose(to_numpy(result.head), [to_numpy(y.head) for y in expected])
+                np.testing.assert_allclose(to_numpy(result.tail),
+                                           np.array([to_numpy(y.tail) for y in expected]).reshape(n, 2))
+
+
+def test_explicit_batch_callbacks_on_noncoordinate_spaces(example):
+    op, matrix = example
+    adjoint = matrix.T * op.codomain.geometry.weights / op.domain.geometry.weights[:, None]
+    calls = []
+
+    def forward(rows):
+        calls.append('forward')
+        return rows @ matrix.T
+
+    def reverse(rows):
+        calls.append('reverse')
+        return rows @ adjoint.T
+
     batch_op = MatrixFreeLinOp(
         op.apply, op.rapply, op.domain, op.codomain,
-        vapply=lambda xs: xs, rvapply=lambda ys: ys, euclidean_adjoint=False,
-        check_level=op.check_level,
+        vapply=forward, rvapply=reverse, euclidean_adjoint=False, check_level=op.check_level,
     )
-    with pytest.raises(CapabilityError, match='CoordinateSpace'):
-        getattr(batch_op, method)(np.ones((3, 2)))
+    rows = np.array([[1., -2.], [3., 4.], [-1., 0.]])
+    np.testing.assert_allclose(batch_op.vapply(rows), np.stack([op.apply(row) for row in rows]))
+    np.testing.assert_allclose(batch_op.rvapply(rows), np.stack([op.rapply(row) for row in rows]))
+    assert calls == ['forward', 'reverse']
 
 
 @pytest.mark.parametrize('missing_endpoint', ['domain', 'codomain'])
@@ -132,11 +195,13 @@ def test_plain_vector_space_forward_works_but_adjoint_requires_inner(missing_end
     ctx = Context(NumpyOps(), dtype=np.float64)
     plain, metric = ArraySpace(ctx), MetricArraySpace(ctx)
     dom, cod = (plain, metric) if missing_endpoint == 'domain' else (metric, plain)
-    op = MatrixFreeLinOp(lambda x: 2 * x, lambda y: 2 * y, dom, cod)
+    op = MatrixFreeLinOp(lambda x: 2 * x, lambda y: 2 * y, dom, cod, rvapply=lambda ys: 2 * ys)
     x = np.array([1., 2.])
     np.testing.assert_array_equal(op.apply(x), 2 * x)
     with pytest.raises(CapabilityError, match='InnerProductSpace'):
         op.rapply(x)
+    with pytest.raises(CapabilityError, match='InnerProductSpace'):
+        op.rvapply(np.stack([x, x]))
     with pytest.raises(CapabilityError, match='InnerProductSpace'):
         metric_rapply(dom, cod, lambda y: y, x)
 
@@ -144,7 +209,8 @@ def test_plain_vector_space_forward_works_but_adjoint_requires_inner(missing_end
 def test_require_names_space_capability_and_operation():
     space = ArraySpace(Context(NumpyOps(), dtype=np.float64))
     with pytest.raises(CapabilityError, match='probe.*CoordinateSpace.*ArraySpace'):
-        require(space, _CAP_BATCH, 'probe')
+        require(space, _CAP_COORDINATE, 'probe')
+    require(space, _CAP_BATCH, 'vapply')
     require(space, VectorSpace, 'add')
     with pytest.raises(CapabilityError, match='CoordinateSpace'):
         _batched_inner(space, np.ones((2, 2)), np.ones((2, 2)))
@@ -201,8 +267,7 @@ def test_registry_key_strips_non_dispatch_capabilities():
     caps = _space_capabilities(leaf)
 
     assert CoordinateSpace in caps
-    assert CoordinateSpace not in registry_key(caps)
-    assert registry_key(caps) == caps - _NON_DISPATCH_CAPABILITIES
+    assert registry_key(caps) == registry_key(caps - {CoordinateSpace})
     # Dispatch still reaches the inner-product specialization rather than the base.
     assert isinstance(leaf.stacked(3), InnerProductSpace)
 

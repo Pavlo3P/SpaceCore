@@ -26,6 +26,7 @@ def ops():
 # ---------------------------------------------------------------------------
 # Family and capability flags
 # ---------------------------------------------------------------------------
+@pytest.mark.covers("NumpyOps")
 def test_numpy_ops_family_string(ops):
     assert ops.family == "numpy"
 
@@ -189,3 +190,24 @@ def test_numpy_ops_constants_are_cached(ops):
 def test_numpy_ops_astype_none_is_identity(ops):
     x = ops.asarray([1.0, 2.0])
     assert ops.astype(x, None) is x
+
+
+@pytest.mark.regression("numpy-vmap-containers")
+@pytest.mark.covers("NumpyOps.vmap")
+def test_vmap_validates_all_mapped_axes_and_preserves_nested_containers(ops):
+    values = {"x": [np.arange(6.).reshape(3, 2)], "y": np.arange(3.)}
+    run = ops.vmap(lambda t: {"sum": [t["x"][0] + t["y"]]})
+    np.testing.assert_array_equal(run(values)["sum"][0], values["x"][0] + values["y"][:, None])
+    with pytest.raises(ValueError, match="same mapped axis length"):
+        run({**values, "y": np.arange(4.)})
+
+
+@pytest.mark.regression("backend-equality-hash")
+@pytest.mark.covers("NumpyOps.__eq__", "NumpyOps.__hash__")
+def test_equal_backend_providers_have_equal_hashes(ops):
+    class Derived(type(ops)):
+        pass
+
+    other = Derived()
+    assert other == ops
+    assert {ops: 1}[other] == 1

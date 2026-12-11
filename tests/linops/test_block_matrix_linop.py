@@ -153,3 +153,109 @@ class TestValidation:
         other_space = sc.DenseCoordinateSpace((1,), numpy_ctx, check_level="cheap")
         with pytest.raises(ValueError, match="check policy"):
             sc.BlockMatrixLinOp(((rows[0][0], sc.IdentityLinOp(other_space)),))
+
+
+@pytest.mark.regression("block-tree-endpoints")
+@pytest.mark.covers(
+    "BlockMatrixLinOp.stack",
+    "BlockMatrixLinOp.apply",
+    "BlockMatrixLinOp.vapply",
+    "BlockMatrixLinOp.H",
+)
+def test_blocks_act_on_tree_valued_arguments(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
+    identity = sc.IdentityLinOp(T)
+    A = sc.BlockMatrixLinOp.stack((identity, 2 * identity))
+    x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
+    xs = {key: np.stack([v, -v]) for key, v in x.items()}
+    for arg, forward, adjoint in [(x, A.apply, A.H.apply), (xs, A.vapply, A.H.vapply)]:
+        y = forward(arg)
+        normal = adjoint(y)
+        for key in x:
+            np.testing.assert_allclose(y[0][key], arg[key])
+            np.testing.assert_allclose(y[1][key], 2 * arg[key])
+            np.testing.assert_allclose(normal[key], 5 * arg[key])
+    zero = (0 * identity).vapply(xs)
+    assert zero.keys() == xs.keys()
+    for key in xs:
+        np.testing.assert_array_equal(zero[key], np.zeros_like(xs[key]))
+
+
+@pytest.mark.covers("TreeLinOp.from_operators", "BlockDiagonalLinOp.from_operators", "BlockMatrixLinOp.from_operators",
+                   "TreeLinOp.to_dense", "TreeLinOp.to_matrix", "BlockDiagonalLinOp.to_dense",
+                   "BlockDiagonalLinOp.to_matrix", "BlockMatrixLinOp.to_dense", "BlockMatrixLinOp.to_matrix",
+                   "TreeLinOp.is_hermitian", "BlockMatrixLinOp.is_hermitian", "BlockDiagonalLinOp.is_hermitian")
+def test_block_factories_and_materializations_against_independent_blocks(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    one = sc.IdentityLinOp(X)
+    diag = sc.DiagonalLinOp(numpy_ctx.asarray([2., 3.]), X)
+    matrix = np.diag([2., 3.])
+    diagonal = sc.BlockDiagonalLinOp.from_operators((one, diag))
+    row = sc.BlockMatrixLinOp.from_operators((one, diag))
+    square = sc.BlockMatrixLinOp(((one, diag), (diag.H, one)))
+    identity = np.eye(2)
+    for op, expected in (
+        (diagonal, np.diag([1., 1., 2., 3.])), (row, np.hstack((identity, matrix))),
+        (square, np.block([[identity, matrix], [matrix, identity]])),
+    ):
+        np.testing.assert_allclose(op.to_matrix(), expected)
+        np.testing.assert_allclose(op.to_dense().reshape(expected.shape), expected)
+    assert diagonal.is_hermitian() in (True, None)
+    assert row.is_hermitian() is None and square.is_hermitian() is True
+
+
+@pytest.mark.regression("stacked-bound-tree-block")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.parametrize("diagonal", [True, False], ids=["diagonal", "matrix"])
+def test_bound_rectangular_batch_belongs_to_target_stack(backend, diagonal):
+    if backend == "numpy":
+        ctx, compile_ = sc.Context(sc.NumpyOps(), np.float64), None
+    else:
+        from tests.test_compile import _backend
+        ctx, compile_ = _backend(backend)
+
+    with sc.use_check_level("none"):
+        blocks = _blocks(ctx, weighted=True)
+        A = (sc.BlockDiagonalLinOp((blocks[0][0], blocks[1][1]))
+             if diagonal else sc.BlockMatrixLinOp(blocks))
+        source, target = A.domain.stacked(3), A.codomain.stacked(3)
+
+    def sample(space):
+        return tuple(ctx.asarray(np.arange(3 * leaf.size).reshape((3,) + leaf.shape) + 1)
+                     for leaf in space.leaf_spaces)
+
+    xs, ys = sample(A.domain), sample(A.codomain)
+    def apply_blocks(x, y):
+        return A.vapply(x), A.rvapply(y)
+
+    def row_images(fn, block):
+        return [fn(tuple(leaf[i] for leaf in block)) for i in range(3)]
+
+    forward, adjoint = row_images(A.apply, xs), row_images(A.rapply, ys)
+    for run in (apply_blocks,) if compile_ is None else (apply_blocks, compile_(apply_blocks)):
+        x_image, y_image = run(source.element(xs), target.element(ys))
+        for result, owner, reference in ((x_image, target, forward), (y_image, source, adjoint)):
+            assert isinstance(result, sc.TreeElement) and result.space == owner
+            for j, leaf in enumerate(result.leaves):
+                np.testing.assert_allclose(to_numpy(leaf), np.stack([to_numpy(row[j]) for row in reference]),
+                                           rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.regression("tree-block-inconsistent-copy-count")
+def test_checked_tree_block_rejects_mismatched_copy_axes(numpy_ctx):
+    with sc.use_check_level("standard"):
+        leaf = sc.DenseCoordinateSpace((2,), numpy_ctx)
+        identity = sc.IdentityLinOp(leaf)
+        A = sc.BlockDiagonalLinOp((identity, identity))
+        stack = A.domain.stacked(3)
+        mixed_stack = sc.TreeSpace.from_leaf_spaces((leaf.stacked(3), leaf.stacked(1)))
+
+    mixed = (np.ones((3, 2)), np.ones((1, 2)))
+    for block in (mixed, mixed_stack.element(mixed), stack.element((mixed[1], mixed[1]))):
+        for action in (A.vapply, A.rvapply):
+            with pytest.raises(sc.SpaceValidationError):
+                action(block)
+
+    valid = (np.ones((3, 2)), np.zeros((3, 2)))
+    stack.check_member(A.vapply(stack.element(valid)))
