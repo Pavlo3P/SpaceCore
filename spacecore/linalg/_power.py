@@ -82,6 +82,11 @@ def power_iteration(
     r"""
     Estimate the dominant eigenpair (largest in absolute value) of a self-adjoint action.
 
+    The caller must ensure that the action is self-adjoint in the domain metric
+    and that inputs are finite under tracing. To select the dominant eigenvalue,
+    its modulus must exceed that of each other distinct eigenvalue and the start
+    must have nonzero projection onto its eigenspace.
+
     Parameters
     ----------
     A : LinOp or QuadraticForm

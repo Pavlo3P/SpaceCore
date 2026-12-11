@@ -31,13 +31,18 @@ def cg(
     Solve :math:`A x = b` by conjugate gradients.
 
     ``A`` must be square (``A.domain == A.codomain``), Hermitian and positive-definite
-    in the domain's inner product. Only ``A.apply`` and that inner product are used.
+    in the domain's inner product. The iteration uses forward actions of ``A``
+    and the optional preconditioner.
+
+    The caller must ensure that ``A`` and any preconditioner are self-adjoint and
+    positive definite in the domain metric, and that inputs are finite under tracing.
+    A successful strict curvature probe checks only its chosen direction.
 
     Parameters
     ----------
     A : LinOp
-        Hermitian positive-definite operator. One that is provably not Hermitian is
-        rejected; definiteness is not checked.
+        Hermitian positive-definite operator. Standard checks reject an operator
+        known to be non-Hermitian. Strict checks also probe one direction.
     b : array-like
         Right-hand side in ``A.codomain``.
     x0 : array-like or None, optional

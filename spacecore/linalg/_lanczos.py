@@ -255,6 +255,10 @@ def lanczos_smallest(
     The eigenvalue returned is the Rayleigh quotient of the Ritz vector, reconstructed
     in ``A.domain``.
 
+    The caller must ensure that ``A`` is self-adjoint in the domain metric and that
+    inputs are finite under tracing. To recover the global smallest eigenvalue,
+    the initial vector must have nonzero projection onto its eigenspace.
+
     Parameters
     ----------
     A : LinOp

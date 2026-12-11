@@ -20,6 +20,9 @@ def expm_multiply(
     r"""
     Compute :math:`\exp(t A) v` by Lanczos projection, without forming ``A``.
 
+    The caller must ensure that ``A`` is self-adjoint in the domain metric, that
+    inputs are finite under tracing, and that the scalar field admits scaling by ``t``.
+
     Parameters
     ----------
     A : LinOp

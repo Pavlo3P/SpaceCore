@@ -27,6 +27,9 @@ def lsqr(
     ``A`` may map between different spaces. Only ``A.apply`` and ``A.H.apply`` are
     used; the normal equations are never formed.
 
+    The caller must ensure that the reverse action is the adjoint in the domain
+    and codomain metrics, and that inputs are finite under tracing.
+
     Parameters
     ----------
     A : LinOp

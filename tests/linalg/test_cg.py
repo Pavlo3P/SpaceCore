@@ -339,3 +339,36 @@ def test_cg_scale_accounts_for_the_initial_residual():
     np.testing.assert_allclose(r.residual_norm, 1e-200)
     r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([0.0]), x0=ctx.asarray([1e-200]), maxiter=2)
     assert bool(r.converged) and r.x[0] == 0.0
+
+
+@pytest.mark.regression("cg-residual-underflow")
+def test_exact_warm_start_with_subnormal_rhs_is_returned_unchanged():
+    ctx = make_ctx("numpy", np.float64)
+    X = sc.DenseCoordinateSpace((1,), ctx)
+    A = sc.DiagonalLinOp(ctx.asarray([1e-310]), X)
+    x0 = ctx.asarray([10.])
+    result = sc.cg(A, A.apply(x0), x0=x0, maxiter=0, tol=0., atol=0.)
+    np.testing.assert_array_equal(result.x, x0)
+    assert bool(result.converged) and result.residual_norm == 0
+
+
+@pytest.mark.regression("cg-residual-underflow")
+def test_small_warm_start_residual_is_measured_independently_of_rhs():
+    ctx = make_ctx("numpy", np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    x0, b = ctx.asarray([1., 0.]), ctx.asarray([1., 1e-200])
+    result = sc.cg(sc.IdentityLinOp(X), b, x0=x0, maxiter=0, tol=0., atol=0.)
+    np.testing.assert_array_equal(result.x, x0)
+    assert not bool(result.converged)
+    np.testing.assert_allclose(result.residual_norm / 1e-200, 1.)
+
+
+@pytest.mark.regression("cg-residual-underflow")
+def test_relative_stopping_does_not_restore_unrepresentable_rhs_norm():
+    ctx = make_ctx("numpy", np.float64)
+    X = sc.DenseCoordinateSpace((4,), ctx)
+    b = ctx.asarray(np.full(4, np.ldexp(1., 1023)))
+    with np.errstate(over="ignore"):
+        result = sc.cg(sc.IdentityLinOp(X), b, maxiter=2, check_every=1, tol=1e-8)
+    np.testing.assert_array_equal(result.x, b)
+    assert bool(result.converged) and result.num_iters == 1
