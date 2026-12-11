@@ -37,7 +37,7 @@ both fused methods to share a native evaluation through either interface.
 Sums, scalar multiples and pullbacks of linear functionals yield
 ``LinearFunctional`` objects. Products of objectives obey the product rule.
 A callable differential needs only the forward action of ``A`` for a pullback,
-:math:`(Df(x)\circ A)[h]=Df(x)[Ah]`. Obtaining a gradient can also require a
+:math:`D(f\circ A)(x)[h]=Df(Ax)[Ah]`. Obtaining a gradient can also require a
 representer and the metric adjoint.
 
 Even on a complex domain, the codomain is ``RealField``. A complex output
@@ -48,8 +48,9 @@ extended-real values.
 
 The domain supplies the real pairing ``real_inner(x, y)``
 :math:`=\operatorname{Re}\langle x,y\rangle_X`. ``InnerProductFunctional``
-evaluates ``real_inner(c, h)``. A ``LinOpQuadraticForm`` evaluates
-``real_inner(x, Qx) / 2``. A matrix-free callable must return a real value.
+evaluates ``real_inner(c, h)``. A ``LinOpQuadraticForm(Q, linear, a)`` evaluates
+``real_inner(x, Q(x)) / 2 + linear(x) + a``. The linear term and constant
+default to zero. A matrix-free callable must return a real value.
 
 Use the differential interface at points where the objective is
 differentiable. Selecting a subgradient at a nonsmooth point does not
@@ -153,8 +154,8 @@ Quadratic functionals
 Norm functionals
 ----------------
 
-The closed-form proximal rules cover these coordinate norms. Their Riesz
-gradients use the domain's metric.
+The squared space norm and the coordinate 1-norm have closed-form proximal
+rules. Other finite coordinate norms expose their metric gradients.
 
 .. autosummary::
    :nosignatures:

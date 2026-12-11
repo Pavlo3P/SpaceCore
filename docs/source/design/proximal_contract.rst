@@ -40,6 +40,8 @@ Conjugate prox
 
 ``f.conjugate_prox(p, step)`` uses the Moreau decomposition in the domain's
 metric. The argument ``p`` represents the dual element through the Riesz map.
+The scaled identity is Beck, *First-Order Methods in Optimization* (2017),
+Theorem 6.45, p. 160, applied to the real Hilbert space of the objective.
 
 .. math::
 
@@ -97,7 +99,8 @@ interface.
            return self.ambient.norm(x) <= 1
 
        def project(self, x):
-           return self.ambient.scale(1 / max(float(self.ambient.norm(x)), 1.0), x)
+           radius = self.ambient.norm(x)
+           return self.ambient.scale(1 / self.ops.maximum(radius, self.ops.ones_like(radius)), x)
 
 
    sc.IndicatorFunctional(UnitBall(X)).prox(x, 0.5)
@@ -121,7 +124,7 @@ Use ``spacecore.mapping.register`` to register
            super().__init__(dom, ctx, check_level=check_level)
 
        def _value_core(self, x):
-           return 0.5 * self.domain.inner(x, x)
+           return 0.5 * self.domain.real_inner(x, x)
 
        def _grad_core(self, x):
            return x

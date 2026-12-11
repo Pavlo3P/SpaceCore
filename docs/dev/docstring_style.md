@@ -98,8 +98,8 @@ array([1., 2.])
 r"""
 Solve :math:`A x = b` on a SpaceCore space.
 
-The operator is a map :math:`A : X \to X` and must be Hermitian positive
-definite with respect to ``A.domain.inner``.
+The caller must ensure that :math:`A : X \to X` is self-adjoint and positive
+definite in the domain inner product.
 
 Parameters
 ----------
@@ -115,8 +115,8 @@ LinalgResult
 
 Notes
 -----
-Residual norms are measured with ``A.domain.norm``. The convergence criterion is
-``residual_norm <= tol`` or the documented relative criterion.
+Residual norms are measured with ``A.domain.norm``. CG stops when
+``residual_norm <= atol + tol * A.domain.norm(b)``.
 
 Examples
 --------
@@ -125,10 +125,10 @@ Examples
 >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
 >>> X = sc.DenseCoordinateSpace((2,), ctx)
 >>> A = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 3.0]]), X, X, ctx)
->>> result = sc.cg(A, ctx.asarray([4.0, 9.0]), tol=1e-12, maxiter=10)
->>> result.converged
+>>> result = sc.cg(A, ctx.asarray([4.0, 9.0]), tol=1e-12, maxiter=10, check_every=1)
+>>> bool(result.converged)
 True
->>> result.num_iters <= 2
+>>> bool(result.num_iters <= 2)
 True
 """
 ```

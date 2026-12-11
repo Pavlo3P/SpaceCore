@@ -147,6 +147,7 @@ class Functional(Mapping, Generic[Domain]):
         are Riesz representers in the same space, not raw coordinate covectors.
         Thus ``prox_(step f*_X)(x) = x - step prox_(f/step)(x/step)``.
         Requires a valid convex prox and a finite, strictly positive step.
+        See Beck, *First-Order Methods in Optimization*, Thm 6.45, p. 160.
         """
         from ._prox import validate_step
 

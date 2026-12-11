@@ -59,8 +59,9 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
 
     The gradient is ``sign(x_i) |x_i|^(p-1) / ||x||_p^(p-1)``, Riesz-corrected; at the
     origin the zero subgradient is returned (Beck, *First-Order Methods in
-    Optimization*, Example 3.3). For ``p = 1``, zero coordinates also use zero
-    subgradient components (Example 3.4); elsewhere differentiate the displayed norm.
+    Optimization*, Example 3.3, pp. 35–36). For real coordinates and ``p = 1``,
+    the componentwise sign with zero at zero is a subgradient (Example 3.42,
+    p. 56). On complex coordinates, sign is the phase and the pairing is real.
 
     Parameters
     ----------
