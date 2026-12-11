@@ -399,10 +399,9 @@ class _ElementStack(VectorSpace):
             self.base.check_member(_copy(x, i))
 
     def zeros(self) -> Any:
-        zero = self.base.zeros()
-        return optree.tree_map(
-            lambda leaf: self.ops.broadcast_to(leaf, (self.count,) + tuple(leaf.shape)), zero, namespace="spacecore"
-        )
+        from ..._batching import _broadcast_space_element
+
+        return _broadcast_space_element(self.base, self.base.zeros(), self.count)
 
     # No copies: eager vmap cannot run an empty batch, and the result is the empty input.
     def _add_core(self, x: Any, y: Any) -> Any:
