@@ -163,6 +163,4 @@ Read the answer
    machine that built these pages; expect some variation between runs.
    Compiled JAX is no slower than the loop written with plain arrays. Every
    backend runs with checks off, so eager NumPy's extra time is Python call
-   overhead. On a CPU, the loop that ``torch.compile`` builds gets slower as
-   PyTorch uses more threads, while the eager loop does not; rerun after
-   ``torch.set_num_threads(1)`` to see the compiled time drop.
+   overhead.
