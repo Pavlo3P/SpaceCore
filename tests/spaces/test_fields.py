@@ -46,8 +46,13 @@ def test_field_laws_geometry_probe_and_missing_coordinates():
     assert isinstance(field, sc.VectorSpace)
     assert isinstance(field, sc.InnerProductSpace)
     assert not isinstance(field, sc.CoordinateSpace)
-    for name in ('shape', 'size', 'flatten', 'stacked'):
+    for name in ('shape', 'size', 'flatten'):
         assert not hasattr(field, name)
+    # Every vector space stacks: n scalars along a leading axis, with the summed inner product.
+    stack = field.stacked(3)
+    v = field.ctx.asarray([1., 2., 3.])
+    stack.check_member(v)
+    np.testing.assert_allclose(stack.inner(v, v), 14.)
     a, b = field.ctx.asarray(2.), field.ctx.asarray(4.)
     np.testing.assert_allclose(field.inner(a, b), a * b)
     assert field.riesz(a) is a

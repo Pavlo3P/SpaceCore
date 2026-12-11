@@ -67,12 +67,8 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     _fields = ("A", "dom", "cod", "ctx")
     _dynamic = ("A",)
 
-    # The transposes are views made per call, not stored: a torch.compile loop body that
-    # captures two stored views of one buffer is rejected as input-to-input aliasing.
-    @property
-    def _A2T(self) -> Any:
-        return self._A2.T
-
+    # A view made per call, not stored: a torch.compile loop body that captures two stored
+    # views of one buffer is rejected as input-to-input aliasing.
     @property
     def _A2H(self) -> Any:
         return self._A2.T.conj() if self._is_complex else self._A2.T
@@ -82,6 +78,10 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         # on A2, because torch.compile lifts an attribute view such as A2.T out of a loop
         # body as a second input aliasing A2, and rejects it.
         return v @ self._A2.conj() if self._is_complex else v @ self._A2
+
+    def _forward_rows(self, v: Any) -> Any:
+        # v @ A2^T, the rows of A applied to rows of v, on A2 itself for the same reason.
+        return (self._A2 @ v.T).T
 
     def _apply_core(self, x: Any) -> Any:
         # Flat or fused: one matvec. Tensor: reshape around it. Else the spaces' flatten/unflatten.
@@ -106,14 +106,14 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     def _vapply_core(self, xs: Any) -> Any:
         # A batch of rows: X A^T on flat coordinates, reshaped to the codomain.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.WEIGHTED_FUSED:
-            return xs.reshape((-1, self._dom_size)) @ self._A2T
+            return self._forward_rows(xs.reshape((-1, self._dom_size)))
         if self._mode is _DenseMode.EUCLIDEAN_TENSOR:
             lead = tuple(xs.shape[: len(xs.shape) - len(self.dom.shape)])
             xs2 = xs.reshape((-1, self._dom_size))
-            ys2 = xs2 @ self._A2T
+            ys2 = self._forward_rows(xs2)
             return ys2.reshape(lead + tuple(self.cod.shape))
         xs_flat = self.domain._flatten_batch_core(xs)
-        ys_flat = xs_flat @ self._A2T
+        ys_flat = self._forward_rows(xs_flat)
         return self.codomain._unflatten_batch_core(ys_flat)
 
     def _rvapply_core(self, ys: Any) -> Any:

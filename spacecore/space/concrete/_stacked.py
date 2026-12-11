@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+import optree
+
 from ..base import (
     CoordinateSpace,
     InnerProductSpace,
+    VectorSpace,
     JordanAlgebraSpace,
     Space,
     StarSpace,
@@ -21,7 +24,8 @@ from ...contextual import Context
 from ...backend import BackendOps
 from ...backend import PyTreeNode
 from ...types import DenseArray
-from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck, SpaceCheck
+from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck, SpaceCheck, SpaceValidationError
+from ..base._inner_product import InnerProduct
 
 _STACKED_FALLBACK_ERRORS = (TypeError, ValueError, AttributeError, IndexError)
 
@@ -328,6 +332,95 @@ _STACKED_REGISTRY.update(build_dispatch_classes(
     module_globals=globals(),
     namespace={"__init__": _guarded_init},
 ))
+
+
+
+def _copy(x: Any, i: int) -> Any:
+    """Return copy ``i`` of a stacked element: index the leading axis of every leaf."""
+    return optree.tree_map(lambda leaf: leaf[i], x, namespace="spacecore")
+
+
+class _CopySumGeometry(InnerProduct):
+    """The base inner product summed over the copies; Riesz maps act copy by copy."""
+
+    def __init__(self, base: InnerProductSpace):
+        self.base = base
+        self.is_euclidean = base.is_euclidean
+
+    def __eq__(self, other: Any) -> bool:
+        return type(other) is _CopySumGeometry and other.base == self.base
+
+    __hash__ = None
+
+    def inner(self, ops, x, y):
+        return ops.sum(ops.vmap(self.base._inner_core)(x, y))
+
+    def riesz(self, ops, x):
+        return ops.vmap(self.base._riesz_core)(x)
+
+    def riesz_inverse(self, ops, x):
+        return ops.vmap(self.base._riesz_inverse_core)(x)
+
+
+class _ElementStack(VectorSpace):
+    """``count`` elements of any vector space along a leading axis of every leaf.
+
+    The algebra is the base algebra mapped over the copies with ``ops.vmap``, so elements
+    need no coordinates; they must be arrays or pytrees of arrays with a shared leading axis.
+    """
+
+    def __init__(self, base: VectorSpace, count: int, check_level: CheckLevel | None = None):
+        self.base = base
+        self.count = _validate_count(count, "stacked")
+        super().__init__(base.ctx, check_level=check_level)
+
+    @property
+    def scalar_field(self):
+        return self.base.scalar_field
+
+    def _convert(self, ctx: Context) -> "_ElementStack":
+        return type(self)(self.base.convert(ctx), self.count)
+
+    def _eq_algebra(self, other: Any) -> bool:
+        return super()._eq_algebra(other) and self.count == other.count and self.base == other.base
+
+    def _space_descriptor(self) -> str:
+        from ..._repr import describe_space
+
+        return f"{self.count}×{describe_space(self.base)}"
+
+    def _check_member(self, x: Any) -> None:
+        leaves = optree.tree_leaves(x, namespace="spacecore")
+        if not leaves or any(tuple(getattr(leaf, "shape", ()))[:1] != (self.count,) for leaf in leaves):
+            raise SpaceValidationError(f"Expected {self.count} copies along the leading axis of every leaf.")
+        for i in range(self.count):
+            self.base.check_member(_copy(x, i))
+
+    def zeros(self) -> Any:
+        zero = self.base.zeros()
+        return optree.tree_map(
+            lambda leaf: self.ops.broadcast_to(leaf, (self.count,) + tuple(leaf.shape)), zero, namespace="spacecore"
+        )
+
+    def _add_core(self, x: Any, y: Any) -> Any:
+        return self.base._add_batch_core(x, y)
+
+    def _scale_core(self, a: Any, x: Any) -> Any:
+        return self.base._scale_batch_core(a, x)
+
+
+class _InnerElementStack(_ElementStack, InnerProductSpace):
+    """An element stack of an inner-product space, with the copy-sum geometry."""
+
+    @property
+    def geometry(self) -> InnerProduct:
+        return _CopySumGeometry(self.base)
+
+
+def _stack_elements(base: VectorSpace, count: int) -> _ElementStack:
+    """Return the element stack of ``base``, with an inner product when the base has one."""
+    cls = _InnerElementStack if isinstance(base, InnerProductSpace) else _ElementStack
+    return cls(base, count)
 
 
 __all__ = [

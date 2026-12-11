@@ -5,8 +5,9 @@ from typing import Any
 
 import optree
 
+from .space.base import CoordinateSpace
 from .space.checks import _run_checks
-from .space._capabilities import _CAP_BATCH, _CAP_INNER, require
+from .space._capabilities import _CAP_COORDINATE, _CAP_INNER, require
 
 # Shared batched-evaluation helpers used by both LinOp and Functional. They live
 # here (rather than in functional/_base) so the linop and functional batched
@@ -16,7 +17,16 @@ _VMAP_FALLBACK_WARN_BATCH = 32
 
 
 def _check_batched(space: Any, xs: Any) -> None:
-    """Raise if ``xs`` does not have ``space.shape`` as trailing dimensions."""
+    """Raise if ``xs`` is not a leading-axis batch of elements of ``space``."""
+    if not isinstance(space, CoordinateSpace):
+        # Without coordinates, "element or batch" means a member or an element of the stack.
+        try:
+            space._check_member(xs)
+            return
+        except Exception:
+            pass
+        space.stacked(_leading_batch_size(space, xs, require_axis=True))._check_member(xs)
+        return
     _run_checks(space, xs, allow_leading=True)
 
 
@@ -102,7 +112,7 @@ def _batched_real_pairing(space: Any, c: Any, xs: Any) -> Any:
 
 def _batched_inner(space: Any, xs: Any, ys: Any) -> Any:
     """Return ``space.inner(xs[i], ys[i])`` for a leading-axis batch."""
-    require(space, _CAP_BATCH, "_batched_inner")
+    require(space, _CAP_COORDINATE, "_batched_inner")
     require(space, _CAP_INNER, "_batched_inner")
     # Row-wise <x_i, y_i> = conj(x_i) . R y_i on flat coordinates.
     xs_flat = space._flatten_batch_core(xs)

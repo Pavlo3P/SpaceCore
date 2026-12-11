@@ -54,3 +54,21 @@ class VectorSpace(Space):
     def _axpy_core(self, a: Any, x: Any, y: Any) -> Any:
         """Return a*x + y without membership checks."""
         return self._add_core(self._scale_core(a, x), y)
+
+    def _add_batch_core(self, x: Any, y: Any) -> Any:
+        """Add two leading-axis batches copy by copy."""
+        return self.ops.vmap(self._add_core, in_axes=(0, 0), out_axes=0)(x, y)
+
+    def _scale_batch_core(self, a: Any, x: Any) -> Any:
+        """Scale every copy of a leading-axis batch by ``a``."""
+        return self.ops.vmap(lambda xi: self._scale_core(a, xi), in_axes=0, out_axes=0)(x)
+
+    def stacked(self, count: int) -> "VectorSpace":
+        """Return the space of ``count`` elements along a leading axis of every leaf.
+
+        Its algebra and inner product are this space's, mapped over the copies; coordinate
+        and tree spaces override this with their dense stacks.
+        """
+        from ..concrete._stacked import _stack_elements
+
+        return _stack_elements(self, count)

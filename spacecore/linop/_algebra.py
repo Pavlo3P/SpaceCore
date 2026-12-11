@@ -38,6 +38,8 @@ def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
     # Product spaces get a tuple of per-component zero batches.
     if isinstance(space, TreeSpace):
         return space.unflatten_tree([_batched_zeros(part, leading) for part in space.leaf_spaces])
+    if not hasattr(space, "shape"):
+        return space.stacked(leading[0]).zeros()  # no coordinates: one leading axis
     return space.ops.zeros(leading + tuple(space.shape), dtype=space.dtype)
 
 

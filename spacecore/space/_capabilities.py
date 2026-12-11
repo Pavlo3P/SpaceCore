@@ -12,11 +12,12 @@ from .base import (
     JordanAlgebraSpace,
     Space,
     StarSpace,
+    VectorSpace,
 )
 
 CapabilitySet = frozenset[type]
 _CAP_COORDINATE = CoordinateSpace
-_CAP_BATCH = CoordinateSpace  # Batching uses the coordinate surface (ADR-006).
+_CAP_BATCH = VectorSpace  # A batch of n elements is an element of space.stacked(n).
 _CAP_INNER = InnerProductSpace
 _CAP_STAR = StarSpace
 _CAP_JORDAN = JordanAlgebraSpace

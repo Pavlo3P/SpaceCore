@@ -8,13 +8,13 @@ N, K = 30, 3
 RNG = np.random.default_rng(0)
 M = RNG.standard_normal((N, N))
 M = M + M.T
-STARTS = [RNG.standard_normal(N) for _ in range(K)]
+STARTS = RNG.standard_normal((K, N))
 EIGS = np.linalg.eigvalsh(M)
 
 
 def _problem(ctx, geometry=None):
     X = sc.DenseCoordinateSpace((N,), ctx, geometry=geometry)
-    return X, [ctx.asarray(x) for x in STARTS]
+    return X, ctx.asarray(STARTS)
 
 
 @pytest.mark.parametrize("largest", [False, True])
@@ -24,7 +24,7 @@ def test_matches_eigh(numpy_ctx, largest):
     expected = EIGS[::-1][:K] if largest else EIGS[:K]
     assert r.converged
     np.testing.assert_allclose(r.eigenvalue, expected, atol=1e-10)
-    V = np.stack(r.x)
+    V = np.asarray(r.x)
     np.testing.assert_allclose(V @ V.T, np.eye(K), atol=1e-12)
 
 
@@ -44,7 +44,7 @@ def test_preconditioner_on_a_tree_space(numpy_ctx):
     scale = lambda c: (lambda x: {"a": x["a"] * c[: N // 2], "b": x["b"] * c[N // 2:]})
     A = sc.MatrixFreeLinOp(scale(d), scale(d), T, T)
     P = sc.MatrixFreeLinOp(scale(1 / d), scale(1 / d), T, T)
-    X0 = [{"a": numpy_ctx.asarray(x[: N // 2]), "b": numpy_ctx.asarray(x[N // 2:])} for x in STARTS]
+    X0 = {"a": numpy_ctx.asarray(STARTS[:, : N // 2]), "b": numpy_ctx.asarray(STARTS[:, N // 2:])}
     plain = sc.lobpcg(A, X0, max_iter=300, tol=1e-9)
     fast = sc.lobpcg(A, X0, preconditioner=P, max_iter=300, tol=1e-9)
     for r in (plain, fast):
@@ -62,15 +62,17 @@ def test_compiles_on_jax_and_torch():
             ctx, compile_ = sc.Context(sc.TorchOps(), mod.float64), lambda f: mod.compile(f, fullgraph=True)
         X, X0 = _problem(ctx)
         A = sc.DenseLinOp(ctx.asarray(M), X, X, ctx)
-        f = compile_(lambda *xs: sc.lobpcg(A, xs, max_iter=300, tol=1e-9).eigenvalue)
-        np.testing.assert_allclose(np.asarray(f(*X0)), EIGS[:K], atol=1e-9)
+        f = compile_(lambda X0: sc.lobpcg(A, X0, max_iter=300, tol=1e-9).eigenvalue)
+        np.testing.assert_allclose(np.asarray(f(X0)), EIGS[:K], atol=1e-9)
 
 
 def test_rejects_plainly_invalid_input(numpy_ctx):
     X, X0 = _problem(numpy_ctx)
     A = sc.DenseLinOp(numpy_ctx.asarray(M), X, X, numpy_ctx)
     with pytest.raises(ValueError, match="at least one"):
-        sc.lobpcg(A, [])
+        sc.lobpcg(A, numpy_ctx.asarray(np.zeros((0, N))))
+    with pytest.raises(sc.SpaceValidationError if hasattr(sc, "SpaceValidationError") else Exception):
+        sc.lobpcg(A, numpy_ctx.asarray(np.zeros((K, N + 1))))
     with pytest.raises(TypeError, match="preconditioner"):
         sc.lobpcg(A, X0, preconditioner=4)
 
@@ -82,8 +84,8 @@ def test_nearly_dependent_start_is_not_reported_converged():
     ctx = sc.Context(sc.NumpyOps(), np.float32)
     space = sc.DenseCoordinateSpace((12,), ctx)
     I = np.eye(12, dtype=np.float32)
-    r = sc.lobpcg(sc.IdentityLinOp(space), (ctx.asarray(I[0]), ctx.asarray(I[0] + 0.002 * I[1])), tol=1e-6)
-    norms = np.linalg.norm(np.stack(r.x), axis=1)
+    r = sc.lobpcg(sc.IdentityLinOp(space), ctx.asarray(np.stack([I[0], I[0] + 0.002 * I[1]])), tol=1e-6)
+    norms = np.linalg.norm(np.asarray(r.x), axis=1)
     assert bool(r.converged) == bool(np.all(np.abs(norms - 1) < 1e-3))
 
 
@@ -101,8 +103,8 @@ def test_clustered_spectrum_converges_with_true_residuals(seed):
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((n,), ctx)
     starts = np.linalg.qr(rng.normal(size=(n, k)))[0]
-    r = sc.lobpcg(sc.DenseLinOp(M, X, X, ctx), tuple(starts.T), tol=1e-9, max_iter=100)
-    V = np.stack(r.x, axis=1)
+    r = sc.lobpcg(sc.DenseLinOp(M, X, X, ctx), starts.T, tol=1e-9, max_iter=100)
+    V = np.asarray(r.x).T
     assert r.converged
     assert np.linalg.norm(M @ V - V * r.eigenvalue, axis=0).max() < 1e-8
     np.testing.assert_allclose(r.eigenvalue, ev[:k], atol=1e-9)
@@ -122,6 +124,48 @@ def test_reported_residuals_hold_for_the_returned_vectors():
     X = sc.DenseCoordinateSpace((n,), ctx)
     A = sc.DenseLinOp(M, X, X, ctx)
     tol = float(2 * 260 * np.finfo(np.float32).eps)
-    r = sc.lobpcg(A, tuple(starts.T), tol=tol, max_iter=160)
+    r = sc.lobpcg(A, starts.T, tol=tol, max_iter=160)
     fresh = max(float(X.norm(A.apply(x) - t * x)) for x, t in zip(r.x, r.eigenvalue))
     assert not r.converged or fresh <= 2 * tol
+
+
+def test_native_elements_without_coordinates():
+    # X0 is an element of PairSpace.stacked(k): a Pair whose leaves carry the copy axis.
+    from tests.linalg.test_native_krylov import Pair, PairSpace
+
+    w = np.array([2.0, 1.0, 1.0])
+    S = np.array([[4.0, 1.0, 0.0], [1.0, 3.0, 0.2], [0.0, 0.2, 4.0]])
+    entries = S / w[:, None]  # self-adjoint in the weighted metric of PairSpace
+    expected = np.linalg.eigvalsh(S / np.sqrt(w[:, None] * w[None, :]))[:1]
+    runs = [("numpy", None)]
+    jax = None
+    try:
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        runs.append(("jax", jax.jit))
+    except ImportError:
+        pass
+    for name, compile_ in runs:
+        ctx = sc.Context(sc.NumpyOps() if name == "numpy" else sc.JaxOps(), np.float64)
+        X = PairSpace(ctx)
+        E = ctx.asarray(entries)
+        apply = lambda x: Pair(E[0, 0] * x.head + E[0, 1:] @ x.tail, E[1:, 0] * x.head + E[1:, 1:] @ x.tail)
+        A = sc.MatrixFreeLinOp(apply, apply, X, X, ctx, euclidean_adjoint=False)
+        X0 = Pair(ctx.asarray([1.0]), ctx.asarray([[0.3, -0.5]]))
+        solve = lambda X0: sc.lobpcg(A, X0, tol=1e-10, max_iter=50)
+        r = (compile_ or (lambda f: f))(solve)(X0)
+        assert isinstance(r.x, Pair)
+        np.testing.assert_allclose(np.asarray(r.eigenvalue), expected, atol=1e-9)
+
+
+def test_complex_eigenlines_are_not_doubled(numpy_ctx):
+    # Complex coefficients on a complex coordinate space: x and 1j*x no longer take two slots.
+    rng = np.random.default_rng(1)
+    H = rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8))
+    H = H + H.conj().T
+    ctx = sc.Context(sc.NumpyOps(), np.complex128)
+    X = sc.DenseCoordinateSpace((8,), ctx)
+    X0 = ctx.asarray(rng.normal(size=(2, 8)) + 1j * rng.normal(size=(2, 8)))
+    r = sc.lobpcg(sc.DenseLinOp(ctx.asarray(H), X, X, ctx), X0, tol=1e-9, max_iter=300)
+    assert r.converged
+    np.testing.assert_allclose(r.eigenvalue, np.linalg.eigvalsh(H)[:2], atol=1e-8)
