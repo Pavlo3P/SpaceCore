@@ -151,3 +151,21 @@ def test_traced_none_skips_shape_checks_too(traced_level):
     ctx, jit = _backend("jax")
     H, _, _ = _objects(ctx, "standard")
     jit(lambda a, b: H.add(a, b))(ctx.asarray(np.ones((2, 2))), ctx.asarray(np.eye(2)))
+
+
+@pytest.mark.regression("torch-compile-dict-tree-spaces")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("op", ["value", "grad", "prox", "conjugate_prox"])
+def test_functionals_on_a_dict_tree_space_compile(backend, op):
+    # Dynamo's optree polyfill can neither compare nor unflatten dict specs built outside
+    # the trace; TreeSpace must still flatten and rebuild dict members under torch.compile.
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((3,), ctx)
+    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    f = sc.L1NormFunctional(T)
+    call = {"value": lambda v: f.value(v), "grad": lambda v: f.grad(v),
+            "prox": lambda v: f.prox(v, 0.5), "conjugate_prox": lambda v: f.conjugate_prox(v, 0.5)}[op]
+    x = T.unflatten(ctx.asarray(np.array([-1.5, 0.2, 0.7, -0.1, 2.0, -3.0])))
+    eager, compiled = call(x), compile_(call)(x)
+    flat = (lambda v: np.asarray(T.flatten(v))) if op != "value" else np.asarray
+    np.testing.assert_allclose(flat(compiled), flat(eager), rtol=1e-6)

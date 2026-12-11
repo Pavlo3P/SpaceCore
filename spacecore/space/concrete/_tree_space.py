@@ -379,7 +379,14 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             # A block endpoint can itself be a tree. Stop at the declared outer leaves.
             return tuple(self.treedef.flatten_up_to(value))
         leaves, treespec = optree.tree_flatten(value)
-        if treespec != self._spec():
+        if self.ops.family == "torch" and self.ops.is_tracing():
+            # Dynamo's optree polyfill specs do not compare equal even for one structure.
+            # ponytail: under a torch trace only the leaf count is checked; a same-size
+            # structure mismatch passes, compare specs here if the polyfill learns equality.
+            if len(leaves) != self.arity:
+                raise TypeError(f"TreeSpace expected {self.arity} leaves, got {len(leaves)}.")
+            return tuple(leaves)
+        if treespec != self.treedef:
             raise TypeError(
                 f"TreeSpace structure mismatch: expected {self.treedef}, got {treespec}."
             )
@@ -390,14 +397,11 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         leaves_tuple = tuple(leaves)
         if len(leaves_tuple) != self.arity:
             raise ValueError(f"TreeSpace expected {self.arity} leaves, got {len(leaves_tuple)}.")
-        return optree.tree_unflatten(self._spec(), leaves_tuple)
-
-    def _spec(self) -> Any:
-        # torch.compile swaps optree for a polyfill that accepts only specs it built itself:
-        # under a torch trace, rebuild the spec from the template (trace time only).
         if self.ops.family == "torch" and self.ops.is_tracing():
-            return optree.tree_structure(self._template)
-        return self.treedef
+            # Dynamo's optree polyfill cannot unflatten dict specs; mapping leaf indices
+            # through the template builds the same tree and compiles (ChatGPT's probe).
+            return optree.tree_map(lambda i: leaves_tuple[i], self._template)
+        return optree.tree_unflatten(self.treedef, leaves_tuple)
 
     def element(self, value: Any) -> TreeElement:
         """Bind a matching Python tree value to this space."""
