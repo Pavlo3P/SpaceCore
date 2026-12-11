@@ -83,22 +83,14 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         # body as a second input aliasing A2, and rejects it.
         return v @ self._A2.conj() if self._is_complex else v @ self._A2
 
-    def _matvec(self, M: Any, v: Any) -> Any:
-        # torch.compile (Inductor) lowers matrix @ 1-D vector to a generated OpenMP reduction
-        # instead of BLAS: on CPU about 4x slower than eager, and slower with more threads.
-        # A one-column matrix stays on BLAS (mm). Other backends and eager torch are unchanged.
-        if self.ops.family == "torch" and self.ops.is_tracing():
-            return (M @ v[:, None])[:, 0]
-        return M @ v
-
     def _apply_core(self, x: Any) -> Any:
         # Flat or fused: one matvec. Tensor: reshape around it. Else the spaces' flatten/unflatten.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.WEIGHTED_FUSED:
-            return self._matvec(self._A2, x)
+            return self.ops._matvec(self._A2, x)
         if self._mode is _DenseMode.EUCLIDEAN_TENSOR:
-            return self._matvec(self._A2, x.reshape((self._dom_size,))).reshape(self.cod.shape)
+            return self.ops._matvec(self._A2, x.reshape((self._dom_size,))).reshape(self.cod.shape)
         x1 = self.dom._flatten_core(x)
-        y1 = self._matvec(self._A2, x1)
+        y1 = self.ops._matvec(self._A2, x1)
         return self.cod._unflatten_core(y1)
 
     def _rapply_core(self, y: Any) -> Any:
@@ -106,7 +98,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rapply_core(y)
         if self._mode is _DenseMode.WEIGHTED_FUSED:
-            return self._matvec(self._weighted_A2H, y)
+            return self.ops._matvec(self._weighted_A2H, y)
         return metric_rapply(
             self.domain, self.codomain, self._euclidean_rapply_core, y
         )

@@ -103,8 +103,7 @@ def check_input(space: Any, x: Any) -> None:
 
     space.check_member(x)
     if (isinstance(space, CoordinateSpace) and space._checks_at_least("standard")
-            and not space.ops.is_tracing()
-            and not bool(space.ops.isfinite(space._flatten_core(x)).all())):
+            and not space.ops._concrete_bool(space.ops.isfinite(space._flatten_core(x)).all(), True)):
         raise ValueError("Solver input contains NaN or infinite entries.")
 
 

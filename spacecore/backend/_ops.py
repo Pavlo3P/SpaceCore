@@ -112,6 +112,31 @@ class BackendOps(ABC, Generic[DenseT]):
         """Compute a stable log-sum-exp reduction."""
         ...
 
+    # Private helpers that keep backend and trace branches in backend/ (defaults: no tracing).
+    def _matvec(self, M: DenseArray, v: DenseArray) -> DenseT:
+        return M @ v
+
+    def _sparse_transpose(self, A: SparseArray) -> Any:
+        return A.T
+
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        """``value``, whose gradient is the gradient of ``surrogate()`` on autodiff backends."""
+        return value
+
+    def _krylov_tree(self) -> Any:
+        """A ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
+        return None
+
+    def _concrete_bool(self, condition: Any, default: bool) -> bool:
+        """``bool(condition)``, or ``default`` while tracing, where the value cannot be read."""
+        return default if self.is_tracing() else bool(condition)
+
+    def _cache(self, mapping: Any, key: Any, value: Any) -> Any:
+        """Store and return ``value``; skip the store while tracing (torch.compile breaks on it)."""
+        if not self.is_tracing():
+            mapping[key] = value
+        return value
+
     def _copy(self, x: DenseArray) -> DenseT:
         """Return a mutable copy of ``x``.
 

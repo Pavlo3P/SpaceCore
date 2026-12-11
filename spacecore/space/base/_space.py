@@ -163,11 +163,7 @@ class Space(ContextBound):
             local_checks = klass.__dict__.get("_local_checks")
             if local_checks is not None:
                 checks.extend(local_checks(self))
-        result = tuple(checks)
-        # No write under a tracer: torch.compile breaks the graph on a dict mutated mid-trace.
-        if not self.ops.is_tracing():
-            self._cached_member_checks = result
-        return result
+        return self.ops._cache(vars(self), "_cached_member_checks", tuple(checks))
 
     def _checks_for_level(self, level: CheckLevel) -> tuple[SpaceCheck, ...]:
         """Return the subset of ``member_checks`` that apply at ``level``.
@@ -180,13 +176,10 @@ class Space(ContextBound):
         cached = self._cached_checks_by_level.get(level)
         if cached is not None:
             return cached
-        result = tuple(
+        return self.ops._cache(self._cached_checks_by_level, level, tuple(
             check for check in self.member_checks()
             if check_level_at_least(level, check.minimum_level)
-        )
-        if not self.ops.is_tracing():  # see member_checks
-            self._cached_checks_by_level[level] = result
-        return result
+        ))
 
     def _check_member(self, x: Any) -> None:
         """Raise if ``x`` is not a valid element of this space."""

@@ -168,9 +168,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         self._dom_size = expected[1]
         dtype = self.ops.get_dtype(self.A)
         self._A_is_complex = self.ops.is_complex_dtype(dtype)
-        # Torch CSR/CSC tensors reject .T but support transpose(0, 1), which keeps the sparse
-        # layout; SciPy/CuPy sparse matrices reject an axes argument and take .T.
-        self._AT = self.A.transpose(0, 1) if self.ops.family == "torch" else self.A.T
+        self._AT = self.ops._sparse_transpose(self.A)
         self._AH = self._sparse_conj(self._AT) if self._A_is_complex else self._AT
         self._dom_dense_array = type(self.dom) in _VECTOR_SPACES
         self._cod_dense_array = type(self.cod) in _VECTOR_SPACES

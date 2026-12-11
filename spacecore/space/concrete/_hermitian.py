@@ -247,14 +247,6 @@ def _herm_t(ops: Any, A: Any) -> Any:
     return ops.conj(ops.swapaxes(A, -1, -2))
 
 
-def _stop_gradient(ops: Any, a: Any) -> Any:
-    # ponytail: private, not a BackendOps method; promote it if a second caller appears.
-    if ops.family == "jax":
-        import jax
-        return jax.lax.stop_gradient(a)
-    return a.detach() if ops.family == "torch" else a
-
-
 def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
     """Frobenius pairing of two LowRankElements without forming an n x n matrix when r < n."""
     pair = lambda S1, S2: ops.sum(ops.real(ops.conj(S1) * S2))
@@ -269,12 +261,10 @@ def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
     R = ops.xp.linalg.qr(x.U if x is y else ops.concatenate([x.U, y.U], axis=1))[1]  # reduced by default
     R1, R2 = (R, R) if x is y else (R[:, :r1], R[:, r1:])
     accurate = pair((R1 * x.d) @ _herm_t(ops, R1), (R2 * y.d) @ _herm_t(ops, R2))
-    if ops.family not in ("jax", "torch"):
-        return accurate  # no autodiff here, so no gradient path to supply
     # Gradient: the Gram form, the same function, since QR's derivative is NaN for dependent
     # columns (low-rank-qr-factor-gradient). Each weight scales its Gram factor before the
-    # product, so a huge column with a tiny weight does not overflow. The value stays QR's:
-    # stop(accurate) + (proxy - stop(proxy)) adds exactly zero to it.
-    G = _herm_t(ops, x.U) @ y.U
-    proxy = pair(x.d[:, None] * G, G * y.d[None, :])
-    return _stop_gradient(ops, accurate) + (proxy - _stop_gradient(ops, proxy))
+    # product, so a huge column with a tiny weight does not overflow. The value stays QR's.
+    def gram() -> Any:
+        G = _herm_t(ops, x.U) @ y.U
+        return pair(x.d[:, None] * G, G * y.d[None, :])
+    return ops._straight_through(accurate, gram)

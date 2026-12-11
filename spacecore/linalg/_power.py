@@ -170,7 +170,7 @@ def _power_iteration_core(
     # Normalize x0 and precompute y = A x.
     x, initial_norm = normalize(sops, x)
     valid = initial_norm > 0
-    if not action.ops.is_tracing() and bool(initial_norm == 0):
+    if action.ops._concrete_bool(initial_norm == 0, False):
         raise ValueError("power_iteration requires a nonzero initial vector.")
     y = action.apply(x)
     # A zero iteration budget still has a well-defined starting Rayleigh pair.

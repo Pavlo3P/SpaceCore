@@ -26,21 +26,6 @@ class _LanczosBasisResult(NamedTuple):
     initial_unit: Any
 
 
-class _TorchTree:
-    """``torch.utils._pytree`` with ``jax.tree_util``'s argument order."""
-
-    def __init__(self) -> None:
-        from torch.utils import _pytree
-
-        self._p = _pytree
-
-    def tree_flatten(self, x: Any) -> Any:
-        return self._p.tree_flatten(x)
-
-    def tree_unflatten(self, structure: Any, leaves: Any) -> Any:
-        return self._p.tree_unflatten(list(leaves), structure)
-
-
 class _KrylovBasis:
     """Private storage adapter; vector arithmetic stays in the space algebra.
 
@@ -59,14 +44,10 @@ class _KrylovBasis:
         self.tree = None
         if self.dense:
             self.shape = example.shape
-        elif self.ops.family == "jax":
-            self.tree = self.ops.jax.tree_util
-            _, self.structure = self.tree.tree_flatten(example)
-        elif self.ops.family == "torch" and self.ops.is_tracing():
-            # Compiled torch indexes the basis with a traced counter: stack leaves as on JAX.
-            # Eager torch keeps the list below, which never copies the basis.
-            self.tree = _TorchTree()
-            _, self.structure = self.tree.tree_flatten(example)
+        else:
+            self.tree = self.ops._krylov_tree()
+            if self.tree is not None:
+                _, self.structure = self.tree.tree_flatten(example)
 
     def allocate(self) -> Any:
         if self.dense:
@@ -328,7 +309,7 @@ def lanczos_smallest(
     idx = ops.arange(max_iter)
     initial_norm = A.domain.norm(initial_vector)
     # A traced norm has no value: there, a zero start is reported as converged=False below.
-    if not ops.is_tracing() and bool(initial_norm == 0):
+    if ops._concrete_bool(initial_norm == 0, False):
         raise ValueError("lanczos_smallest requires a nonzero initial_vector.")
     basis = _lanczos_basis_and_tridiag(A, initial_vector, max_iter, tol, real_dtype, check_every)
 

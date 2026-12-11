@@ -170,6 +170,13 @@ class JaxOps(BackendOps[NativeArray]):
         """Vectorize a function using ``jax.vmap``."""
         return self.jax.vmap(fn, in_axes=in_axes, out_axes=out_axes)
 
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        stop, proxy = self.jax.lax.stop_gradient, surrogate()
+        return stop(value) + (proxy - stop(proxy))  # adds exactly zero to the value
+
+    def _krylov_tree(self) -> Any:
+        return self.jax.tree_util
+
     def is_tracing(self) -> bool:
         """Whether a JAX transform (``jit``, ``vmap``, ``grad``, ...) is tracing.
 

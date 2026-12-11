@@ -191,9 +191,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         # torch.compile rejects an attribute write inside a loop body, and a view is cheap.
         view = getattr(self, "_adjoint_view", None)
         if view is None:
-            view = _AdjointViewLinOp(self)
-            if not self.ops.is_tracing():
-                self._adjoint_view = view
+            view = self.ops._cache(vars(self), "_adjoint_view", _AdjointViewLinOp(self))
         return view
 
     def adjoint(self) -> LinOp:

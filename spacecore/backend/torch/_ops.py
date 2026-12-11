@@ -19,6 +19,20 @@ else:
     NativeArray = DenseArray
 
 
+class _TorchTree:
+    """``torch.utils._pytree`` with ``jax.tree_util``'s argument order."""
+
+    @staticmethod
+    def tree_flatten(x: Any) -> Any:
+        from torch.utils import _pytree
+        return _pytree.tree_flatten(x)
+
+    @staticmethod
+    def tree_unflatten(structure: Any, leaves: Any) -> Any:
+        from torch.utils import _pytree
+        return _pytree.tree_unflatten(list(leaves), structure)
+
+
 class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     """
     Backend operations on PyTorch tensors (strided dense, or any sparse layout).
@@ -379,6 +393,23 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     def is_tracing(self) -> bool:
         """Whether ``torch.compile`` is tracing; Dynamo folds this to a constant in the graph."""
         return self.torch.compiler.is_compiling()
+
+    def _matvec(self, M: DenseArray, v: DenseArray) -> NativeArray:
+        # torch.compile (Inductor) lowers matrix @ 1-D vector to a generated OpenMP reduction
+        # instead of BLAS: on CPU about 4x slower than eager. A one-column matrix stays on mm.
+        return (M @ v[:, None])[:, 0] if self.is_tracing() else M @ v
+
+    def _sparse_transpose(self, A: SparseArray) -> Any:
+        return A.transpose(0, 1)  # CSR/CSC reject .T; transpose(0, 1) keeps the layout
+
+    def _straight_through(self, value: Any, surrogate: Callable[[], Any]) -> Any:
+        proxy = surrogate()
+        return value.detach() + (proxy - proxy.detach())  # adds exactly zero to the value
+
+    def _krylov_tree(self) -> Any:
+        # Compiled torch indexes the basis with a traced counter, so leaves are stacked as on JAX;
+        # eager torch keeps a list, which never copies the basis.
+        return _TorchTree if self.is_tracing() else None
 
     def _as_carry(self, leaves: Any, inputs: tuple[Any, ...] = ()) -> tuple[Any, ...]:
         # torch's loop operators carry tensors only (lift Python counters and flags), and
