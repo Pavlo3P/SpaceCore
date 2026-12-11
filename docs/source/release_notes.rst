@@ -39,9 +39,14 @@ Numerical and backend changes
   Pickling a Torch-backed space preserves its check level after array operations.
 * Construct a Torch ``SparseLinOp`` before compiling the callable that uses it.
   Its forward and adjoint accept vectors and blocks in full-graph mode.
-  In Torch 2.11, apply an operator to a raw dense member with ``A.apply(x)``.
-  For a bound element ``e``, ``A.__matmul__(e)`` keeps the element dispatch
-  in a full graph. Dynamo in that version rejects the syntax ``A @ e``.
+
+Known limitation
+~~~~~~~~~~~~~~~~
+
+* With Torch older than 2.14, ``torch.compile(fullgraph=True)`` rejects the
+  syntax ``A @ e`` between SpaceCore objects. Apply an operator to a raw dense
+  member with ``A.apply(x)``; for a bound element ``e``, ``A.__matmul__(e)``
+  keeps the element dispatch in a full graph.
 
 Version 0.5.0
 -------------

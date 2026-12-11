@@ -5,7 +5,7 @@ All notable changes to SpaceCore are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.5.1]
+## [0.5.1] — 2026-12-11
 
 ### Migration
 
@@ -95,6 +95,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `cupyx.scipy.sparse` matrix instead of failing in `cupy.asarray`.
 - CuPy: `vectorize(..., excluded=...)` uses the portable loop, since
   `cupy.vectorize` does not support `excluded`.
+
+### Known limitations
+
+- With Torch older than 2.14, `torch.compile(fullgraph=True)` rejects the syntax `A @ x` when both
+  operands are SpaceCore objects (Dynamo has no rule for the builtin `@` between user-defined
+  objects). Use `A.apply(x)` for a raw member or `A.__matmul__(e)` for a bound element; both compile.
 
 ## [0.5.0] — 2026-10-17
 
