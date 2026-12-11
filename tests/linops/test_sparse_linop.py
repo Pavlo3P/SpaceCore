@@ -432,3 +432,16 @@ def test_sparse_hermiticity_after_value_update():
     assert op.is_hermitian()
     matrix.values().mul_(1j)
     assert not op.is_hermitian()
+
+
+@pytest.mark.regression("torch-sparse-fullgraph")
+def test_compiled_sparse_solve_uses_independent_loop_inputs():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    with sc.use_check_level("none"):
+        space = sc.DenseCoordinateSpace((3,), ctx)
+        dense = ctx.asarray([[3, 1, 0], [1, 4, 0], [0, 0, 2]])
+        op = sc.SparseLinOp(dense.to_sparse_coo(), space, space)
+    rhs = ctx.asarray([2, 1, 3])
+    solve = torch.compile(lambda b: sc.cg(op, b, tol=1e-9, maxiter=10).x, fullgraph=True)
+    torch.testing.assert_close(solve(rhs), torch.linalg.solve(dense, rhs))

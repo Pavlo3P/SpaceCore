@@ -461,6 +461,8 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         forward = coo if matrix.layout in (torch.sparse_bsr, torch.sparse_bsc) else matrix
         # Torch's COO transpose can copy values. This transpose shares them across in-place updates.
         transpose = torch.sparse_coo_tensor(torch.stack((col, row)), values, matrix.shape[::-1])
+        # Solvers lift both coordinates into while_loop. Reuse the transpose storage to avoid aliased inputs.
+        row = transpose._indices()[1]
         return (_TorchSparseProduct(forward, row, col, values),
                 _TorchSparseProduct(transpose, col, row, values, adjoint=True))
 
