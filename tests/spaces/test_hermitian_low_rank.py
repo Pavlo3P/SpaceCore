@@ -9,8 +9,10 @@ def _setup(ctx, complex_field):
     # Indefinite weights on non-orthogonal columns (ChatGPT's suggestion): no PSD or
     # eigenvector assumption can pass by accident.
     rng = np.random.default_rng(0)
-    mk = lambda r: rng.standard_normal((6, r)) + (1j * rng.standard_normal((6, r)) if complex_field else 0)
-    weights = lambda a: ctx.ops.asarray(np.array(a), dtype=ctx.ops.real_dtype(ctx.dtype))
+    def mk(r):
+        return rng.standard_normal((6, r)) + (1j * rng.standard_normal((6, r)) if complex_field else 0)
+    def weights(a):
+        return ctx.ops.asarray(np.array(a), dtype=ctx.ops.real_dtype(ctx.dtype))
     H = sc.HermitianSpace(6, ctx=ctx)
     L1 = sc.LowRankElement(H, ctx.asarray(mk(3)), weights([2.0, -1.5, 0.3]))
     L2 = sc.LowRankElement(H, ctx.asarray(mk(2)), weights([-0.7, 1.1]))
@@ -23,7 +25,8 @@ def test_factored_operations_match_dense(dtype):
     ctx = sc.Context(sc.NumpyOps(), dtype)
     H, L1, L2, B = _setup(ctx, dtype is np.complex128)
     D1, D2 = np.asarray(L1.densify()), np.asarray(L2.densify())
-    fro = lambda a, b: np.real(np.vdot(a, b))
+    def fro(a, b):
+        return np.real(np.vdot(a, b))
     np.testing.assert_allclose(H.inner(L1, L2), fro(D1, D2), rtol=1e-12)
     np.testing.assert_allclose(H.inner(L1, B), fro(D1, B), rtol=1e-12)
     np.testing.assert_allclose(H.inner(B, L1), fro(B, D1), rtol=1e-12)
@@ -46,7 +49,8 @@ def test_factored_operations_compile(backend):
 
     ctx, compile_ = _backend(backend)
     H, L1, L2, B = _setup(ctx, False)
-    call = lambda a, b, m: (H.inner(a, b), H.inner(a, m), H.trace(a), H.norm(a))
+    def call(a, b, m):
+        return (H.inner(a, b), H.inner(a, m), H.trace(a), H.norm(a))
     for eager, compiled in zip(call(L1, L2, B), compile_(call)(L1, L2, B)):
         np.testing.assert_allclose(np.asarray(compiled), np.asarray(eager), rtol=1e-4)
 
@@ -78,7 +82,8 @@ def test_factor_gradient_with_dependent_columns(backend, compiled):
     U0 = np.array([[1.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
     D = (U0 * [1.0, 2.0]) @ U0.T
     expected = 2 * (D @ U0) * [1.0, 2.0]  # d/dU of ||U diag(d) U^T||^2 / 2
-    loss = lambda U: f(sc.LowRankElement(H, U, d))
+    def loss(U):
+        return f(sc.LowRankElement(H, U, d))
     if backend == "jax":
         import jax
         grad = jax.grad(loss)

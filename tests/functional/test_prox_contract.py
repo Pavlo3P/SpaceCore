@@ -382,7 +382,8 @@ def test_complex_conjugate_projects_radially_without_overflow(backend):
     elif backend == "torch":
         torch = pytest.importorskip("torch")
         ctx = sc.Context(sc.TorchOps(), torch.complex128)
-        compile_fn = lambda fn: torch.compile(fn, fullgraph=True)
+        def compile_fn(fn):
+            return torch.compile(fn, fullgraph=True)
         component = 1.6e308
     else:
         ctx = sc.Context(sc.NumpyOps(), np.complex128)
@@ -409,7 +410,8 @@ def test_constant_proxes_share_metadata_only_under_cheap_trace_checks(backend):
         compile_fn = jax.jit
     else:
         import torch
-        compile_fn = lambda fn: torch.compile(fn, fullgraph=True)
+        def compile_fn(fn):
+            return torch.compile(fn, fullgraph=True)
 
     def both(x, offset):
         f = sc.ConstantFunctional(X, offset, check_level="cheap")
@@ -614,7 +616,8 @@ def test_custom_set_cores_in_compiled_indicator(backend):
         compile_ = pytest.importorskip("jax").jit
     else:
         torch = pytest.importorskip("torch")
-        compile_ = lambda f: torch.compile(f, fullgraph=True)
+        def compile_(f):
+            return torch.compile(f, fullgraph=True)
 
     def run(x):
         z = obj.prox(x, .5)

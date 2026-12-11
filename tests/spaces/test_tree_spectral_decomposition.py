@@ -276,7 +276,8 @@ def test_spectral_equal_and_unequal_in_compiled_code(backend):
     else:
         torch = pytest.importorskip("torch")
         ctx = sc.Context(sc.TorchOps(), torch.float32)
-        compile_ = lambda f: torch.compile(f, fullgraph=True)
+        def compile_(f):
+            return torch.compile(f, fullgraph=True)
 
     same_layout = optree.tree_structure({"a": (0,)})
 

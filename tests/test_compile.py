@@ -306,7 +306,8 @@ def test_nested_scaling_by_a_traced_tensor_compiles():
     # Folding w into the outer coefficient 2 makes a tensor; the 0/1 check must not read it.
     ctx, compile_ = _backend("torch")
     f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
-    call = lambda x, w: (2 * (w * f))(x)
+    def call(x, w):
+        return (2 * (w * f))(x)
     x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
     np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
 

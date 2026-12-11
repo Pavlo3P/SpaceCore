@@ -157,7 +157,7 @@ def _scaled(f, geometry, x, step, *, conjugate=False, outer_scale=None):
 
 
 def _single_prox_term(f, geometry, x, step):
-    """A finite shift preserves a prox; two nonconstant terms need their own rule."""
+    """Return the single nonconstant term of a sum: a finite shift preserves a prox; two terms need their own rule."""
     terms = []
     for term in f.parts:
         if isinstance(term, (ConstantFunctional, ZeroFunctional)):

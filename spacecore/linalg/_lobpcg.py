@@ -130,8 +130,10 @@ def lobpcg(
         return vmap(lambda u: vmap(lambda v: inner(u, v))(V))(U)
 
     def rayleigh_ritz(S: Any, AS: Any) -> tuple[Any, Any, Any]:
-        """Coefficients (len(S) x k), values of the k extreme Ritz pairs on span(S), and whether
-        span(S) kept k directions; if not, some returned vectors are zero."""
+        """Return coefficients, values and rank of the k extreme Ritz pairs on span(S).
+
+        Coefficients are len(S) x k; if span(S) lost directions, some returned vectors are zero.
+        """
         G, H = gram(S, S), gram(S, AS)
         H = sign * (H + ops.conj(ops.transpose(H))) / 2
         # Scale to unit diagonal, then whiten; drop directions the Gram matrix cannot see.

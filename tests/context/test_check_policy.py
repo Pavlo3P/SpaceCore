@@ -266,7 +266,8 @@ def test_compiled_pytree_uses_the_original_level(backend):
     else:
         torch = pytest.importorskip("torch")
         ctx = sc.Context(sc.TorchOps(), torch.float32)
-        compile_ = lambda f: torch.compile(f, fullgraph=True)
+        def compile_(f):
+            return torch.compile(f, fullgraph=True)
 
     space = sc.ElementwiseJordanSpace((2,), ctx, check_level="none")
 
@@ -288,7 +289,8 @@ def test_jit_does_not_reuse_a_trace_across_child_check_levels():
     import jax.numpy as jnp
 
     ctx = sc.Context(sc.JaxOps(), jnp.float32)
-    stack = lambda level: sc.StackedSpace(sc.DenseCoordinateSpace((2,), ctx, check_level=level), 2, check_level="cheap")
+    def stack(level):
+        return sc.StackedSpace(sc.DenseCoordinateSpace((2,), ctx, check_level=level), 2, check_level="cheap")
 
     def checked(space, x):
         space.base.check_member(x)

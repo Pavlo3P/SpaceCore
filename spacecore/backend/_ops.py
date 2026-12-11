@@ -137,7 +137,7 @@ class BackendOps(ABC, Generic[DenseT]):
         return layout.spec.unflatten(leaves)
 
     def _krylov_tree(self) -> Any:
-        """A ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
+        """Return a ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
         return None
 
     def _readable(self, value: Any) -> bool:
@@ -628,7 +628,6 @@ class BackendOps(ABC, Generic[DenseT]):
         out_axes: int | Sequence[int | None] | None = 0,
     ) -> Callable:
         """Vectorize ``fn`` over array axes using a Python-loop fallback."""
-
         import optree
 
         def mapped(*args: Any) -> Any:

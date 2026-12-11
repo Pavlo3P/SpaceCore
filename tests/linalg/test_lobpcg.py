@@ -41,7 +41,8 @@ def test_preconditioner_on_a_tree_space(numpy_ctx):
     leaf = sc.DenseCoordinateSpace((N // 2,), numpy_ctx)
     T = sc.TreeSpace.from_template({"a": 0, "b": 0}, [leaf, leaf])
     d = np.linspace(1.0, 100.0, N)
-    scale = lambda c: (lambda x: {"a": x["a"] * c[: N // 2], "b": x["b"] * c[N // 2:]})
+    def scale(c):
+        return (lambda x: {"a": x["a"] * c[: N // 2], "b": x["b"] * c[N // 2:]})
     A = sc.MatrixFreeLinOp(scale(d), scale(d), T, T)
     P = sc.MatrixFreeLinOp(scale(1 / d), scale(1 / d), T, T)
     X0 = {"a": numpy_ctx.asarray(STARTS[:, : N // 2]), "b": numpy_ctx.asarray(STARTS[:, N // 2:])}
@@ -83,8 +84,8 @@ def test_nearly_dependent_start_is_not_reported_converged():
     # a zero residual and must not count as converged.
     ctx = sc.Context(sc.NumpyOps(), np.float32)
     space = sc.DenseCoordinateSpace((12,), ctx)
-    I = np.eye(12, dtype=np.float32)
-    r = sc.lobpcg(sc.IdentityLinOp(space), ctx.asarray(np.stack([I[0], I[0] + 0.002 * I[1]])), tol=1e-6)
+    Id = np.eye(12, dtype=np.float32)
+    r = sc.lobpcg(sc.IdentityLinOp(space), ctx.asarray(np.stack([Id[0], Id[0] + 0.002 * Id[1]])), tol=1e-6)
     norms = np.linalg.norm(np.asarray(r.x), axis=1)
     assert bool(r.converged) == bool(np.all(np.abs(norms - 1) < 1e-3))
 
@@ -149,10 +150,12 @@ def test_native_elements_without_coordinates():
         ctx = sc.Context(sc.NumpyOps() if name == "numpy" else sc.JaxOps(), np.float64)
         X = PairSpace(ctx)
         E = ctx.asarray(entries)
-        apply = lambda x: Pair(E[0, 0] * x.head + E[0, 1:] @ x.tail, E[1:, 0] * x.head + E[1:, 1:] @ x.tail)
+        def apply(x):
+            return Pair(E[0, 0] * x.head + E[0, 1:] @ x.tail, E[1:, 0] * x.head + E[1:, 1:] @ x.tail)
         A = sc.MatrixFreeLinOp(apply, apply, X, X, ctx, euclidean_adjoint=False)
         X0 = Pair(ctx.asarray([1.0]), ctx.asarray([[0.3, -0.5]]))
-        solve = lambda X0: sc.lobpcg(A, X0, tol=1e-10, max_iter=50)
+        def solve(X0):
+            return sc.lobpcg(A, X0, tol=1e-10, max_iter=50)
         r = (compile_ or (lambda f: f))(solve)(X0)
         assert isinstance(r.x, Pair)
         np.testing.assert_allclose(np.asarray(r.eigenvalue), expected, atol=1e-9)
@@ -187,7 +190,8 @@ def test_block_bound_to_the_stacked_tree(backend):
     leaf = sc.DenseCoordinateSpace((3,), ctx)
     T = sc.TreeSpace.from_template((0, 0), [leaf, leaf])
     d = ctx.asarray([1.0, 4.0, 6.0, 2.0, 5.0, 7.0])
-    act = lambda x: (x[0] * d[:3], x[1] * d[3:])
+    def act(x):
+        return (x[0] * d[:3], x[1] * d[3:])
     A = sc.MatrixFreeLinOp(act, act, T, T, ctx)
     rng = np.random.default_rng(1)
     X0 = T.stacked(2).element((ctx.asarray(rng.normal(size=(2, 3))), ctx.asarray(rng.normal(size=(2, 3)))))

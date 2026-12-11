@@ -250,7 +250,8 @@ def _herm_t(ops: Any, A: Any) -> Any:
 
 def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
     """Frobenius pairing of two LowRankElements without forming an n x n matrix when r < n."""
-    pair = lambda S1, S2: ops.sum(ops.real(ops.conj(S1) * S2))
+    def pair(S1, S2):
+        return ops.sum(ops.real(ops.conj(S1) * S2))
     r1, r2 = x.d.shape[0], y.d.shape[0]
     if (r1 if x is y else r1 + r2) >= n:
         # Factors as wide as the space: the dense products are no larger, exact and smooth.
