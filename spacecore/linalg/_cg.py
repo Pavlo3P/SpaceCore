@@ -116,7 +116,7 @@ def cg(
     )
     require_strict_cg_preconditions(A)
     check_input(A.codomain, b)
-    check_tol(tol, atol)
+    check_tol(A.ops, tol=tol, atol=atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
 
@@ -131,6 +131,8 @@ def cg(
         def precond(r: Any) -> Any:
             return r
     else:
+        if not isinstance(preconditioner, LinOp):
+            raise TypeError(f"cg: preconditioner must be a LinOp, got {type(preconditioner).__name__}.")
         if preconditioner.domain != A.domain or preconditioner.codomain != A.domain:
             raise ValueError("cg: the preconditioner must map A.domain to itself.")
         precond = preconditioner._apply_core

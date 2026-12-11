@@ -72,11 +72,25 @@ def check_interval(interval: int, name: str = "check_every") -> int:
     return interval
 
 
-def check_tol(*tols: Any) -> None:
-    """Reject a negative or non-finite Python tolerance; array tolerances are the caller's to check."""
-    for tol in tols:
-        if isinstance(tol, Real) and not (isfinite(tol) and tol >= 0):
-            raise ValueError(f"Tolerances must be finite and nonnegative, got {tol!r}.")
+def check_tol(ops: Any, **tols: Any) -> None:
+    """Reject a tolerance that is not a real scalar, or that is negative or non-finite.
+
+    Arrays are checked for shape and dtype always, and for their value only when concrete:
+    a traced value cannot be read, so it is then the caller's to keep finite and nonnegative.
+    """
+    for name, tol in tols.items():
+        if isinstance(tol, Real):
+            value = tol
+        elif hasattr(tol, "shape") and hasattr(tol, "dtype"):
+            if tuple(tol.shape) != () or ops.is_complex_dtype(tol.dtype):
+                raise TypeError(f"{name} must be a real scalar, got shape {tuple(tol.shape)}, dtype {tol.dtype}.")
+            if ops.is_tracing():
+                continue
+            value = float(tol)
+        else:
+            raise TypeError(f"{name} must be a real scalar, got {type(tol).__name__}.")
+        if not (isfinite(value) and value >= 0):
+            raise ValueError(f"{name} must be finite and nonnegative, got {tol!r}.")
 
 
 def check_input(space: Any, x: Any) -> None:

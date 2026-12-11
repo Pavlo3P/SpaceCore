@@ -154,7 +154,7 @@ def power_iteration(
     # Start from the deterministic generic vector unless x0 is given.
     x = default_initial_vector(cast(Any, action)) if x0 is None else x0
     check_input(action.domain, x)
-    check_tol(tol)
+    check_tol(action.ops, tol=tol)
     eigenvalue, eigenvector, converged, num_iters, residual_norm = _power_iteration_core(action, x, tol, maxiter)
     return LinalgResult(eigenvector, converged, num_iters, residual_norm, eigenvalue=eigenvalue)
 

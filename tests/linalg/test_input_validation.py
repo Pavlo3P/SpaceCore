@@ -20,7 +20,7 @@ SOLVERS = {
 @pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("tol", [-1e-3, float("nan"), float("inf")])
 def test_rejects_invalid_tolerance(solver, tol):
-    with pytest.raises(ValueError, match="Tolerances"):
+    with pytest.raises(ValueError, match="tol must be finite and nonnegative"):
         SOLVERS[solver](tol=tol)
 
 

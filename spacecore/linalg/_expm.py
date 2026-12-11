@@ -79,7 +79,7 @@ def expm_multiply(
     A = require_hermitian_square(A, "expm_multiply")
     max_iter = check_interval(max_iter, "max_iter")
     check_input(A.domain, v)
-    check_tol(tol)
+    check_tol(A.ops, tol=tol)
 
     ops = A.ops
     ctx = A.ctx

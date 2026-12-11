@@ -94,7 +94,7 @@ def lsqr(
     # Validate once, up front.
     A = require_linop(A)
     check_input(A.codomain, b)
-    check_tol(tol, atol)
+    check_tol(A.ops, tol=tol, atol=atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
     if residual_mode not in {"exact", "recurrence"}:

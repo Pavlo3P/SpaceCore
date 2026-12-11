@@ -321,7 +321,7 @@ def lanczos_smallest(
     max_iter = check_interval(max_iter, "max_iter")
     check_every = check_interval(check_every)
     check_input(A.domain, initial_vector)
-    check_tol(tol)
+    check_tol(A.ops, tol=tol)
     ops = A.ops
     ctx = A.ctx
     real_dtype = ops.real_dtype(ctx.dtype)
