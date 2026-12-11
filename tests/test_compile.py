@@ -208,3 +208,25 @@ def test_user_loop_with_adjoint_and_captured_start_compiles(backend):
 
     y = ctx.asarray(np.array([0.0, 1.0, 0.2, 1.1, 0.0]))
     np.testing.assert_allclose(np.asarray(compile_(solve)(y)), np.asarray(solve(y)), rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+@pytest.mark.parametrize("order", ["left", "right", "in-loop"])
+def test_traced_tensor_scales_a_functional(order):
+    # Dynamo handled ``tensor * f`` itself; Algebraic.__torch_function__ routes it to the
+    # rule table, and the 0/1 shortcuts skip reading the traced scalar.
+    ctx, compile_ = _backend("torch")
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    f = sc.SquaredL2NormFunctional(X)
+    call = {"left": lambda x, w: (w * f)(x), "right": lambda x, w: (f * w)(x),
+            "in-loop": lambda x, w: ctx.ops.fori_loop(0, 3, lambda i, s: s + (w * f)(x), x.sum() * 0)}[order]
+    x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
+    np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
+
+
+def test_eager_zero_tensor_still_folds_to_the_zero_functional():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), dtype=torch.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
+    assert float((ctx.asarray(0.0) * indicator)(ctx.asarray([-1.0, 2.0]))) == 0.0

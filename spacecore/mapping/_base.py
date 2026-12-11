@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from functools import lru_cache
+from numbers import Number
 from typing import Any, Callable
 
 from .._checks import minimum_check_level
@@ -103,6 +104,18 @@ class Algebraic:
     """Operator overloads driven by the rule table; shared by ``Mapping`` and ``Element``."""
 
     __slots__ = ()
+
+    @classmethod
+    def __torch_function__(cls, func: Any, types: Any, args: Any = (), kwargs: Any = None) -> Any:
+        # Under torch.compile, Dynamo handles ``tensor * f`` itself and never reaches our
+        # reflected operator; torch's override protocol hands the call to this hook instead.
+        # Multiplication only, matched by identity: addition still reads scalar values.
+        import torch
+
+        if kwargs or func not in (torch.mul, torch.Tensor.mul, torch.Tensor.__mul__, torch.Tensor.__rmul__):
+            return NotImplemented
+        a, b = args
+        return _combine("mul", b, a) if func is torch.Tensor.__rmul__ else _combine("mul", a, b)
 
     def __add__(self, other: Any) -> Any:
         """Return ``self + other`` per the registered ``add`` rule."""
@@ -337,12 +350,15 @@ def make_scaled_of(family: type, scalar: Any, operand: Any) -> Any:
         raise TypeError(f"operand must be a {family.__name__}, got {type(operand).__name__}.")
     if not is_scalar_like(scalar):
         raise TypeError(f"scalar must be scalar-like, got {type(scalar).__name__}.")
-    # 0 gives zero, 1 gives the operand, nested scalars multiply out.
+    # 0 gives zero, 1 gives the operand, nested scalars multiply out. The shortcuts read the
+    # scalar's value, which a traced scalar does not have (torch.compile raises on the read);
+    # under tracing they apply to host scalars only.
     current = operand
+    host = isinstance(scalar, Number) or not operand.ops.is_tracing()
     while True:
-        if scalar_eq(scalar, 0):
+        if host and scalar_eq(scalar, 0):
             return family._Zero._of(operand.domain, operand.codomain, operand.ctx)
-        if scalar_eq(scalar, 1) or isinstance(current, ZeroNode):
+        if (host and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):
             return current
         if not isinstance(current, ScaledNode):
             return family._Scaled(scalar, current)
