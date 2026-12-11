@@ -72,13 +72,15 @@ and the objective difference.
 
     cost = sc.InnerProductFunctional(C, X)
     mass = sc.InnerProductFunctional(r, Y)
-    tau = sigma = .95 / np.sqrt(n + m)
+    tau = sigma = float(.95 / np.sqrt(n + m))
+    def pdhg_step(A, cone, C, r, p, y):
+        next_p = cone.project(p - tau * (C - A.H(y)))
+        return next_p, y + sigma * (r - A(2*next_p - p))
+
     p, y = X.zeros(), Y.element(Y.zeros())
     errors = []
     for _ in range(6000):
-        next_p = cone.project(p - tau * (C - A.H(y)))
-        y = y + sigma * (r - A(2*next_p - p))
-        p = next_p
+        p, y = pdhg_step(A, cone, C, r, p, y)
         violation = max(Y.norm(A(p) - r), np.maximum(A.H(y) - C, 0).max(),
                         abs(cost(p) - mass(y)))
         errors.append(violation)
@@ -169,3 +171,58 @@ positive kernel is small enough to represent directly in this example.
 
 Reduce the entropy parameter and check the marginals again. Compare the linear
 transport cost of the new plan with the linear-program value.
+
+Compare backends
+----------------
+
+Compare the linear-program PDHG solve using the number of updates needed for
+the certificate above. Construct the marginal map with the target backend's
+price space so that its named elements belong to that space.
+
+.. code:: python
+
+    import importlib.util
+    from timeit import repeat
+
+    # NumPy runs eagerly. Warm each compiler before starting the clock.
+    backends = {"NumPy": (sc.Context(sc.NumpyOps(), np.float64), lambda f: f, lambda x: x)}
+    if importlib.util.find_spec("jax"):
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+    if importlib.util.find_spec("torch"):
+        import torch
+        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
+                               lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
+
+    steps = len(errors)
+
+    def make(ctx):
+        plans, duals = X.convert(ctx), Y.convert(ctx)
+        rhs = duals.element({"source": ctx.asarray(a), "target": ctx.asarray(b)})
+
+        def sums(plan):
+            return duals.element({"source": plan.sum(axis=1), "target": plan.sum(axis=0)})
+
+        operator = sc.MatrixFreeLinOp(sums, prices, plans, duals)
+        nonnegative = sc.NonnegativeOrthant(plans)
+
+        def solve(data):
+            def step(_, state):
+                return pdhg_step(operator, nonnegative, data, rhs, *state)
+            start = (plans.zeros(), duals.element(duals.zeros()))
+            return ctx.ops.fori_loop(0, steps, step, start)[0]
+        return solve
+
+    answers = {}
+    for name, (context, compile_, synchronize) in backends.items():
+        solve = compile_(make(context))
+        data = context.asarray(C)
+        answers[name] = np.asarray(synchronize(solve(data)))
+        np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-7, atol=3e-8)
+        times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)
+        print(f"{name}: {1e3 * np.median(times):.2f} ms")
+    np.testing.assert_allclose(answers["NumPy"], reference.x.reshape(n, m), rtol=1e-7, atol=3e-8)
+
+The five runs time only PDHG. The certificate, SciPy reference solve and
+entropy-regularized comparison are outside the timed region.

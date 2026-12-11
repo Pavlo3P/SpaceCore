@@ -73,6 +73,11 @@ equation remains unsatisfied after each sweep.
 
 .. code:: python
 
+    def sweep(A, B, D, rhs, x):
+        u = sc.cg(A, rhs.u - B.H(x.p), maxiter=3, check_every=1, tol=1e-13).x
+        p = sc.cg(D, rhs.p - B(u), maxiter=2, check_every=1, tol=1e-13).x
+        return State(u, p)
+
     x = T.zeros()
     residuals = []
     for _ in range(90):
@@ -80,9 +85,7 @@ equation remains unsatisfied after each sweep.
         residuals.append((U.norm(r.u - b.u), P.norm(r.p - b.p)))
         if max(residuals[-1]) <= 1e-11:
             break
-        u = sc.cg(fast_A, b.u - B.H(x.p), maxiter=3, check_every=1, tol=1e-13).x
-        p = sc.cg(D, b.p - B(u), maxiter=2, check_every=1, tol=1e-13).x
-        x = State(u, p)
+        x = sweep(fast_A, B, D, b, x)
 
     K_ref = np.block([[A0.A + A1.A, B.A.T], [B.A, np.diag([5., 4.])]])
     assert np.linalg.eigvalsh(K_ref).min() > 0
@@ -114,3 +117,52 @@ equation remains unsatisfied after each sweep.
 
 Try reversing the update order. The block solved last should now be the one
 with a residual at roundoff.
+
+Compare backends
+----------------
+
+Run the number of completed block sweeps from the convergence plot. Supply the
+two right-hand sides as separate named blocks. Each sweep uses the same two
+CG solves, and flattening the answer makes it comparable to the dense reference.
+
+.. code:: python
+
+    import importlib.util
+    from timeit import repeat
+
+    # NumPy runs eagerly. Warm each compiler before starting the clock.
+    backends = {"NumPy": (sc.Context(sc.NumpyOps(), np.float64), lambda f: f, lambda x: x)}
+    if importlib.util.find_spec("jax"):
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+    if importlib.util.find_spec("torch"):
+        import torch
+        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
+                               lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
+
+    sweeps = len(residuals) - 1
+
+    def make(ctx):
+        space = T.convert(ctx)
+        Au, coupling, Dp = fast_A.convert(ctx), B.convert(ctx), D.convert(ctx)
+
+        def solve(rhs):
+            def step(_, x):
+                return sweep(Au, coupling, Dp, rhs, x)
+            x = ctx.ops.fori_loop(0, sweeps, step, space.zeros())
+            return space.flatten(x)
+        return solve
+
+    answers = {}
+    for name, (context, compile_, synchronize) in backends.items():
+        solve = compile_(make(context))
+        data = State(context.asarray(b.u), context.asarray(b.p))
+        answers[name] = np.asarray(synchronize(solve(data)))
+        np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=5e-10)
+        times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)
+        print(f"{name}: {1e3 * np.median(times):.2f} ms")
+    np.testing.assert_allclose(answers["NumPy"], reference, rtol=1e-9, atol=5e-10)
+
+The median includes both block solves at every sweep. The dense reference
+solve and the residual history are outside the timed region.

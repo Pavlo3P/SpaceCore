@@ -56,12 +56,14 @@ step moves toward the observations and the prox soft-thresholds the result.
 
 .. code:: python
 
-    t = 1 / np.max(a**2)
-    adjoint = A.H
+    t = float(1 / np.max(a**2))
+    def update(A, penalty, x, data):
+        return penalty.prox(x - t * A.H(A(x) - data), t)
+
     x = X.zeros()
     values = [objective(x)]
     for _ in range(140):
-        x = penalty.prox(x - t * adjoint(A(x) - b), t)
+        x = update(A, penalty, x, b)
         values.append(objective(x))
 
     # The diagonal instance separates into eight scalar minimizations.
@@ -103,3 +105,47 @@ was checked.
 Change the penalty to 0.30 and rerun the example. A coordinate vanishes
 as soon as :math:`|a_i b_i|\leq\lambda`. A dense design matrix uses the
 same loop and a step chosen from that matrix's spectral norm.
+
+Compare backends
+----------------
+
+Time the same 140 proximal-gradient steps on each installed backend. The scalar
+solution checks the returned vector, including the coordinates that vanish.
+
+.. code:: python
+
+    import importlib.util
+    from timeit import repeat
+
+    # NumPy runs eagerly. Warm each compiler before starting the clock.
+    backends = {"NumPy": (sc.Context(sc.NumpyOps(), np.float64), lambda f: f, lambda x: x)}
+    if importlib.util.find_spec("jax"):
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+    if importlib.util.find_spec("torch"):
+        import torch
+        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
+                               lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
+
+    def make(ctx):
+        operator, shrink = A.convert(ctx), penalty.convert(ctx)
+
+        def solve(data):
+            def step(_, x):
+                return update(operator, shrink, x, data)
+            return ctx.ops.fori_loop(0, 140, step, operator.domain.zeros())
+        return solve
+
+    answers = {}
+    for name, (context, compile_, synchronize) in backends.items():
+        solve = compile_(make(context))
+        data = context.asarray(b)
+        answers[name] = np.asarray(synchronize(solve(data)))
+        np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=1e-9)
+        times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)
+        print(f"{name}: {1e3 * np.median(times):.2f} ms")
+    np.testing.assert_allclose(answers["NumPy"], exact, rtol=1e-9, atol=1e-9)
+
+Each line is the median of five warm solves. The timed loop omits the objective
+history used for the plot.
