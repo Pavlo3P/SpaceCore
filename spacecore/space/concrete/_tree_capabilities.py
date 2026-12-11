@@ -118,8 +118,7 @@ class TreeSpectralDecomposition(PyTreeNode):
         """Compare layouts and entries exactly, retaining backend Boolean scalars under tracing."""
         if type(self) is not type(other):
             return NotImplemented
-        a, b = self._structure, other._structure
-        if a is not b and a != b:
+        if self.treedef is not other.treedef and self._structure != other._structure:
             return False
 
         def equal_leaf(x, y):

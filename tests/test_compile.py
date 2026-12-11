@@ -209,7 +209,8 @@ def test_independent_tree_layouts_compare_inside_a_trace(backend):
         a = left.spectral_decompose(tree)
         b = right.spectral_decompose(tree)
         matches = left == right and left != wrong_empty and left != wrong_kind
-        return a.to_tree()["x"] + matches, a == b
+        manual = sc.TreeSpectralDecomposition(a.eigvals, a.frames, left.treedef)
+        return a.to_tree()["x"] + matches, (a == b) & (a == manual) & (manual == a)
 
     x = ctx.asarray([1., 2.])
     values, equal_spectra = compile_(compare)(x)
