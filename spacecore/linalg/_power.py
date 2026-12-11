@@ -94,7 +94,9 @@ def power_iteration(
         ``hess_quad(x, Hx=None)`` and ``hess_residual_norm(x, Hx, eigenvalue)`` for the
         diagnostics. For a spectral norm of a rectangular ``B``, pass ``B.H @ B``.
     x0 : array-like or None, optional
-        Nonzero initial vector; normalized ones by default. A zero start raises eagerly
+        Nonzero initial vector. By default a normalized deterministic vector with generic
+        coordinates ``1 + cos(0.618 k) / 2``, so it is not in the kernel of a Laplacian or
+        difference operator. A zero start raises eagerly
         and returns a NaN eigenvalue with ``converged=False`` under tracing.
     tol : float, optional
         Converged when ``norm(A @ x - eigenvalue * x) < tol``.
@@ -149,7 +151,7 @@ def power_iteration(
 
     maxiter = check_maxiter(maxiter, cast(Any, action))
 
-    # Start from normalized ones unless x0 is given.
+    # Start from the deterministic generic vector unless x0 is given.
     x = default_initial_vector(cast(Any, action)) if x0 is None else x0
     check_input(action.domain, x)
     check_tol(tol)
