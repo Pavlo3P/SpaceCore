@@ -49,8 +49,8 @@ otherwise independent.
   under ``torch.compile``, then compares its time with a plain-array loop.
 * :doc:`05_duality_and_constraints` writes a primal-dual method from proximal maps and
   adjoints, and handles constraints through their projections.
-* :doc:`07_manifold_descent` works with matrix unknowns in a geometry defined by an
-  operator.
+* :doc:`06_low_rank_maxcut` solves a semidefinite relaxation for a factor of the matrix,
+  certifies the answer with a dual matrix and rounds it to a cut.
 
 .. toctree::
    :hidden:
@@ -61,4 +61,4 @@ otherwise independent.
    03_structured_unknowns
    04_compiled
    05_duality_and_constraints
-   07_manifold_descent
+   06_low_rank_maxcut
