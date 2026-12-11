@@ -411,20 +411,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         # eager torch keeps a list, which never copies the basis.
         return _TorchTree if self.is_tracing() else None
 
-    def _as_carry(self, leaves: Any, inputs: tuple[Any, ...] = ()) -> tuple[Any, ...]:
-        # torch's loop operators carry tensors only (lift Python counters and flags), and
-        # reject a leaf that aliases an input or another leaf (CG starts with p is r), so
-        # such leaves are cloned: one copy per aliased leaf, none in the common case.
-        seen: list[Any] = list(inputs)
-
-        def own(x: Any) -> Any:
-            if isinstance(x, (bool, int, float, complex)):
-                return self.torch.as_tensor(x)
-            x = x.clone() if any(x is y for y in seen) else x
-            seen.append(x)
-            return x
-
-        return tuple(own(x) for x in leaves)
+    def _as_carry(self, leaves: Any) -> tuple[Any, ...]:
+        # A view or detached tensor can alias another leaf without being the same Python object.
+        # Torch control flow requires independent tensor storage at every boundary.
+        return tuple(x.clone() if self.torch.is_tensor(x) else self.torch.as_tensor(x) for x in leaves)
 
     def while_loop(self, cond_fun: Callable[[Any], Any], body_fun: Callable[[Any], Any], init_val: Any) -> Any:
         """Eagerly a Python loop; under ``torch.compile`` torch's native ``while_loop``, one graph."""
@@ -436,16 +426,14 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
 
         def body(*xs: Any) -> tuple[Any, ...]:
             out = body_fun(_pytree.tree_unflatten(list(xs), spec))
-            return self._as_carry(_pytree.tree_flatten(out)[0], xs)
+            return self._as_carry(_pytree.tree_flatten(out)[0])
 
         def cond(*xs: Any) -> Any:
             # A predicate may return a carried flag unchanged; torch rejects that as aliasing.
-            return self.torch.as_tensor(cond_fun(_pytree.tree_unflatten(list(xs), spec))).clone()
+            return self._as_carry((cond_fun(_pytree.tree_unflatten(list(xs), spec)),))[0]
 
-        # A carry leaf may also be captured by the body's closure (x0 = y with y used in the
-        # update), which torch rejects as aliasing; closures are invisible here, so every
-        # initial leaf is cloned: one copy per loop call, none per iteration.
-        out = self.torch.while_loop(cond, body, self._as_carry(leaves, tuple(leaves)))
+        # The body may also close over an initial tensor (for example, a solver initialized at its data).
+        out = self.torch.while_loop(cond, body, self._as_carry(leaves))
         return _pytree.tree_unflatten(list(out), spec)
 
     def take(self, x: DenseArray, indices: DenseArray, axis: int | None = None) -> NativeArray:
@@ -491,9 +479,7 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         def branch(fun: Callable[..., Any]) -> Callable[..., Any]:
             def run(*xs: Any) -> tuple[Any, ...]:
                 leaves = _pytree.tree_leaves(fun(*_pytree.tree_unflatten(list(xs), in_spec)))
-                # A branch may return an operand or a captured outer tensor unchanged; torch.cond
-                # rejects both as aliasing, so every tensor output is cloned (compile path only).
-                return self._as_carry(leaves, tuple(leaves))
+                return self._as_carry(leaves)
             return run
 
         out = self.torch.cond(self.torch.as_tensor(pred), branch(true_fun), branch(false_fun), tuple(in_leaves))

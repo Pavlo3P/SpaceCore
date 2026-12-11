@@ -242,3 +242,19 @@ def test_sparse_linop_accepts_compressed_torch_layouts(layout):
     x = ctx.asarray([1.0, -2.0])
     torch.testing.assert_close(op(x), dense @ x)
     torch.testing.assert_close(op.H(x), dense.T @ x)
+
+
+@pytest.mark.parametrize("returned", ["slice", "detach"])
+def test_compiled_while_loop_carry_may_share_storage(ops, returned):
+    import torch
+
+    def run(x):
+        def step(state):
+            count, value = state
+            alias = value[:] if returned == "slice" else value.detach()
+            return count + 1, alias
+
+        return ops.while_loop(lambda state: state[0] < 2, step, (0, x))[1]
+
+    x = torch.tensor([1.0, 2.0])
+    torch.testing.assert_close(torch.compile(run, fullgraph=True)(x), x)
