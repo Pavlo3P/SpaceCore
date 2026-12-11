@@ -258,3 +258,22 @@ def test_compiled_while_loop_carry_may_share_storage(ops, returned):
 
     x = torch.tensor([1.0, 2.0])
     torch.testing.assert_close(torch.compile(run, fullgraph=True)(x), x)
+
+
+@pytest.mark.regression("torch-dense-batched-loop-alias")
+def test_two_dense_vapply_calls_in_a_compiled_loop():
+    # Row-major (2, 5) block: the _A2T view was lifted twice (aliasing); A2 @ v.T broke carry strides.
+    torch = pytest.importorskip("torch")
+    import spacecore as sc
+
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    X = sc.DenseCoordinateSpace((5,), ctx)
+    M = np.random.default_rng(0).normal(size=(5, 5))
+    M = M + M.T
+    A = sc.DenseLinOp(ctx.asarray(M), X, X, ctx)
+    f = torch.compile(lambda x: ctx.ops.fori_loop(0, 3, lambda i, y: A.vapply(A.vapply(y)) / 10, x), fullgraph=True)
+    x = torch.ones(2, 5, dtype=torch.float64)
+    expected = x.numpy()
+    for _ in range(3):
+        expected = expected @ M @ M / 10
+    np.testing.assert_allclose(f(x).numpy(), expected, rtol=1e-12)

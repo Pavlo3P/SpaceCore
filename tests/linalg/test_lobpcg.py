@@ -169,3 +169,27 @@ def test_complex_eigenlines_are_not_doubled(numpy_ctx):
     r = sc.lobpcg(sc.DenseLinOp(ctx.asarray(H), X, X, ctx), X0, tol=1e-9, max_iter=300)
     assert r.converged
     np.testing.assert_allclose(r.eigenvalue, np.linalg.eigvalsh(H)[:2], atol=1e-8)
+
+
+@pytest.mark.regression("stacked-bound-tree-block")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_block_bound_to_the_stacked_tree(backend):
+    # A.domain.stacked(k).element(raw) used to raise "bound to a different TreeSpace".
+    if backend == "numpy":
+        ctx, compile_ = sc.Context(sc.NumpyOps(), np.float64), lambda f: f
+    elif backend == "jax":
+        jax = pytest.importorskip("jax")
+        jax.config.update("jax_enable_x64", True)
+        ctx, compile_ = sc.Context(sc.JaxOps(), np.float64), jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx, compile_ = sc.Context(sc.TorchOps(), torch.float64), lambda f: torch.compile(f, fullgraph=True)
+    leaf = sc.DenseCoordinateSpace((3,), ctx)
+    T = sc.TreeSpace.from_template((0, 0), [leaf, leaf])
+    d = ctx.asarray([1.0, 4.0, 6.0, 2.0, 5.0, 7.0])
+    act = lambda x: (x[0] * d[:3], x[1] * d[3:])
+    A = sc.MatrixFreeLinOp(act, act, T, T, ctx)
+    rng = np.random.default_rng(1)
+    X0 = T.stacked(2).element((ctx.asarray(rng.normal(size=(2, 3))), ctx.asarray(rng.normal(size=(2, 3)))))
+    r = compile_(lambda X0: sc.lobpcg(A, X0, tol=1e-10, max_iter=100))(X0)
+    np.testing.assert_allclose(np.asarray(r.eigenvalue), [1.0, 2.0], atol=1e-9)

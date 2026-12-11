@@ -80,8 +80,9 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         return v @ self._A2.conj() if self._is_complex else v @ self._A2
 
     def _forward_rows(self, v: Any) -> Any:
-        # v @ A2^T, the rows of A applied to rows of v, on A2 itself for the same reason.
-        return (self._A2 @ v.T).T
+        # v @ A2^T, the rows of A applied to rows of v. The transpose is taken here, in the
+        # traced code, so the loop lifts only A2; a row-major product keeps v's layout.
+        return v @ self.ops.transpose(self._A2, (1, 0))
 
     def _apply_core(self, x: Any) -> Any:
         # Flat or fused: one matvec. Tensor: reshape around it. Else the spaces' flatten/unflatten.

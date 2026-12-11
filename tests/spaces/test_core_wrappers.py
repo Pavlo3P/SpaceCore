@@ -70,3 +70,40 @@ def test_jordan_operations_check_and_stacks_use_the_base_core():
     x = ctx.asarray(np.stack([np.diag([1.0, 2.0]), np.diag([3.0, 4.0]), np.eye(2)]))
     np.testing.assert_allclose(S.spectrum(x), [[1.0, 2.0], [3.0, 4.0], [1.0, 1.0]])
     np.testing.assert_allclose(S.trace(x), 3.0 + 7.0 + 2.0)
+
+
+class _ScalarJordan(sc.RealField, sc.EuclideanJordanAlgebraSpace):
+    """The real line with ordinary multiplication as its Jordan product."""
+
+    unit = sc.RealField.ones
+
+    def _jordan_core(self, x, y):
+        return x * y
+
+    def _spectrum_core(self, x):
+        return self.ops.reshape(x, (1,))
+
+    def _spectral_decompose_core(self, x):
+        return self._spectrum_core(x), None
+
+    def _from_spectrum_core(self, eigvals, frame=None):
+        return eigvals[0]
+
+
+@pytest.mark.covers("RealField.stacked", "InnerProductSpace.stacked", "VectorSpace.stacked")
+def test_real_scalar_stack_membership_and_inner_product():
+    field = sc.RealField(_ctx(), check_level="standard")
+    stack = field.stacked(2)
+    x = field.ctx.asarray([2., -3.])
+    np.testing.assert_allclose(stack.add(x, x), [4., -6.])
+    np.testing.assert_allclose(stack.inner(x, x), 13.)
+    with pytest.raises(sc.SpaceValidationError):
+        stack.check_member(field.ctx.asarray([2.]))
+
+
+@pytest.mark.covers("JordanAlgebraSpace.stacked", "EuclideanJordanAlgebraSpace.stacked")
+def test_noncoordinate_jordan_stack_uses_the_base_geometry():
+    line = _ScalarJordan(_ctx())
+    stack = line.stacked(2)
+    x, y = line.ctx.asarray([2., -3.]), line.ctx.asarray([4., 1.])
+    np.testing.assert_allclose(stack.inner(x, y), sum(line.inner(a, b) for a, b in zip(x, y)))

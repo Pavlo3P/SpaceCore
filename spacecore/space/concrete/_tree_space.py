@@ -397,10 +397,16 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         """Flatten a matching Python tree value into ordered leaves."""
         # A bound TreeElement already holds ordered leaves; a plain tree must match the structure.
         if isinstance(value, TreeElement):
-            if value.space != self:
+            # A block bound to this tree's stack also flattens, so batched calls accept it.
+            if value.space != self and not self._is_stack_of(value.space):
                 raise TypeError("TreeElement is bound to a different TreeSpace.")
             return value.leaves
         return self._layout.flatten(value)
+
+    def _is_stack_of(self, other: Any) -> bool:
+        """Whether ``other`` stacks this tree's leaf spaces, in order; compared without building a stack."""
+        return (isinstance(other, TreeSpace) and other.arity == self.arity
+                and all(getattr(o, "base", None) == s for o, s in zip(other.leaf_spaces, self.leaf_spaces)))
 
     def unflatten_tree(self, leaves: Sequence[Any]) -> Any:
         """Rebuild the configured Python tree from ordered leaves."""
