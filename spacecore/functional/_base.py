@@ -140,20 +140,22 @@ class Functional(Mapping, Generic[Domain]):
 
         return apply_prox(self, x, step)
 
+    @checked_method(in_space="domain", out_space="domain", core=None)
     def conjugate_prox(self, x: Any, step: Any) -> Any:
-        r"""Return the conjugate prox by Hilbert-space Moreau decomposition.
+        r"""Return the conjugate proximal map in the domain metric.
 
         The conjugate is ``f*_X(p) = sup_z Re <p,z>_X - f(z)``: dual variables
         are Riesz representers in the same space, not raw coordinate covectors.
         Thus ``prox_(step f*_X)(x) = x - step prox_(f/step)(x/step)``.
+        Built-in norms, constants and orthants have direct rules that avoid
+        cancellation. A primal-only rule uses Moreau and requires its rescaled
+        argument and reciprocal step to be representable.
         Requires a valid convex prox and a finite, strictly positive step.
         See Beck, *First-Order Methods in Optimization*, Thm 6.45, p. 160.
         """
-        from ._prox import validate_step
+        from ._prox import apply_conjugate_prox
 
-        validate_step(step, self, "conjugate_prox")
-        X = self.domain
-        return X.axpy(-step, self.prox(X.scale(1 / step, x), 1 / step), x)
+        return apply_conjugate_prox(self, x, step)
 
     @checked_method(in_space="domain")
     def differential(self, x: Any, *args: Any, **kwargs: Any) -> Any:

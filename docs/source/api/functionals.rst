@@ -67,9 +67,9 @@ Optional proximal methods
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Use ``Functional.prox(x, step)`` for a registered closed-form proximal map
-in the domain metric. ``conjugate_prox`` computes the conjugate proximal map
-by Hilbert-space Moreau decomposition. ``IndicatorFunctional`` uses the
-projection of a closed convex set. For conventions, supported rules, compiled
+in the domain metric. ``conjugate_prox`` uses a direct dual rule when one is
+available. A custom primal rule also supplies a dual step through Moreau's
+identity. ``IndicatorFunctional`` uses the projection of a closed convex set. For conventions, supported rules, compiled
 execution and custom representations, see :doc:`../design/proximal_contract`.
 
 .. autosummary::

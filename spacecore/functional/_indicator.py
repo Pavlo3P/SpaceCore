@@ -45,4 +45,8 @@ class IndicatorFunctional(Functional):
         return self.ops.where(member, self.codomain.ctx.asarray(0.0),
                               self.codomain.ctx.asarray(float("inf")))
 
-register("prox", IndicatorFunctional, object, lambda f, geometry, x, step: f.constraint.project(x))
+def _project_indicator(f, geometry, x, step):
+    return f.constraint.project(x)
+
+
+register("prox", IndicatorFunctional, object, _project_indicator)

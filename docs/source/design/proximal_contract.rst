@@ -38,7 +38,7 @@ objective. On a complex space, use the real inner product for the pairing.
 Conjugate prox
 --------------
 
-``f.conjugate_prox(p, step)`` uses the Moreau decomposition in the domain's
+``f.conjugate_prox(p, step)`` satisfies the Moreau identity in the domain's
 metric. The argument ``p`` represents the dual element through the Riesz map.
 The scaled identity is Beck, *First-Order Methods in Optimization* (2017),
 Theorem 6.45, p. 160, applied to the real Hilbert space of the objective.
@@ -50,7 +50,13 @@ Theorem 6.45, p. 160, applied to the real Hilbert space of the objective.
      &= p-t\operatorname{prox}^{X}_{f/t}(p/t).
 
 With diagonal metric ``W`` and ``f(x) = lam * ||x||_1``, the conjugate is the
-indicator of ``|W p| <= lam``. Its prox clips to these bounds.
+indicator of ``|W p| <= lam``. Its prox clips to these bounds. The built-in
+squared norm, finite constants and nonnegative orthant also use direct dual
+formulas. Positive scalings and finite additive shifts retain them. This avoids
+subtracting two large, nearly equal vectors to recover a small dual result.
+
+A custom primal-only rule uses the displayed Moreau formula and needs its
+reciprocal step and scaled input to be representable in the backend dtype.
 
 Sets and indicators
 -------------------

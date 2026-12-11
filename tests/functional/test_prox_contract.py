@@ -286,3 +286,141 @@ def test_indicator_reports_its_missing_derivative_capability():
             operation(x)
     with pytest.raises(NotImplementedError):
         f.vgrad(np.stack((x, x)))
+
+
+@pytest.mark.regression("conjugate-prox-cancellation")
+@pytest.mark.covers("Functional.conjugate_prox")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_direct_conjugates_preserve_unit_results(backend):
+    X = space(backend, level="none")
+    magnitude, weight = (3e38, 1e-20) if backend == "jax" else (1.6e308, 1e-200)
+    x = X.ctx.asarray([magnitude, -magnitude, 0.])
+    t = X.ctx.asarray(magnitude)
+    square = sc.SquaredL2NormFunctional(X, check_level="none")
+    weighted_l1 = 3.0 * sc.L1NormFunctional(X, check_level="none") + 2.
+    indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X), check_level="none")
+
+    def evaluate(p, step, alpha):
+        scaled = sc.ScaledFunctional(alpha, square, check_level="none")
+        return (square.conjugate_prox(p, step), weighted_l1.conjugate_prox(p, 1.),
+                indicator.conjugate_prox(p, step), scaled.conjugate_prox(p, step))
+
+    runs = [evaluate]
+    if backend == "jax":
+        import jax
+        runs.append(jax.jit(evaluate))
+    if backend == "torch":
+        import torch
+        runs.append(torch.compile(evaluate, fullgraph=True))
+    for run in runs:
+        quadratic, clipped, polar, small = run(x, t, X.ctx.asarray(weight))
+        np.testing.assert_allclose(array(X, quadratic), [1., -1., 0.], atol=2e-6)
+        np.testing.assert_allclose(array(X, clipped), [1.5, -.6, 0.], atol=2e-6)
+        np.testing.assert_allclose(array(X, polar), [0., -magnitude, 0.], atol=2e-6)
+        np.testing.assert_allclose(array(X, small), [weight, -weight, 0.], atol=0, rtol=2e-6)
+
+
+@pytest.mark.regression("conjugate-prox-cancellation")
+def test_builtin_conjugates_allow_subnormal_step_and_large_quadratic_scale():
+    X = space()
+    x = X.ctx.asarray([2., -3., .5])
+    t = 1e-309
+    square = sc.SquaredL2NormFunctional(X)
+    cases = (
+        (square, x),
+        (sc.L1NormFunctional(X), np.clip(x, -1/np.array([2., 5., 3.]), 1/np.array([2., 5., 3.]))),
+        (sc.ConstantFunctional(X, 2.), np.zeros_like(x)),
+        (sc.IndicatorFunctional(sc.NonnegativeOrthant(X)), np.minimum(x, 0.)),
+    )
+    for functional, expected in cases:
+        np.testing.assert_allclose(functional.conjugate_prox(x, t), expected)
+    np.testing.assert_allclose((1e308*square).conjugate_prox(x, 1e308), x / 2)
+    wide = X.ctx.asarray([1e200, -1e200, 0.])
+    expected = [1e-200, -1e-200, 0.]
+    np.testing.assert_allclose((1e-200*square).conjugate_prox(wide, 1e200),
+                               expected, atol=0, rtol=1e-14)
+
+
+@pytest.mark.regression("conjugate-prox-cancellation")
+def test_specialized_primal_override_keeps_its_moreau_dual():
+    class TwiceSquared(sc.SquaredL2NormFunctional):
+        def _value_core(self, x):
+            return self.domain.real_inner(x, x)
+
+        def _grad_core(self, x):
+            return self.domain.scale(2, x)
+
+    # A user registration changes this subclass's prox without changing the parent rule.
+    register("prox", TwiceSquared, object, lambda f, geometry, x, step: f.domain.scale(1/(1+2*step), x))
+    X = space()
+    f = TwiceSquared(X)
+    x = X.ctx.asarray([.5, -2., 3.])
+    np.testing.assert_allclose(f.conjugate_prox(x, .7), 2*x/(2+.7))
+    np.testing.assert_allclose((2*f+1).conjugate_prox(x, .7), 4*x/(4+.7))
+
+    class PublicProx(sc.SquaredL2NormFunctional):
+        _value_core = TwiceSquared._value_core
+        _grad_core = TwiceSquared._grad_core
+
+        def prox(self, x, step):
+            return self.domain.scale(1/(1+2*step), x)
+
+    overridden = PublicProx(X)
+    np.testing.assert_allclose(overridden.conjugate_prox(x, .7), 2*x/(2+.7))
+    with pytest.raises(sc.CapabilityError, match="reciprocal step"):
+        overridden.conjugate_prox(x, 1e-309)
+
+
+@pytest.mark.regression("conjugate-prox-cancellation")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_complex_conjugate_projects_radially_without_overflow(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.complex64)
+        compile_fn = jax.jit
+        component = 3e38
+    elif backend == "torch":
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.complex128)
+        compile_fn = lambda fn: torch.compile(fn, fullgraph=True)
+        component = 1.6e308
+    else:
+        ctx = sc.Context(sc.NumpyOps(), np.complex128)
+        compile_fn = None
+        component = 1.6e308
+    X = sc.DenseCoordinateSpace((3,), ctx, check_level="none")
+    disk = sc.L1NormFunctional(X, check_level="none")
+    p = ctx.asarray([complex(component, component), .125-.25j, 0.j])
+    expected = [(1+1j)/np.sqrt(2), .125-.25j, 0.]
+    def project(z):
+        return disk.conjugate_prox(z, .5)
+    with np.errstate(over="raise", invalid="raise"):
+        np.testing.assert_allclose(array(X, project(p)), expected, atol=2e-6)
+        if compile_fn is not None:
+            np.testing.assert_allclose(array(X, compile_fn(project)(p)), expected, atol=2e-6)
+
+
+@pytest.mark.regression("constant-prox-trace-check")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_constant_proxes_share_metadata_only_under_cheap_trace_checks(backend):
+    X = space(backend, level="cheap")
+    if backend == "jax":
+        import jax
+        compile_fn = jax.jit
+    else:
+        import torch
+        compile_fn = lambda fn: torch.compile(fn, fullgraph=True)
+
+    def both(x, offset):
+        f = sc.ConstantFunctional(X, offset, check_level="cheap")
+        return f.prox(x, .3), f.conjugate_prox(x, .3)
+
+    previous = sc.get_traced_check_level()
+    try:
+        sc.set_traced_check_level("cheap")
+        value = X.ctx.asarray([1., 2., 3.])
+        primal, dual = compile_fn(both)(value, X.ctx.asarray(2.))
+        np.testing.assert_allclose(array(X, primal), [1., 2., 3.])
+        np.testing.assert_array_equal(array(X, dual), [0., 0., 0.])
+    finally:
+        sc.set_traced_check_level(previous)

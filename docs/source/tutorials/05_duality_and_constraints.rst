@@ -9,7 +9,7 @@ Specify the constraints
 -----------------------
 
 Write :math:`P\in\mathbb R^{n\times m}` for the plan, :math:`C` for its
-cost matrix and :math:`r=(a,b)\in\mathbb R^{n+m}` for the prescribed masses.
+cost matrix and :math:`r=(a,b)\in\mathbb R^n\times\mathbb R^m` for the prescribed masses.
 The transport problem is
 
 .. math::
@@ -17,8 +17,9 @@ The transport problem is
    \min_{P\geq0}\ \langle C,P\rangle
    \quad\text{subject to}\quad A(P)=(P\mathbf1,P^\top\mathbf1)=r.
 
-The adjoint converts a vector of source and destination prices into one
-price sum per route. A dot-product check exercises both directions.
+The adjoint adds a source price and a destination price for each route.
+A tree element keeps those two sets of prices in named blocks. A dot-product
+check exercises both directions.
 
 .. code:: python
 
@@ -31,16 +32,17 @@ price sum per route. A dot-product check exercises both directions.
     source = np.array([0., .42, 1.])
     target = np.array([.05, .27, .65, .92])
     C = (source[:, None] - target[None, :])**2
-    r = np.r_[a, b]
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace(C.shape, ctx)
-    Y = sc.DenseCoordinateSpace(r.shape, ctx)
+    U, V = sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx)
+    Y = sc.TreeSpace.from_template({"source": 0, "target": 0}, (U, V))
+    r = Y.element({"source": a, "target": b})
 
     def marginals(p):
-        return np.r_[p.sum(axis=1), p.sum(axis=0)]
+        return Y.element({"source": p.sum(axis=1), "target": p.sum(axis=0)})
 
     def prices(y):
-        return y[:n, None] + y[n:][None, :]
+        return y["source"][:, None] + y["target"][None, :]
 
     A = sc.MatrixFreeLinOp(marginals, prices, X, Y)
     cone = sc.NonnegativeOrthant(X)
@@ -71,22 +73,23 @@ and the objective difference.
     cost = sc.InnerProductFunctional(C, X)
     mass = sc.InnerProductFunctional(r, Y)
     tau = sigma = .95 / np.sqrt(n + m)
-    p, y = X.zeros(), Y.zeros()
+    p, y = X.zeros(), Y.element(Y.zeros())
     errors = []
     for _ in range(6000):
         next_p = cone.project(p - tau * (C - A.H(y)))
         y = y + sigma * (r - A(2*next_p - p))
         p = next_p
-        violation = max(np.linalg.norm(A(p) - r), np.maximum(A.H(y) - C, 0).max(),
+        violation = max(Y.norm(A(p) - r), np.maximum(A.H(y) - C, 0).max(),
                         abs(cost(p) - mass(y)))
         errors.append(violation)
         if violation < 1e-9:
             break
 
     basis = np.eye(n*m).reshape(n*m, n, m)
-    matrix = np.column_stack([marginals(e) for e in basis])
+    matrix = np.column_stack([Y.flatten(marginals(e)) for e in basis])
     assert tau*sigma*np.linalg.norm(matrix, 2)**2 < 1
-    reference = linprog(C.ravel(), A_eq=matrix, b_eq=r, bounds=(0, None))
+    reference = linprog(C.ravel(), A_eq=matrix, b_eq=Y.flatten(r), bounds=(0, None))
+    assert isinstance(y, sc.TreeElement) and y.space == Y
     assert reference.success and errors[-1] < 1e-9
     np.testing.assert_allclose(cost(p), reference.fun, atol=3e-9)
 
@@ -101,7 +104,7 @@ to the objective, taking the contribution at zero to be zero. Maximizing
    D(z)=\langle r,z\rangle-E(A^\#z),\qquad
    E(q)=\varepsilon\sum_{ij}\exp((q_{ij}-C_{ij})/\varepsilon)
 
-gives prices :math:`z\in\mathbb R^{n+m}` for the regularized problem.
+gives prices :math:`z\in\mathbb R^n\times\mathbb R^m` for the regularized problem.
 The dual gradient is the mismatch between the prescribed marginals and
 those of the Gibbs plan. Write the two scalar-functional terms directly.
 
@@ -124,7 +127,7 @@ those of the Gibbs plan. Write the two scalar-functional terms directly.
     epsilon = .09
     E = GibbsEnergy(X, C, epsilon)
     dual = mass - (E @ A.H)
-    np.testing.assert_allclose(dual.grad(Y.zeros()), r - A(E.grad(X.zeros())))
+    np.testing.assert_allclose(Y.flatten(dual.grad(Y.zeros())), Y.flatten(r - A(E.grad(X.zeros()))))
 
 Compute the optimal prices by alternating row and column scaling. The
 positive kernel is small enough to represent directly in this example.
@@ -136,9 +139,9 @@ positive kernel is small enough to represent directly in this example.
     for _ in range(300):
         u = a / (kernel @ v)
         v = b / (kernel.T @ u)
-    z = epsilon * np.log(np.r_[u, v])
+    z = Y.element({"source": epsilon*np.log(u), "target": epsilon*np.log(v)})
     regularized = E.grad(A.H(z))
-    np.testing.assert_allclose(marginals(regularized), r, atol=1e-10)
+    np.testing.assert_allclose(Y.flatten(marginals(regularized)), Y.flatten(r), atol=1e-10)
     primal = cost(regularized) + epsilon * np.sum(regularized*(np.log(regularized) - 1))
     np.testing.assert_allclose(primal, dual(z), atol=2e-10)
 

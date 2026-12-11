@@ -7,15 +7,33 @@ from typing import Any
 
 from .._errors import CapabilityError
 from ..mapping._base import _find_rule, register
+from ..sets import NonnegativeOrthant
 from ..space import EuclideanInnerProduct, TreeSpace, WeightedInnerProduct
 from ._algebra import ConstantFunctional, ScaledFunctional, SumFunctional, ZeroFunctional
+from ._base import Functional
+from ._indicator import _project_indicator
 from .tools._norms import LpNormFunctional, SquaredL2NormFunctional
 
 
-def _soft_threshold(ops: Any, x: Any, threshold: Any) -> Any:
-    """Shrink ``|x|`` by ``threshold`` keeping the phase (sign for real ``x``)."""
+def _threshold(ops: Any, x: Any, threshold: Any, *, project: bool) -> Any:
+    """Shrink magnitudes for a primal L1 step or clip them for its dual projection."""
+    complex_input = ops.is_complex_dtype(ops.get_dtype(x))
+    if project:
+        if not complex_input:
+            return ops.clip(x, -threshold, threshold)
+        # Scale Cartesian components before taking a magnitude: finite complex inputs
+        # can have an unrepresentable modulus, even when their disk projection is small.
+        re, im = ops.real(x), ops.imag(x)
+        scale = ops.maximum(ops.abs(re), ops.abs(im))
+        one = ops.ones_like(scale)
+        safe = ops.where(scale > 0, scale, one)
+        re, im = re / safe, im / safe
+        length = ops.sqrt(re*re + im*im)
+        bound = threshold / ops.where(length > 0, length, one)
+        clipped = ops.minimum(scale, bound)
+        return ops.where(scale <= bound, x, re * clipped + 1j * (im * clipped))
     radius = ops.abs(x)
-    if ops.is_complex_dtype(ops.get_dtype(x)):
+    if complex_input:
         safe = ops.where(radius > 0, radius, ops.ones_like(radius))
         phase = x / safe
     else:
@@ -64,7 +82,25 @@ def apply_prox(functional: Any, x: Any, step: Any) -> Any:
 
 
 def _squared_norm(f, geometry, x, step):
-    return f.domain.scale(1 / (1 + step), x)
+    return _quadratic_resolvent(f, x, 1, step)
+
+
+def _quadratic_resolvent(f, x, weight, step):
+    """Scale x by weight / (weight + step), also when that ratio underflows."""
+    if isinstance(weight, numbers.Real) and isinstance(step, numbers.Real):
+        largest = max(weight, step)
+        numerator = weight / largest
+        factor = numerator / (numerator + step / largest)
+        dtype = f.ops.sanitize_dtype(f.codomain.dtype)
+        if factor >= f.ops.xp.finfo(dtype).tiny:
+            return f.domain.scale(factor, x)
+    # Two representable factors can give a representable final vector even when
+    # the combined scalar vanishes. Each factor is at most one.
+    weight, step = f.codomain.ctx.asarray(weight), f.codomain.ctx.asarray(step)
+    largest = f.ops.maximum(weight, step)
+    root = f.ops.sqrt(weight) / f.ops.sqrt(largest)
+    denominator = weight / largest + step / largest
+    return f.domain.scale(root / denominator, f.domain.scale(root, x))
 
 
 def _lp(f, geometry, x, step):
@@ -73,21 +109,22 @@ def _lp(f, geometry, x, step):
     return _l1_prox(f.domain, x, step)
 
 
-def _l1_prox(space, x, step):
+def _l1_prox(space, x, step, *, project=False):
     if isinstance(space, TreeSpace):
-        return space._map(lambda s, v: _l1_prox(s, v, step), x)
+        return space._map(lambda s, v: _l1_prox(s, v, step, project=project), x)
     if isinstance(space.geometry, WeightedInnerProduct):
         step = step / space.ops.real(space.geometry.weights)
     elif not space.is_euclidean:
         raise CapabilityError("L1 prox requires Euclidean or diagonal geometry on every component.")
-    return _soft_threshold(space.ops, x, step)
+    return _threshold(space.ops, x, step, project=project)
 
 
 def _constant(f, geometry, x, step):
     if isinstance(f, ConstantFunctional):
         # An infinite constant is not a proper convex objective; an unchecked
         # array constant may be traced, so it is not inspected.
-        if not isinstance(f.constant, numbers.Number) and not f._checks_at_least("cheap"):
+        if not isinstance(f.constant, numbers.Number) and (
+                not f._checks_at_least("cheap") or f.ops.is_tracing()):
             return x
         try:
             value = float(f.constant)
@@ -104,18 +141,59 @@ def _scaled(f, geometry, x, step):
     return f.functional.prox(x, step * f.scalar)
 
 
-def _sum(f, geometry, x, step):
+def _single_prox_term(f, geometry, x, step):
+    """A finite shift preserves a prox; two nonconstant terms need their own rule."""
     terms = []
     for term in f.parts:
         if isinstance(term, (ConstantFunctional, ZeroFunctional)):
             _constant(term, geometry, x, step)
         else:
             terms.append(term)
-    if not terms:
-        return x
-    if len(terms) == 1:
-        return terms[0].prox(x, step)
-    raise CapabilityError("prox of a sum is unavailable; only finite constant shifts propagate.")
+    if len(terms) > 1:
+        raise CapabilityError("prox of a sum is unavailable; only finite constant shifts propagate.")
+    return terms[0] if terms else None
+
+
+def _sum(f, geometry, x, step):
+    term = _single_prox_term(f, geometry, x, step)
+    return x if term is None else term.prox(x, step)
+
+
+def apply_conjugate_prox(f, x, step):
+    validate_step(step, f, "conjugate_prox")
+    return _conjugate(f, x, step, scale=None)
+
+
+def _conjugate(f, x, step, scale):
+    """Prox of the conjugate of scale*f, with a unit scale when omitted."""
+    geometry = getattr(f.domain, "geometry", None)
+    # An overridden prox must also change the dual. Match the resolved primal rule.
+    rule = _find_rule("prox", f, geometry) if type(f).prox is Functional.prox else None
+    if rule is _scaled:
+        validate_step(f.scalar, f, "scaled prox")
+        coefficient = f.scalar if scale is None else scale * f.scalar
+        return _conjugate(f.functional, x, step, coefficient)
+    if rule is _sum:
+        term = _single_prox_term(f, geometry, x, step)
+        return f.domain.scale(0, x) if term is None else _conjugate(term, x, step, scale)
+    if rule is _constant:
+        _constant(f, geometry, x, step)
+        return f.domain.scale(0, x)
+    if rule is _squared_norm:
+        return _quadratic_resolvent(f, x, 1 if scale is None else scale, step)
+    if rule is _lp and f.p == 1:
+        # The dual clips the weighted magnitude and is independent of the step.
+        return _l1_prox(f.domain, x, 1 if scale is None else scale, project=True)
+    if rule is _project_indicator and type(f.constraint) is NonnegativeOrthant:
+        return f.ops.minimum(x, f.ops.zeros_like(x))  # Projection onto the polar orthant.
+
+    # For a primal-only rule, Moreau requires its reciprocal step and scaled data.
+    inverse = 1 / step
+    if isinstance(inverse, numbers.Real) and not math.isfinite(inverse):
+        raise CapabilityError("conjugate_prox: the reciprocal step is unrepresentable for this primal-only rule.")
+    primal_step = inverse if scale is None else scale / step
+    primal = f.prox(f.domain.scale(inverse, x), primal_step)
+    return f.domain.axpy(-step, primal, x)
 
 
 register("prox", SquaredL2NormFunctional, object, _squared_norm)
