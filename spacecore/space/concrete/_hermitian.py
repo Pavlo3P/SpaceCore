@@ -23,13 +23,13 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     ----------
     n : int
         Matrix dimension.
+    ctx : Context, str, or None, optional
+        Backend context.
     atol, rtol : float, optional
         Tolerances of the Hermitian check. When omitted, both are ``sqrt(eps)`` of the
         real dtype, so computed Hermitian matrices (``K R K^H``) pass despite rounding.
     enforce_herm : bool, optional
         Whether membership checks Hermitian structure at all.
-    ctx : Context, str, or None, optional
-        Backend context.
     check_level : {"none", "cheap", "standard", "strict"}, optional
         Validation level; the ambient default when omitted.
     """
@@ -45,11 +45,11 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     def __init__(
         self,
         n: int,
+        ctx: Context | str | None = None,
         *,
         atol: float | None = None,
         rtol: float | None = None,
         enforce_herm: bool = True,
-        ctx: Context | str | None = None,
         check_level: CheckLevel | None = None,
     ):
         # An n x n coordinate space plus Hermitian-check tolerances.
