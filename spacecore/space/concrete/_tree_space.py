@@ -12,6 +12,7 @@ from ...contextual import resolve_context_priority
 from ...contextual import Context
 from ...backend import CheckLevel
 from ...backend import PyTreeNode
+from ...mapping import Algebraic, Scalar, register
 from ...types import DenseArray
 from ..base import (
     CoordinateSpace,
@@ -71,7 +72,7 @@ def _format_path(path: tuple[Any, ...]) -> str:
 
 
 @dataclass(frozen=True, eq=False)
-class TreeElement(PyTreeNode):
+class TreeElement(Algebraic, PyTreeNode):
     r"""
     Leaves bound to a :class:`TreeSpace`; plain trees of the right structure work too.
 
@@ -129,14 +130,45 @@ class TreeElement(PyTreeNode):
 
         return f"TreeElement({self.space._short_repr()}, leaves={summarize_value(self.leaves)})"
 
+    def __getitem__(self, key: Any) -> Any:
+        """Return the subtree at ``key`` of the represented value, e.g. ``x["u"]``."""
+        return self.value[key]
+
+    def __truediv__(self, s: Any) -> "TreeElement":
+        """Return ``(1 / s) * self``."""
+        return (1 / s) * self
+
+    @classmethod
+    def _make(cls, space: "TreeSpace", leaves: tuple[Any, ...]) -> "TreeElement":
+        """Build without the arity check: for results of the space's own leafwise maps."""
+        obj = object.__new__(cls)
+        object.__setattr__(obj, "space", space)
+        object.__setattr__(obj, "leaves", leaves)
+        return obj
+
     def tree_flatten(self):
         """Expose element leaves as JAX pytree children."""
         return self.leaves, self.space
 
     @classmethod
     def tree_unflatten(cls, space: "TreeSpace", children: Sequence[Any]) -> "TreeElement":
-        """Rebuild an element from JAX pytree children."""
-        return cls(space, tuple(children))
+        """Rebuild an element from JAX pytree children; transforms pass placeholders."""
+        return cls._make(space, tuple(children))
+
+
+def _same_tree_space(a: TreeElement, b: TreeElement) -> None:
+    if a.space is not b.space and a.space != b.space:
+        raise TypeError(f"Cannot combine elements of {a.space!r} and {b.space!r}.")
+
+
+def _add_tree(a: TreeElement, b: TreeElement) -> TreeElement:
+    _same_tree_space(a, b)
+    return a.space.add(a, b)
+
+
+register("add", TreeElement, TreeElement, _add_tree)
+register("mul", Scalar, TreeElement, lambda s, x: x.space.scale(s, x))
+register("mul", TreeElement, Scalar, lambda x, s: x.space.scale(s, x))
 
 
 class _TreeStructureCheck(SpaceCheck):
@@ -410,8 +442,16 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
     def _components(self, x: TreeElement) -> tuple[Any, ...]:
         return self.flatten_tree(x)
 
-    def _from_components(self, parts: tuple[Any, ...]) -> Any:
+    def _from_components(self, parts: tuple[Any, ...], like: Any = None) -> Any:
+        # A result stays bound when its input was, so element arithmetic chains through
+        # space operations, proxes and block operators; plain trees stay plain.
+        if isinstance(like, TreeElement):
+            return TreeElement._make(self, tuple(parts))
         return self.unflatten_tree(parts)
+
+    def _map(self, fn: Callable[..., Any], *xs: Any) -> Any:
+        """Apply ``fn(leaf_space, *leaves)`` leafwise; bound like the first input."""
+        return self._from_components(self._leafwise(fn, *xs), like=xs[0])
 
     def zero(self) -> Any:
         """Return the additive identity."""
@@ -436,19 +476,19 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def _add_core(self, x: Any, y: Any) -> Any:
         """Return the componentwise sum."""
-        return self._from_components(self._leafwise(lambda s, xi, yi: s._add_core(xi, yi), x, y))
+        return self._map(lambda s, xi, yi: s._add_core(xi, yi), x, y)
 
     def _add_batch_core(self, x: Any, y: Any) -> Any:
         """Return the componentwise leading-axis batch sum."""
-        return self._from_components(self._leafwise(lambda s, xi, yi: s._add_batch_core(xi, yi), x, y))
+        return self._map(lambda s, xi, yi: s._add_batch_core(xi, yi), x, y)
 
     def _scale_core(self, a: Any, x: Any) -> Any:
         """Return the componentwise scalar product."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._scale_core(a, leaf), x))
+        return self._map(lambda s, leaf: s._scale_core(a, leaf), x)
 
     def _scale_batch_core(self, a: Any, x: Any) -> Any:
         """Return the componentwise batched scalar product."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._scale_batch_core(a, leaf), x))
+        return self._map(lambda s, leaf: s._scale_batch_core(a, leaf), x)
 
     def stacked(self, count: int) -> "TreeSpace":
         """Return a tree whose leaves are stacked leaf spaces."""
@@ -471,8 +511,8 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             return parts[0]
         return self.ops.concatenate(parts, axis=0)
 
-    def _unflatten_core(self, v: DenseArray) -> Any:
-        """Split dense coordinates into a tree element."""
+    def _unflatten_core(self, v: DenseArray, like: Any = None) -> Any:
+        """Split dense coordinates into a tree element; bound like ``like`` (see _from_components)."""
         # Slice the flat vector back into leaves and rebuild the tree.
         if self._checks_at_least("cheap"):
             v = self.ctx.assert_dense(v)
@@ -481,7 +521,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             space._unflatten_core(v[leaf_slice])
             for space, leaf_slice in zip(self.leaf_spaces, self._slices)
         )
-        return self._from_components(leaves)
+        return self._from_components(leaves, like=like)
 
     def _flatten_batch_core(self, xs: Any) -> DenseArray:
         """Concatenate batched leaf coordinates into shape ``(N, size)``."""
@@ -517,7 +557,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         ):
             coordinates = source_space._flatten_core(leaf)
             converted.append(target_space._unflatten_core(target.ctx.asarray(coordinates)))
-        return target._from_components(tuple(converted))
+        return target._from_components(tuple(converted), like=x)
 
 
 # Imported last: the capability subclasses derive from TreeSpace and fill _TREE_REGISTRY.

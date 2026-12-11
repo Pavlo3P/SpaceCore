@@ -75,7 +75,7 @@ def _lp(f, geometry, x, step):
 
 def _l1_prox(space, x, step):
     if isinstance(space, TreeSpace):
-        return space._from_components(space._leafwise(lambda s, v: _l1_prox(s, v, step), x))
+        return space._map(lambda s, v: _l1_prox(s, v, step), x)
     if isinstance(space.geometry, WeightedInnerProduct):
         step = step / space.ops.real(space.geometry.weights)
     elif not space.is_euclidean:

@@ -38,7 +38,8 @@ class _LeafwiseHostMixin:
         @property
         def arity(self) -> int: ...
         def _components(self, x: Any) -> tuple[Any, ...]: ...
-        def _from_components(self, parts: tuple[Any, ...]) -> Any: ...
+        def _from_components(self, parts: tuple[Any, ...], like: Any = None) -> Any: ...
+        def _map(self, fn: Any, *xs: Any) -> Any: ...
         def _leafwise(self, fn: Callable[..., Any], *xs: Any) -> tuple[Any, ...]: ...
 
 
@@ -52,11 +53,11 @@ class _LeafwiseInnerProductMixin(_LeafwiseHostMixin):
 
     def _riesz_core(self, x: Any) -> Any:
         """Apply each leaf space's Riesz map."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._riesz_core(leaf), x))
+        return self._map(lambda s, leaf: s._riesz_core(leaf), x)
 
     def _riesz_inverse_core(self, x: Any) -> Any:
         """Apply each leaf space's inverse Riesz map."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._riesz_inverse_core(leaf), x))
+        return self._map(lambda s, leaf: s._riesz_inverse_core(leaf), x)
 
     @property
     def is_euclidean(self) -> bool:
@@ -70,7 +71,7 @@ class _LeafwiseStarMixin(_LeafwiseHostMixin):
 
     def _star_core(self, x: Any) -> Any:
         """Return the leafwise star operation in the same tree structure."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._star_core(leaf), x))
+        return self._map(lambda s, leaf: s._star_core(leaf), x)
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
 
     def _jordan_core(self, x: Any, y: Any) -> Any:
         """Return the leafwise Jordan product."""
-        return self._from_components(self._leafwise(lambda s, xi, yi: s._jordan_core(xi, yi), x, y))
+        return self._map(lambda s, xi, yi: s._jordan_core(xi, yi), x, y)
 
     def _spectrum_core(self, x: Any, *, structured: bool = False) -> Any:
         """Return the leaf Jordan spectra.
@@ -204,7 +205,7 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
 
     def _spectral_apply_core(self, x: Any, f: Callable[[Any], Any]) -> Any:
         """Apply each leaf space's spectral calculus independently."""
-        return self._from_components(self._leafwise(lambda s, leaf: s._spectral_apply_core(leaf, f), x))
+        return self._map(lambda s, leaf: s._spectral_apply_core(leaf, f), x)
 
     def _trace_core(self, x: Any) -> Any:
         """Return the direct-sum trace: the sum of the leaf traces."""

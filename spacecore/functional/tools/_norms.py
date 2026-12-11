@@ -109,7 +109,7 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
         """Euclidean coordinate gradient of the ``p``-norm (zero at the origin)."""
         if isinstance(self.domain, TreeSpace):
             coords = self.domain._flatten_core(x)
-            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p))
+            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p), like=x)
         return lp_coordinate_grad(self.ops, x, self.p)
 
 def L1NormFunctional(

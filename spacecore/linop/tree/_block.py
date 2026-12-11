@@ -126,12 +126,12 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _apply_core(self, x: Any) -> Any:
         x_parts = self.dom._components(x)
         y_parts = tuple(p._apply_core(xi) for p, xi in zip(self.parts, x_parts))
-        return self.cod._from_components(y_parts)
+        return self.cod._from_components(y_parts, like=x)
 
     def _rapply_core(self, y: Any) -> Any:
         y_parts = self.cod._components(y)
         x_parts = tuple(p._rapply_core(yi) for p, yi in zip(self.parts, y_parts))
-        return self.dom._from_components(x_parts)
+        return self.dom._from_components(x_parts, like=y)
 
     @checked_method(
         in_space="domain", out_space="codomain", in_batched=True, out_batched=True
@@ -143,7 +143,7 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _vapply_core(self, x: Any) -> Any:
         x_parts = self.dom._components(x)
         y_parts = tuple(p._vapply_core(xi) for p, xi in zip(self.parts, x_parts))
-        return self.cod._from_components(y_parts)
+        return self.cod._from_components(y_parts, like=x)
 
     @checked_method(
         in_space="codomain", out_space="domain", in_batched=True, out_batched=True
@@ -155,7 +155,7 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
     def _rvapply_core(self, y: Any) -> Any:
         y_parts = self.cod._components(y)
         x_parts = tuple(p._rvapply_core(yi) for p, yi in zip(self.parts, y_parts))
-        return self.dom._from_components(x_parts)
+        return self.dom._from_components(x_parts, like=y)
 
     @property
     def H(self) -> BlockDiagonalLinOp:
@@ -199,9 +199,9 @@ def _split(space: Any, x: Any, single: bool) -> tuple[Any, ...]:
     return (x,) if single else space._components(x)
 
 
-def _join(space: Any, parts: tuple[Any, ...], single: bool) -> Any:
-    """Inverse of :func:`_split`."""
-    return parts[0] if single else space._from_components(parts)
+def _join(space: Any, parts: tuple[Any, ...], single: bool, like: Any = None) -> Any:
+    """Inverse of :func:`_split`; a tree result is bound when ``like`` is a bound element."""
+    return parts[0] if single else space._from_components(parts, like=like)
 
 
 def _leaf_spaces(space: Any, single: bool) -> tuple[Any, ...]:
@@ -318,7 +318,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
             ), batched=False)
             for row, codomain in enumerate(_leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts, self._single_codomain)
+        return _join(self.cod, y_parts, self._single_codomain, like=x)
 
     def _rapply_core(self, y: Any) -> Any:
         # x_j = sum_i A_ij* y_i, column by column.
@@ -330,7 +330,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
             ), batched=False)
             for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts, self._single_domain)
+        return _join(self.dom, x_parts, self._single_domain, like=y)
 
     def _vapply_core(self, x: Any) -> Any:
         x_parts = _split(self.dom, x, self._single_domain)
@@ -340,7 +340,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
             ), batched=True)
             for row, codomain in zip(self.block_rows, _leaf_spaces(self.cod, self._single_codomain))
         )
-        return _join(self.cod, y_parts, self._single_codomain)
+        return _join(self.cod, y_parts, self._single_codomain, like=x)
 
     def _rvapply_core(self, y: Any) -> Any:
         y_parts = _split(self.cod, y, self._single_codomain)
@@ -351,7 +351,7 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
             ), batched=True)
             for column, domain in enumerate(_leaf_spaces(self.dom, self._single_domain))
         )
-        return _join(self.dom, x_parts, self._single_domain)
+        return _join(self.dom, x_parts, self._single_domain, like=y)
 
     def is_hermitian(self) -> bool | None:
         """Return ``True`` when the block layout is square, ``A_ij# == A_ji`` and every diagonal block is self-adjoint."""
