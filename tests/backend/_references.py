@@ -713,10 +713,9 @@ class ReferenceOps:
             self._xp.add.at(y, index, values)
             return y
         if self.family == "torch":
-            # torch lacks np.add.at; emulate by sequential assignment-add.
-            y = x.clone()
-            y[index] = y[index] + values
-            return y
+            # np.add.at for a 1-D integer index; y[index] += v would keep one term per repeat.
+            idx = self._torch.as_tensor(index).long()
+            return x.clone().index_add_(0, idx, self._torch.as_tensor(values, dtype=x.dtype))
         raise AssertionError(self.family)
 
     def ix_(self, *args: Any) -> Any:

@@ -193,22 +193,23 @@ def test_torch_ops_sparse_matmul_from_scipy_input(ops):
 
 
 # ---------------------------------------------------------------------------
-# index_add: torch implements scatter-assign, not np.add.at-style accumulate.
+# take: torch.take needs int64; NumPy semantics accept any integer dtype.
 # ---------------------------------------------------------------------------
-@pytest.mark.covers("TorchOps.index_add")
-def test_torch_ops_index_add_is_scatter_assign_at_repeated_indices(ops):
-    """At repeated indices, TorchOps.index_add behaves as last-write-wins.
+@pytest.mark.regression("torch-take-int32")
+@pytest.mark.covers("TorchOps.take")
+def test_torch_ops_take_accepts_int32_indices(ops):
+    import torch
+    out = ops.take(ops.asarray(np.arange(4.0)), torch.tensor([1, 2], dtype=torch.int32))
+    np.testing.assert_allclose(to_numpy(out), [1.0, 2.0])
 
-    The generic conformance suite skips torch for accumulate semantics;
-    this test pins the actual torch behavior so a future refactor cannot
-    silently change it without flagging here.
-    """
-    x = ops.asarray(np.zeros(5, dtype=np.float32))
-    out = ops.index_add(x, [1, 1, 3], ops.asarray(np.asarray([2.0, 3.0, 5.0], dtype=np.float32)))
-    # ``y[index] = y[index] + values`` — both writes to idx=1 are evaluated
-    # in source order on the same right-hand side ``y[index]==0``, so the
-    # final value at idx=1 is 3.0 (the last write), not 5.0 (the sum).
-    np.testing.assert_allclose(to_numpy(out), np.asarray([0.0, 3.0, 0.0, 5.0, 0.0]))
+
+@pytest.mark.regression("torch-index-add-repeated")
+@pytest.mark.covers("TorchOps.index_add")
+def test_torch_ops_index_add_accumulates_under_compile(ops):
+    import torch
+    f = torch.compile(lambda x, v: ops.index_add(x, torch.tensor([1, 1, 3]), v), fullgraph=True)
+    out = f(torch.zeros(5, dtype=torch.float64), torch.tensor([2.0, 3.0, 5.0], dtype=torch.float64))
+    np.testing.assert_allclose(to_numpy(out), [0.0, 5.0, 0.0, 5.0, 0.0])
 
 
 # ---------------------------------------------------------------------------

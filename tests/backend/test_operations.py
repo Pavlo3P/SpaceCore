@@ -1120,12 +1120,7 @@ class TestIndexOps:
 
     @pytest.mark.covers("BackendOps.index_add")
     def test_index_add_accumulates_at_repeated_indices(self, backend_ops):
-        """np.add.at semantics for repeated indices — torch lacks this."""
-        if backend_ops.family == "torch":
-            pytest.skip(
-                "TorchOps.index_add implements scatter-assign, not accumulate. "
-                "Last-write-wins semantics tested in tests/backend/test_torch_ops.py."
-            )
+        """np.add.at semantics for repeated indices, on every backend."""
         ref = native_reference(backend_ops)
         dt = _default_real_dtype(backend_ops)
         x_np = np.zeros(5, dtype=dt)

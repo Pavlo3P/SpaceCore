@@ -9,6 +9,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `TorchOps.index_add` accumulates repeated indices, as the base contract and NumPy's `add.at` do; it
+  kept one term per repeat, so a graph incidence adjoint was wrong. `TorchOps.take` accepts int32
+  indices without an axis.
+- `power_iteration`'s default start is generic, so it no longer lies in the kernel of a
+  Laplacian-like operator; `HermitianSpace` defaults its tolerances to the square root of machine
+  epsilon, so computed products such as `K R K^H` are members.
+- `torch.compile` handles functionals on dict-structured tree spaces and native-element operands
+  of `cond`.
+
 - CG now handles small positive curvature and small right-hand sides or preconditioners
   without stopping solely because of their scale.
 - Power iteration preserves a unit vector when the operator maps it to zero, rejects

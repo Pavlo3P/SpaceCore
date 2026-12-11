@@ -419,7 +419,7 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         t = self.torch
         indices = t.as_tensor(indices, device=x.device)
         if axis is None:
-            return t.take(x, indices)
+            return t.take(x, indices.long())  # torch.take needs int64 indices; NumPy takes any int dtype
         out = t.index_select(x, axis, indices.reshape(-1))
         return out.squeeze(axis) if indices.ndim == 0 else out.reshape(
             (*x.shape[:axis], *indices.shape, *x.shape[axis + 1:]))
@@ -651,12 +651,16 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     def _scatter_add_inplace(
         self, y: DenseArray, index: Index, values: ArrayLike | float | complex
     ) -> None:
-        """Add ``values`` into ``y`` at ``index`` in place.
-
-        Unlike NumPy's ``add.at``, plain indexed assignment does not accumulate
-        repeated indices; this matches PyTorch's prior ``index_add`` behavior.
-        """
-        y[index] = y[index] + values
+        """Add ``values`` into ``y`` at ``index`` in place; repeated indices accumulate, as in NumPy's ``add.at``."""
+        t = self.torch
+        parts = index if isinstance(index, tuple) else (index,)
+        if any(isinstance(i, slice) or i is None or i is Ellipsis for i in parts):
+            # Basic indexing selects each position once, so plain assignment cannot drop terms.
+            y[index] = y[index] + values
+            return
+        # y[i] += v keeps only one term per repeated index; index_put_ accumulates them.
+        idx = tuple(t.as_tensor(i, device=y.device).long() for i in parts)
+        y.index_put_(idx, t.as_tensor(values, dtype=y.dtype, device=y.device).expand(y[idx].shape), accumulate=True)
 
     def ix_(self, *args: Any) -> Any:
         """
