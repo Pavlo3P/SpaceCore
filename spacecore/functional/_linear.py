@@ -6,7 +6,7 @@ from typing import Any, Callable
 import optree
 
 from ._base import Domain, Functional
-from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape, _leading_batch_size
+from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape, _leading_batch_size, _leading_shape
 from .._checks import checked_method
 from .._checks import CheckLevel
 from ..contextual import Context
@@ -223,16 +223,13 @@ class MatrixFreeLinearFunctional(LinearFunctional[Domain]):
         """
         raise NotImplementedError(f"{type(self).__name__} does not store a Riesz representer.")
 
-    # NOT ``out_batched_scalar=True``: the decorator derives the expected batch
-    # shape as ``(_leading_batch_size(domain, xs),)`` — one leading axis, the
-    # contract ``Functional.vvalue`` documents. The check below is deliberately
-    # more permissive, stripping the domain shape so a user-supplied
-    # ``vvalue_fn`` may take *several* leading axes. Narrowing that to the
-    # documented contract is a real behavior change and is left alone here.
     @checked_method(in_space="domain", in_batched=True)
     def vvalue(self, xs: Any) -> Any:
         """
         Evaluate the scalar functional over a batch of domain elements.
+
+        A vectorized callback can consume several coordinate or tree batch axes.
+        Native elements with no declared coordinate shape use one leading axis.
 
         Parameters
         ----------
@@ -252,8 +249,5 @@ class MatrixFreeLinearFunctional(LinearFunctional[Domain]):
         if self.check_level != "none":
             _check_batched(self.codomain, values)  # real values, as the base vvalue checks
         if self._checks_at_least("standard"):
-            shape = tuple(getattr(xs, "shape", ()))
-            base = tuple(self.domain.shape)
-            leading = shape if not base else shape[: len(shape) - len(base)]
-            _check_scalar_shape(values, leading)
+            _check_scalar_shape(values, _leading_shape(self.domain, xs))
         return values

@@ -12,6 +12,7 @@ from ..space import DenseElement, Element, TreeSpace
 from ..space.checks import SpaceValidationError
 from .._checks import CheckLevel, minimum_check_level
 from .._checks import checked_method
+from .._batching import _leading_shape
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE
 from .._repr import summarize_value
 from ..mapping._lazy_algebra import conjugate_scalar as _conjugate_scalar
@@ -30,16 +31,6 @@ def _compose_chain(op: Any) -> tuple:
     """
     chain = getattr(op, "_apply_chain", None)
     return chain if chain is not None else (op,)
-
-
-def _leading_shape(space: Any, value: Any) -> tuple[int, ...]:
-    """Infer the leading batch dimensions of ``value`` relative to ``space``."""
-    # Product spaces: batch shape of the first component. Else strip the trailing space shape.
-    if isinstance(space, TreeSpace):
-        return _leading_shape(space.leaf_spaces[0], space._components(value)[0])
-    shape = tuple(getattr(value, "shape", ()))
-    base = tuple(space.shape)
-    return shape if not base else shape[: len(shape) - len(base)]
 
 
 def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:

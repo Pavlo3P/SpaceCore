@@ -57,6 +57,20 @@ def _leading_batch_size(
     return 0
 
 
+def _leading_shape(space: Any, value: Any) -> tuple[int, ...]:
+    """Read the batch axes of coordinates, a tree of coordinates, or a native element."""
+    from .space import TreeSpace
+
+    if isinstance(space, TreeSpace):
+        return _leading_shape(space.leaf_spaces[0], space._components(value)[0])
+    base = getattr(space, "shape", None)
+    if base is None:
+        # The native batch protocol exposes one leading axis without requiring coordinates.
+        return (_leading_batch_size(space, value, require_axis=True),)
+    shape = tuple(getattr(value, "shape", ()))
+    return shape[:-len(base)] if base else shape
+
+
 def _warn_vmap_fallback_once(obj: Any, method: str, batch_size: int) -> None:
     """Warn once per class/method for NumPy-style Python-loop batched fallback."""
     # Warn once per (class, method) when a large batch loops in Python.
