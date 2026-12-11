@@ -166,3 +166,15 @@ def test_empty_native_stack_has_trivial_algebra():
     assert S.add(z, z).tail.shape == (0, 2)
     assert S.scale(2.0, z).head.shape == (0,)
     assert float(S.inner(z, z)) == 0.0
+
+
+def test_stack_bound_block_must_match_the_tree_structure():
+    # A block bound to stacked({'x','y'}) must not flatten as stacked({'a','b'}): keys are compared.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    leaf = sc.DenseCoordinateSpace((2,), ctx)
+    ab = sc.TreeSpace.from_template({"a": 0, "b": 0}, [leaf, leaf])
+    xy = sc.TreeSpace.from_template({"x": 0, "y": 0}, [leaf, leaf])
+    block = xy.stacked(3).element({"x": np.ones((3, 2)), "y": np.zeros((3, 2))})
+    assert ab.flatten_tree(ab.stacked(3).element({"a": np.ones((3, 2)), "b": np.zeros((3, 2))}))
+    with pytest.raises(TypeError, match="different TreeSpace"):
+        ab.flatten_tree(block)

@@ -25,8 +25,13 @@ def _broadcast_space_element(space: Any, value: Any, n: int) -> Any:
     if isinstance(space, CoordinateSpace):
         return space.ops.broadcast_to(value, (n, *space.shape))
     # Broadcast native leaves independently, without constructing flat coordinates.
-    return optree.tree_map(lambda leaf: space.ops.broadcast_to(leaf, (n, *leaf.shape)),
-                           value, namespace="spacecore")
+    def broadcast(leaf: Any) -> Any:
+        # A native zero can be a Python scalar with no array shape or backend dtype.
+        if not hasattr(leaf, "shape"):
+            leaf = space.ctx.asarray(leaf)
+        return space.ops.broadcast_to(leaf, (n, *leaf.shape))
+
+    return optree.tree_map(broadcast, value, namespace="spacecore")
 
 
 def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:

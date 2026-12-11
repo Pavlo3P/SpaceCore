@@ -80,3 +80,27 @@ class TestAxpy:
         y = numpy_ctx.asarray([10.0, 20.0, 30.0])
         out = space.axpy(2.0, x, y)
         np.testing.assert_allclose(out, [12.0, 24.0, 36.0])
+
+
+@pytest.mark.regression("native-stack-python-scalars")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.parametrize("count", [0, 2])
+def test_stacked_zero_broadcasts_native_scalar_leaves(backend, count):
+    if backend == "numpy":
+        ctx, compile_ = sc.Context(sc.NumpyOps(), np.float32), None
+    else:
+        from tests.test_compile import _backend
+        ctx, compile_ = _backend(backend)
+    with sc.use_check_level("none"):
+        space = _PairVectorSpace(ctx).stacked(count)
+    block = (ctx.asarray(np.arange(count)), ctx.asarray(np.arange(count) + 3))
+
+    def add_zero(x):
+        return space.add(x, space.zeros())
+
+    for leaf in space.zeros():
+        assert leaf.shape == (count,) and leaf.dtype == ctx.dtype
+        np.testing.assert_array_equal(np.asarray(leaf), np.zeros(count))
+    for run in (add_zero,) if compile_ is None else (add_zero, compile_(add_zero)):
+        for actual, expected in zip(run(block), block):
+            np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))

@@ -190,4 +190,6 @@ def lobpcg(
         cond_fun, body_fun, (0, X, AX, optree.tree_map(ops.zeros_like, X, namespace="spacecore"), theta, residual_norms(residuals(X, AX, theta)), full)
     )
     # A zero Ritz vector has a zero residual; only a block that kept k directions certifies.
+    # Same representation as X0: mapped copies would label a bound block with the unstacked space.
+    X = optree.tree_unflatten(optree.tree_structure(X0, namespace="spacecore"), optree.tree_leaves(X, namespace="spacecore"))
     return LinalgResult(X, (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)

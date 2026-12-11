@@ -405,7 +405,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def _is_stack_of(self, other: Any) -> bool:
         """Whether ``other`` stacks this tree's leaf spaces, in order; compared without building a stack."""
-        return (isinstance(other, TreeSpace) and other.arity == self.arity
+        return (isinstance(other, TreeSpace) and other._layout == self._layout
                 and all(getattr(o, "base", None) == s for o, s in zip(other.leaf_spaces, self.leaf_spaces)))
 
     def unflatten_tree(self, leaves: Sequence[Any]) -> Any:

@@ -193,3 +193,4 @@ def test_block_bound_to_the_stacked_tree(backend):
     X0 = T.stacked(2).element((ctx.asarray(rng.normal(size=(2, 3))), ctx.asarray(rng.normal(size=(2, 3)))))
     r = compile_(lambda X0: sc.lobpcg(A, X0, tol=1e-10, max_iter=100))(X0)
     np.testing.assert_allclose(np.asarray(r.eigenvalue), [1.0, 2.0], atol=1e-9)
+    assert r.x.space == T.stacked(2)  # the block comes back bound to the stack, not to T
