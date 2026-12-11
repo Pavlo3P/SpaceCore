@@ -347,7 +347,10 @@ class BackendOps(ABC, Generic[DenseT]):
             ``True`` when ``dtype`` represents complex floating values.
         """
         dtype = self.sanitize_dtype(dtype)
-        return getattr(dtype, "kind", None) == "c" or str(dtype).startswith("torch.complex")
+        kind = getattr(dtype, "kind", None)
+        # NumPy-style dtypes answer by kind; only kindless ones (torch) pay for str(dtype),
+        # which costs microseconds and runs on every membership check.
+        return kind == "c" if kind is not None else str(dtype).startswith("torch.complex")
 
     def real_dtype(self, dtype: DType) -> DType:
         """
