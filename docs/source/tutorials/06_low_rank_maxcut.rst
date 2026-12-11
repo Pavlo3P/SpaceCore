@@ -169,7 +169,8 @@ Read the answer
 .. figure:: _figures/low_rank_maxcut.png
    :alt: The objective gap falls linearly on a log scale; the rounded cuts lie below the maximum cut, which lies below the SDP bound.
 
-   Left: the factored objective converges linearly. Right: cuts from 1000
+   Left: in this run the objective gap falls at a steady rate on the log
+   scale. Right: cuts from 1000
    random hyperplanes, the maximum cut found by brute force, and the bound.
 
 Compare backends
