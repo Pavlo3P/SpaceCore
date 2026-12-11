@@ -9,6 +9,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `HermitianSpace` accepts a `LowRankElement` in membership checks, `inner`, `norm` and `trace`
+  (so also in `SquaredL2NormFunctional`), computing them from the factors without densifying.
+  Other operations still take dense members; call `densify()`.
+
 - `TorchOps.index_add` accumulates repeated indices, as the base contract and NumPy's `add.at` do; it
   kept one term per repeat, so a graph incidence adjoint was wrong. `TorchOps.take` accepts int32
   indices without an axis.

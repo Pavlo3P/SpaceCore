@@ -1,0 +1,51 @@
+"""HermitianSpace takes a LowRankElement through its factors, matching the dense matrix."""
+import numpy as np
+import pytest
+
+import spacecore as sc
+
+
+def _setup(ctx, complex_field):
+    # Indefinite weights on non-orthogonal columns (ChatGPT's suggestion): no PSD or
+    # eigenvector assumption can pass by accident.
+    rng = np.random.default_rng(0)
+    mk = lambda r: rng.standard_normal((6, r)) + (1j * rng.standard_normal((6, r)) if complex_field else 0)
+    weights = lambda a: ctx.ops.asarray(np.array(a), dtype=ctx.ops.real_dtype(ctx.dtype))
+    H = sc.HermitianSpace(6, ctx=ctx)
+    L1 = sc.LowRankElement(H, ctx.asarray(mk(3)), weights([2.0, -1.5, 0.3]))
+    L2 = sc.LowRankElement(H, ctx.asarray(mk(2)), weights([-0.7, 1.1]))
+    B = mk(6)
+    return H, L1, L2, ctx.asarray(B + B.conj().T)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+def test_factored_operations_match_dense(dtype):
+    ctx = sc.Context(sc.NumpyOps(), dtype)
+    H, L1, L2, B = _setup(ctx, dtype is np.complex128)
+    D1, D2 = np.asarray(L1.densify()), np.asarray(L2.densify())
+    fro = lambda a, b: np.real(np.vdot(a, b))
+    np.testing.assert_allclose(H.inner(L1, L2), fro(D1, D2), rtol=1e-12)
+    np.testing.assert_allclose(H.inner(L1, B), fro(D1, B), rtol=1e-12)
+    np.testing.assert_allclose(H.inner(B, L1), fro(B, D1), rtol=1e-12)
+    np.testing.assert_allclose(H.norm(L1), np.linalg.norm(D1), rtol=1e-12)
+    np.testing.assert_allclose(H.trace(L1), np.real(np.trace(D1)), rtol=1e-12)
+    np.testing.assert_allclose(sc.SquaredL2NormFunctional(H).value(L1), np.linalg.norm(D1) ** 2 / 2, rtol=1e-12)
+
+
+def test_membership_accepts_own_and_rejects_foreign_space():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    H, L1, _, _ = _setup(ctx, False)
+    H.check_member(L1)
+    with pytest.raises(sc.SpaceValidationError):
+        sc.HermitianSpace(5, ctx=ctx).check_member(L1)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_factored_operations_compile(backend):
+    from tests.test_compile import _backend
+
+    ctx, compile_ = _backend(backend)
+    H, L1, L2, B = _setup(ctx, False)
+    call = lambda a, b, m: (H.inner(a, b), H.inner(a, m), H.trace(a), H.norm(a))
+    for eager, compiled in zip(call(L1, L2, B), compile_(call)(L1, L2, B)):
+        np.testing.assert_allclose(np.asarray(compiled), np.asarray(eager), rtol=1e-4)

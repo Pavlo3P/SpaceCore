@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Tuple, Callable
+from typing import Any, Callable, Tuple
 
-from ..checks import HermitianCheck, SquareMatrixCheck
+from ..checks import HermitianCheck, SpaceValidationError, SquareMatrixCheck
 from ..base import EuclideanJordanAlgebraSpace, StarSpace
 from ._dense_coordinate import DenseCoordinateSpace
 from ..._checks import CheckLevel
@@ -125,6 +125,42 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         """Reconstruct a Hermitian element from eigenvalues and eigenvectors."""
         return self.eig_to_dense(eigvals, frame)
 
+    # A LowRankElement U diag(d) U* of this space enters membership, inner products, norms and
+    # traces through its factors, never densified: SDP methods keep the factorization. The
+    # Frobenius geometry is fixed, so the factored formulas are exact; d may be indefinite and
+    # U non-orthogonal. Other operations take dense members (call ``densify()``).
+
+    def _check_member(self, x: Any) -> None:
+        from .._element import LowRankElement  # lazy: _element imports this module
+
+        if isinstance(x, LowRankElement):
+            # Its factors were checked when it was built; only the space must match.
+            if x.space != self:
+                raise SpaceValidationError(f"LowRankElement of {x.space!r} is not in {self!r}.")
+            return
+        super()._check_member(x)
+
+    def _inner_core(self, x: Any, y: Any) -> Any:
+        from .._element import LowRankElement
+
+        ops = self.ops
+        x_low, y_low = isinstance(x, LowRankElement), isinstance(y, LowRankElement)
+        if not (x_low or y_low):
+            return super()._inner_core(x, y)
+        if x_low and y_low:
+            # tr(U1 D1 U1* U2 D2 U2*) = sum_ij d1_i d2_j |u1_i* u2_j|^2, with r1 x r2 work.
+            G = ops.abs(ops.conj(ops.swapaxes(x.U, -1, -2)) @ y.U)
+            return x.d @ (G * G) @ y.d
+        low, dense = (x, y) if x_low else (y, x)
+        # tr(U D U* B) = sum_i d_i u_i* B u_i, real because B is Hermitian.
+        quad = ops.einsum("ji,jk,ki->i", ops.conj(low.U), dense, low.U)
+        return ops.real(quad) @ low.d
+
+    def _norm_core(self, x: Any) -> Any:
+        # Signed weights can round ||L||^2 slightly below zero; the norm is of the clamp.
+        squared = self._real_inner_core(x, x)
+        return self.ops.sqrt(self.ops.maximum(squared, self.ops.zeros_like(squared)))
+
     def _trace_core(self, x: DenseArray) -> DenseArray:
         """Return the (real) trace as the diagonal sum, avoiding an eigendecomposition.
 
@@ -132,6 +168,11 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         batch axes; ``ops.trace``/``ops.diagonal`` default to the *first* two axes
         and are not batch-safe for ``(..., n, n)`` input.
         """
+        from .._element import LowRankElement
+
+        if isinstance(x, LowRankElement):
+            # tr(U D U*) = sum_i d_i ||u_i||^2.
+            return self.ops.sum(self.ops.abs(x.U) ** 2, axis=0) @ x.d
         self._check_unbatched_member(x)
         return self.ops.real(self.ops.einsum("...ii->...", x))
 
