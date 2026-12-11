@@ -50,16 +50,28 @@ class JaxOps(BackendOps[NativeArray]):
     def install_pytree_protocol(cls) -> None:
         """Register SpaceCore containers as JAX pytree nodes.
 
-        JAX's ``register_pytree_node_class`` consumes exactly the protocol
-        :class:`~spacecore.backend._container.PyTreeNode` defines — ``tree_flatten``
-        returning ``(children, aux)`` and a ``tree_unflatten(aux, children)``
-        classmethod — so it *is* the registrar and no translation is needed.
+        Each class's own ``tree_flatten``/``tree_unflatten`` pair is used. While the traced
+        check cap is on, the aux JAX compares also carries the check levels inside it.
         """
         import jax
 
-        from .._container import registry
+        from ..._checks import get_traced_check_level
+        from .._container import registry, static_policies
 
-        registry.register_backend("jax", jax.tree_util.register_pytree_node_class)
+        def register(cls: type) -> type:
+            # Space equality ignores check levels, so a trace cached for a permissive static child
+            # would serve a strict one (jax-static-child-check-policy). While the traced cap is on,
+            # the levels join the aux; with the default cap aux is the class's own.
+            def flatten(x):
+                children, aux = x.tree_flatten()
+                if get_traced_check_level() == "none":
+                    return children, (aux,)
+                return children, (aux, static_policies(aux))
+
+            jax.tree_util.register_pytree_node(cls, flatten, lambda aux, children: cls.tree_unflatten(aux[0], children))
+            return cls
+
+        registry.register_backend("jax", register)
 
     def sanitize_dtype(self, dtype: DType | None) -> DType:
         """Normalize a dtype for JAX, rejecting dtypes JAX would silently canonicalize under the active x64 setting."""

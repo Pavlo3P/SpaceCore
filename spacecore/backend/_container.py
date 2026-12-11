@@ -155,12 +155,13 @@ def field_values(obj: Any) -> dict[str, Any]:
     return values
 
 
-def _static_policies(values: Any) -> tuple[Any, ...]:
-    """Check levels of field values that are rebuildable objects, recursively through their fields."""
-    return tuple(
-        (v.check_level, _static_policies(field_values(v).values())) if getattr(type(v), "_fields", ()) else None
-        for v in values
-    )
+def static_policies(aux: Any) -> Any:
+    """Check levels inside static metadata, which equality ignores; recursive through fields and tuples."""
+    if getattr(type(aux), "_fields", ()) and hasattr(aux, "check_level"):
+        return aux.check_level, static_policies(tuple(field_values(aux).values()))
+    if isinstance(aux, tuple):
+        return tuple(static_policies(a) for a in aux)
+    return None
 
 
 def rebuild_class(cls: type) -> type:
@@ -216,14 +217,7 @@ class PyTreeNode(ABC):
             # None is outside the constructor's (string) keywords and marks a policy to restore afterwards.
             values[type(self)._pytree_policy_key] = self.check_level
         children = tuple(values.pop(name) for name in getattr(self, "_dynamic", ()))
-        aux = tuple(values.items())
-        from .._checks import get_traced_check_level
-
-        if get_traced_check_level() != "none":
-            # Space equality ignores check policy, so without the static fields' levels a trace
-            # cached for a permissive child is reused for a strict one (jax-static-child-check-policy).
-            aux += ((..., _static_policies(values.values())),)
-        return children, aux
+        return children, tuple(values.items())
 
     @classmethod
     def tree_unflatten(cls, aux: Any, children: tuple[Any, ...]) -> Self:
@@ -237,7 +231,6 @@ class PyTreeNode(ABC):
             The dynamic members, possibly transformed or traced.
         """
         fields = dict(aux)
-        fields.pop(..., None)
         saved_level = fields.pop(None, None)
         result = cls(**fields, **dict(zip(getattr(cls, "_dynamic", ()), children)))
         if saved_level is not None:
