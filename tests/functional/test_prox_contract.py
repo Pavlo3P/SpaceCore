@@ -564,3 +564,63 @@ def test_compiled_prox_weight_and_step_may_be_views_of_the_input():
         np.testing.assert_allclose(array(X, primal), v if weight == 0 else np.maximum(v, 0))
         np.testing.assert_allclose(array(X, dual), np.zeros_like(v) if weight == 0 else np.minimum(v, 0))
         np.testing.assert_allclose(array(X, quadratic), v * weight/(weight + v[2]))
+
+
+@pytest.mark.regression("custom-set-member-checks")
+def test_custom_set_checks_legacy_overrides_and_core_results():
+    class LegacyBox(sc.Set):
+        _fields = ("ambient", "check_level")
+        is_convex = True
+
+        def contains(self, x):
+            return self.ops.xp.all(self.ops.abs(x) <= 1)
+
+        def project(self, x):
+            return self.ops.clip(x, -1, 1)
+
+    class ShortProjection(sc.Set):
+        _fields = ("ambient", "check_level")
+
+        def _project_core(self, x):
+            return x[:1]
+
+    X = space(weighted=False)
+    C = LegacyBox(X)
+    x = X.ctx.asarray([2., -.5, -3.])
+    np.testing.assert_array_equal(C.project(x), [1., -.5, -1.])
+    assert not C.contains(x)
+    for method in (C.contains, C.project):
+        with pytest.raises(sc.SpaceValidationError, match="shape"):
+            method(x[:1])
+    with pytest.raises(sc.SpaceValidationError, match="shape"):
+        ShortProjection(X).project(x)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_custom_set_cores_in_compiled_indicator(backend):
+    class CoreBox(sc.Set):
+        _fields = ("ambient", "check_level")
+        is_convex = True
+
+        def _contains_core(self, x):
+            return self.ops.xp.all(self.ops.abs(x) <= 1)
+
+        def _project_core(self, x):
+            return self.ops.clip(x, -1, 1)
+
+    X = space(backend, weighted=False, level="none")
+    obj = sc.IndicatorFunctional(CoreBox(X))
+    if backend == "jax":
+        compile_ = pytest.importorskip("jax").jit
+    else:
+        torch = pytest.importorskip("torch")
+        compile_ = lambda f: torch.compile(f, fullgraph=True)
+
+    def run(x):
+        z = obj.prox(x, .5)
+        return z, obj(z), obj(x)
+
+    x = X.ctx.asarray([2., -.5, -3.])
+    z, inside, outside = compile_(run)(x)
+    np.testing.assert_array_equal(array(X, z), [1., -.5, -1.])
+    assert float(inside) == 0 and np.isposinf(float(outside))

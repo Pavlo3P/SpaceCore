@@ -40,7 +40,7 @@ class IndicatorFunctional(Functional):
 
     def _value_core(self, x: Any) -> Any:
         """Zero on the set and infinity outside; membership must exist."""
-        member = self.constraint.contains(x)
+        member = _call_method_body(self.constraint, "contains", x)  # value() checked the ambient input
         if member is None:
             raise CapabilityError("Indicator value requires set membership (contains).")
         return self.ops.where(member, self.codomain.ctx.asarray(0.0),
