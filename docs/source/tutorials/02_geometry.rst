@@ -128,3 +128,50 @@ Read the answer
 Change the noise growth from 30 to 3 and rerun. The weights then vary less
 across the signal, and the two best errors come within about 15 % of each
 other instead of about 40 %.
+
+Compare backends
+----------------
+
+The weighted solve depends on the backend only through the context. Build it
+once per context, compile it where a compiler is installed, and check that
+every backend returns the NumPy answer.
+
+.. code:: python
+
+    import importlib.util
+    import time
+
+    def weighted_deblur(ctx):
+        X = sc.DenseCoordinateSpace((n,), ctx)
+        Y = sc.DenseCoordinateSpace((n,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray(1 / sigma**2)))
+        Z = sc.DenseCoordinateSpace((n - 1,), ctx)
+        A = sc.DenseLinOp(ctx.asarray(blur), X, Y, ctx)
+        D = sc.DenseLinOp(ctx.asarray(diff), X, Z, ctx)
+        normal = A.H @ A + 100.0 * D.H @ D
+        return lambda b: sc.cg(normal, A.H(b), tol=1e-10, maxiter=10 * n).x
+
+    backends = {"NumPy": (sc.Context(sc.NumpyOps(), np.float64), lambda f: f, lambda a: a)}
+    if importlib.util.find_spec("jax"):
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
+    if importlib.util.find_spec("torch"):
+        import torch
+        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
+                               lambda f: torch.compile(f, fullgraph=True), lambda a: a)
+
+    timing = {}
+    for name, (bctx, compile_, sync) in backends.items():
+        solve_b, data = compile_(weighted_deblur(bctx)), bctx.asarray(b)
+        np.testing.assert_allclose(np.asarray(sync(solve_b(data))), solve(A, D, 100.0), rtol=1e-6, atol=1e-8)
+        runs = []
+        for _ in range(5):
+            start = time.perf_counter()
+            sync(solve_b(data))
+            runs.append(time.perf_counter() - start)
+        timing[name] = np.median(runs)
+    print({name: f"{1e3 * t:.2f} ms" for name, t in timing.items()})
+
+The first call of a compiled solve traces and compiles it; the times above
+are later calls. They depend on the machine, so the page asserts only that
+the answers agree.
