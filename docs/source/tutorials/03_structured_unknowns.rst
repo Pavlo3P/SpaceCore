@@ -154,15 +154,33 @@ CG solves, and flattening the answer makes it comparable to the dense reference.
             return space.flatten(x)
         return solve
 
-    answers = {}
+    answers, timing = {}, {}
     for name, (context, compile_, synchronize) in backends.items():
         solve = compile_(make(context))
         data = State(context.asarray(b.u), context.asarray(b.p))
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=5e-10)
         times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)
+        timing[name] = np.median(times)
         print(f"{name}: {1e3 * np.median(times):.2f} ms")
     np.testing.assert_allclose(answers["NumPy"], reference, rtol=1e-9, atol=5e-10)
 
 The median includes both block solves at every sweep. The dense reference
 solve and the residual history are outside the timed region.
+
+.. code:: python
+
+    fig, ax = plt.subplots(figsize=(5, 1.8), layout="constrained")
+    bars = ax.barh(list(timing), [1e3 * t for t in timing.values()], color="C0")
+    ax.bar_label(bars, fmt=lambda v: f"{v:.3g} ms", padding=3)
+    ax.margins(x=0.3)  # room for the labels
+    ax.set_xscale("log")  # the backends differ by orders of magnitude
+    ax.invert_yaxis()  # first backend on top
+    ax.set(xlabel="Time for all block sweeps (ms)")
+    plt.show()
+
+.. figure:: _figures/structured_unknowns_backends.png
+   :alt: Median time per solve on each installed backend.
+
+   Median of five warm solves on the machine that built these pages; expect
+   some variation between runs.

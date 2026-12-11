@@ -147,7 +147,9 @@ Read the answer
     ax.set(xlabel=r"Position $s$", ylabel="Signal")
     ax.legend(loc="upper left")
     names = list(timing)
-    bx.barh(names, [1e3 * timing[k] for k in names], color=["C0"] * len(backends) + ["C1"] * (len(names) - len(backends)))
+    bars = bx.barh(names, [1e3 * timing[k] for k in names], color=["C0"] * len(backends) + ["C1"] * (len(names) - len(backends)))
+    bx.bar_label(bars, fmt=lambda v: f"{v:.3g} ms", padding=3)
+    bx.margins(x=0.3)  # room for the labels
     bx.invert_yaxis()
     bx.set(xlabel=f"Time for {iters} iterations (ms)")
     plt.show()

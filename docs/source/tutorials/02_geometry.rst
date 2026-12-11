@@ -175,3 +175,20 @@ every backend returns the NumPy answer.
 The first call of a compiled solve traces and compiles it; the times above
 are later calls. They depend on the machine, so the page asserts only that
 the answers agree.
+
+.. code:: python
+
+    fig, ax = plt.subplots(figsize=(5, 1.8), layout="constrained")
+    bars = ax.barh(list(timing), [1e3 * t for t in timing.values()], color="C0")
+    ax.bar_label(bars, fmt=lambda v: f"{v:.3g} ms", padding=3)
+    ax.margins(x=0.3)  # room for the labels
+    ax.set_xscale("log")  # the backends differ by orders of magnitude
+    ax.invert_yaxis()  # first backend on top
+    ax.set(xlabel="Time for the weighted CG solve (ms)")
+    plt.show()
+
+.. figure:: _figures/geometry_backends.png
+   :alt: Median time per solve on each installed backend.
+
+   Median of five warm solves on the machine that built these pages; expect
+   some variation between runs.
