@@ -277,3 +277,17 @@ def test_two_dense_vapply_calls_in_a_compiled_loop():
     for _ in range(3):
         expected = expected @ M @ M / 10
     np.testing.assert_allclose(f(x).numpy(), expected, rtol=1e-12)
+
+
+@pytest.mark.regression("torch-space-pickle-cached-namespace")
+def test_space_pickle_after_using_torch_namespace(ops):
+    import pickle
+    import spacecore as sc
+
+    ctx = sc.Context(ops, ops.torch.float64)
+    space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
+    assert ops.xp is not None
+    restored = pickle.loads(pickle.dumps(space))
+    assert restored == space
+    assert restored.check_level == "strict"
+    ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))

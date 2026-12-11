@@ -304,8 +304,10 @@ def test_jit_does_not_reuse_a_trace_across_child_check_levels():
         with pytest.raises(sc.SpaceValidationError):
             run(stack("strict"), jnp.zeros(3))
         # Elements with their own flatteners carry the space as aux: the same applies.
-        space = lambda level: sc.DenseCoordinateSpace((2,), ctx, check_level=level)
-        tree = lambda level: sc.TreeSpace.from_template((0,), [space(level)])
+        def space(level):
+            return sc.DenseCoordinateSpace((2,), ctx, check_level=level)
+        def tree(level):
+            return sc.TreeSpace.from_template((0,), [space(level)])
         wrong = {sc.DenseElement: jnp.zeros(3), sc.TreeElement: (jnp.zeros(3),)}
         for make, bind in ((space, sc.DenseElement), (tree, lambda T, v: T.element((v,)))):
 

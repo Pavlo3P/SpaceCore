@@ -1,14 +1,47 @@
 Release notes
 =============
 
-Unreleased
-----------
+Version 0.5.1
+-------------
 
-Nested stacks now keep each copy axis. For a coordinate space ``X``,
-``X.stacked(m).stacked(k)`` has shape ``(k, m) + X.shape``. Its outer
-``count`` is ``k``. Code that expects the former flat shape can use
-``X.stacked(m * k)``. For LOBPCG on ``X.stacked(m)``, supply starts with
-shape ``(k, m) + X.shape``, with one trial vector per outer index.
+LOBPCG computes a block of extreme eigenpairs of a self-adjoint operator.
+It uses the domain's inner product and the operator's batched action. The
+returned block, eigenvalues and residual norms have the same ordering.
+
+Migrating
+~~~~~~~~~
+
+* Pass the context as ``HermitianSpace(n, ctx)``. Tolerances are keyword-only,
+  for example ``HermitianSpace(n, ctx, atol=1e-7, rtol=1e-6)``.
+* Each ``stacked`` call adds a leading copy axis. For a coordinate space ``X``,
+  ``X.stacked(m).stacked(k)`` has shape ``(k, m) + X.shape`` and outer
+  ``count == k``. Use ``X.stacked(m * k)`` for one flat axis.
+* For an operator from ``X`` to ``Y``, ``vapply`` maps a member of ``X.stacked(k)``
+  into ``Y.stacked(k)``. The metric adjoint ``rvapply`` reverses those endpoints.
+  Each native or tree array leaf carries the same leading count. For LOBPCG,
+  pass dense starting vectors as rows of ``X0``. If a matrix stores those vectors
+  as columns, pass its transpose. For a tree, ``result.x`` retains the binding of
+  a bound starting block. See :doc:`design/batching`.
+
+Numerical and backend changes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* CG scales the correction using the starting residual. LOBPCG reapplies the
+  operator to its current Ritz vectors so the reported residuals match the
+  returned vectors. Exponential action measures its stopping indicator for
+  the time-scaled operator.
+* A Hermitian space can compute the trace, norm and pairings of a
+  ``LowRankElement`` from its factors. Weighting before contraction handles
+  large columns with small weights. First derivatives of the squared norm
+  are defined even for repeated columns.
+* With traced checks enabled, JAX distinguishes nested policies on SpaceCore
+  arguments. Checked tree batches reject inconsistent leading copy counts.
+  Pickling a Torch-backed space preserves its check level after array operations.
+* Construct a Torch ``SparseLinOp`` before compiling the callable that uses it.
+  Its forward and adjoint accept vectors and blocks in full-graph mode.
+  In Torch 2.11, apply an operator to a raw dense member with ``A.apply(x)``.
+  For a bound element ``e``, ``A.__matmul__(e)`` keeps the element dispatch
+  in a full graph. Dynamo in that version rejects the syntax ``A @ e``.
 
 Version 0.5.0
 -------------

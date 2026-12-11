@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+
 from typing import TYPE_CHECKING, Any, Callable, Literal, Sequence, Tuple, Type, cast
 
 import functools
 
 import numpy as np
+import torch
 
 from .._eager import EagerControlFlowMixin
 from .._family import BackendFamily
@@ -33,6 +35,43 @@ class _TorchTree:
         return _pytree.tree_unflatten(list(leaves), structure)
 
 
+class _UncoalescedValues(torch.autograd.Function):
+    """A live COO values view with the sparse-matrix derivative at duplicate coordinates."""
+
+    @staticmethod
+    def forward(ctx, matrix):
+        ctx.shape = matrix.shape
+        ctx.save_for_backward(matrix._indices())
+        return matrix._values()
+
+    @staticmethod
+    def backward(ctx, grad):
+        # A matrix product gives equal derivatives to all occurrences of one coordinate.
+        # Sparse gradients store that derivative once, including when the input has duplicates.
+        (indices,) = ctx.saved_tensors
+        coords, groups = indices.unique(dim=1, return_inverse=True)
+        positions = torch.arange(grad.numel(), device=grad.device)
+        sample = groups.new_empty(coords.shape[1]).scatter_(0, groups, positions)
+        return torch.sparse_coo_tensor(coords, grad[sample], ctx.shape)
+
+
+class _TorchSparseProduct:
+    """Keep native eager multiplication and expose dense storage components to Dynamo."""
+
+    def __init__(self, matrix, row, col, values, adjoint=False):
+        self.matrix, self.row, self.col = matrix, row, col
+        self.values, self.adjoint, self.rows = values, adjoint, matrix.shape[0]
+
+    def __call__(self, rhs):
+        if not torch.compiler.is_compiling():
+            # Conjugating the input and output lets the cached transpose share live complex values.
+            return (self.matrix @ rhs.conj()).conj_physical() if self.adjoint else self.matrix @ rhs
+        weights = self.values.conj() if self.adjoint else self.values
+        if rhs.ndim == 2:
+            weights = weights[:, None]
+        return rhs.new_zeros((self.rows, *rhs.shape[1:])).index_add(0, self.row, weights * rhs[self.col])
+
+
 class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     """
     Backend operations on PyTorch tensors (strided dense, or any sparse layout).
@@ -55,6 +94,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         import array_api_compat.torch as xp
 
         return xp
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Import the cached Array API namespace again after unpickling."""
+        return {name: value for name, value in vars(self).items() if name != "xp"}
 
     _family = BackendFamily.torch.value
     _allow_sparse = True
@@ -398,6 +441,28 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         # torch.compile (Inductor) lowers matrix @ 1-D vector to a generated OpenMP reduction
         # instead of BLAS: on CPU about 4x slower than eager. A one-column matrix stays on mm.
         return (M @ v[:, None])[:, 0] if self.is_tracing() else M @ v
+
+    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+        torch = self.torch
+        coo = matrix.to_sparse_coo()
+        row, col = coo._indices()
+        if matrix.layout == torch.sparse_coo:
+            if coo.is_coalesced():
+                values = coo.values()
+            elif coo.requires_grad:
+                values = _UncoalescedValues.apply(coo)
+            else:
+                values = coo._values()
+        else:
+            values = matrix.values().reshape(-1)
+        # Drop the sparse view base for Dynamo while retaining values' storage and autograd edge.
+        values = torch.ops.aten._unsafe_view(values, values.shape)
+        # Block sparse matrix multiplication depends on the device and BLAS build.
+        forward = coo if matrix.layout in (torch.sparse_bsr, torch.sparse_bsc) else matrix
+        # Torch's COO transpose can copy values. This transpose shares them across in-place updates.
+        transpose = torch.sparse_coo_tensor(torch.stack((col, row)), values, matrix.shape[::-1])
+        return (_TorchSparseProduct(forward, row, col, values),
+                _TorchSparseProduct(transpose, col, row, values, adjoint=True))
 
     def _sparse_transpose(self, A: SparseArray) -> Any:
         return A.transpose(0, 1)  # CSR/CSC reject .T; transpose(0, 1) keeps the layout

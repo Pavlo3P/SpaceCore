@@ -368,3 +368,67 @@ def test_sparse_hermitian_certificate_distinguishes_transposed_entries(numpy_ctx
     for matrix, flag in (([[2., 1.], [1., 3.]], True), ([[2., 1.], [0., 3.]], False)):
         op = sc.SparseLinOp(sparse.csr_matrix(matrix), X, X)
         assert op.is_hermitian() is flag
+
+
+@pytest.mark.regression("torch-sparse-fullgraph")
+@pytest.mark.parametrize("layout", ["coo", "csr", "csc", "bsr", "bsc"])
+def test_torch_sparse_actions_match_dense_after_value_update(layout):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.complex128)
+    dense = ctx.asarray([[0, 2j, 0, -1], [0, 0, 0, 0]])
+    convert = getattr(dense, "to_sparse_" + layout)
+    matrix = convert((1, 2)) if layout in ("bsr", "bsc") else convert()
+    with sc.use_check_level("none"):
+        domain = sc.DenseCoordinateSpace((4,), ctx)
+        codomain = sc.DenseCoordinateSpace((2,), ctx)
+        op = sc.SparseLinOp(matrix, domain, codomain)
+    assert op.to_sparse() is matrix
+    x, y = ctx.asarray([1, -2, 3, 4]), ctx.asarray([1j, 3])
+
+    def actions(x, y):
+        return op.apply(x), op.rapply(y), op.vapply(torch.stack((x, -x))), op.rvapply(torch.stack((y, -y)))
+
+    compiled = torch.compile(actions, fullgraph=True)
+    for factor in (1, 2 + 1j):
+        matrix.values().mul_(factor)
+        dense = dense * factor
+        forward, adjoint = dense @ x, dense.mH @ y
+        expected = forward, adjoint, torch.stack((forward, -forward)), torch.stack((adjoint, -adjoint))
+        torch.testing.assert_close(compiled(x, y), expected)
+        torch.testing.assert_close(actions(x, y), expected)
+
+
+@pytest.mark.regression("torch-sparse-fullgraph")
+def test_torch_uncoalesced_sparse_values_are_live_and_differentiable():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    indices = torch.tensor([[0, 0, 1], [2, 2, 1]])
+    values = ctx.asarray([2, -1, 3]).requires_grad_()
+    matrix = torch.sparse_coo_tensor(indices, values, (2, 3))
+    with sc.use_check_level("none"):
+        op = sc.SparseLinOp(matrix, sc.DenseCoordinateSpace((3,), ctx), sc.DenseCoordinateSpace((2,), ctx))
+    x = ctx.asarray([1, -2, 4]).requires_grad_()
+    compiled = torch.compile(op.apply, fullgraph=True)
+    result = compiled(x)
+    torch.testing.assert_close(result, ctx.asarray([4, -6]))
+    grad_x, grad_values = torch.autograd.grad(result.sum(), (x, values))
+    torch.testing.assert_close(grad_x, ctx.asarray([0, 3, 1]))
+    torch.testing.assert_close(grad_values, ctx.asarray([4, 4, -2]))
+    with torch.no_grad():
+        matrix._values().mul_(2)
+    torch.testing.assert_close(compiled(x), ctx.asarray([8, -12]))
+
+
+
+@pytest.mark.regression("torch-sparse-fullgraph")
+def test_sparse_hermiticity_after_value_update():
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.complex128)
+    space = sc.DenseCoordinateSpace((2,), ctx)
+    matrix = ctx.asarray([[1, 2j], [-2j, 1]]).to_sparse_coo()
+    op = sc.SparseLinOp(matrix, space, space)
+    assert op.is_hermitian()
+    matrix.values().mul_(2)
+    assert op.is_hermitian()
+    matrix.values().mul_(1j)
+    assert not op.is_hermitian()

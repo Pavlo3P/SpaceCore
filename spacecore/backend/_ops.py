@@ -117,6 +117,10 @@ class BackendOps(ABC, Generic[DenseT]):
     def _matvec(self, M: DenseArray, v: DenseArray) -> DenseT:
         return M @ v
 
+    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+        """Prepare native sparse products once per operator."""
+        return matrix.__matmul__, adjoint.__matmul__
+
     def _sparse_transpose(self, A: SparseArray) -> Any:
         return A.T
 
