@@ -141,10 +141,11 @@ class LowRankElement(Element):
     """
     A Hermitian element ``U diag(d) U*`` stored as its factors.
 
-    The caller must ensure that products of two factor entries are finite in the dtype:
-    inner products and norms form ``U1* U2`` on JAX and Torch to supply gradients, so a
-    column whose squared norm overflows gives NaN even when its weight is zero. Drop such
-    columns instead.
+    The caller must ensure that the Gram entries ``u_i* v_j`` of the factors are finite in the
+    dtype, sums of products included: inner products and norms form ``U1* U2`` on JAX and
+    Torch to supply gradients, so an overflowing column gives NaN even when its weight is
+    zero. Rescale a column with nonzero weight (moving the scale into its weight) and drop a
+    column whose weight is fixed at zero.
 
     Parameters
     ----------

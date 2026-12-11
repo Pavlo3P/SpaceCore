@@ -225,3 +225,20 @@ def test_torch_ops_constants_are_cached(ops):
 def test_torch_ops_astype_none_is_identity(ops):
     x = ops.asarray(np.asarray([1.0, 2.0], dtype=np.float32))
     assert ops.astype(x, None) is x
+
+
+@pytest.mark.regression("torch-sparse-compressed-transpose")
+@pytest.mark.parametrize("layout", ["csr", "csc"])
+def test_sparse_linop_accepts_compressed_torch_layouts(layout):
+    # torch CSR/CSC tensors reject .T; the adjoint must come from transpose(0, 1).
+    torch = pytest.importorskip("torch")
+    import spacecore as sc
+
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    dense = ctx.asarray([[0.0, 2.0], [3.0, 0.0]])
+    S = dense.to_sparse_csr() if layout == "csr" else dense.to_sparse_csc()
+    op = sc.SparseLinOp(S, X, X, ctx)
+    x = ctx.asarray([1.0, -2.0])
+    torch.testing.assert_close(op(x), dense @ x)
+    torch.testing.assert_close(op.H(x), dense.T @ x)
