@@ -67,3 +67,11 @@ def test_pdhg_style_step_compiles(backend):
     (x_eager, p_eager), (x_jit, p_jit) = step(e, e), compile_(step)(e, e)
     np.testing.assert_allclose(_leaves(x_jit), _leaves(x_eager), rtol=1e-6)
     np.testing.assert_allclose(_leaves(p_jit), _leaves(p_eager), rtol=1e-6)
+
+
+@pytest.mark.regression("tree-mixed-result-binding")
+def test_mixed_bound_and_plain_operands_stay_bound():
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    T, e = _setup(ctx)
+    assert isinstance(T.axpy(-0.5, e.value, e), sc.TreeElement)
+    assert isinstance(T.add(e.value, e), sc.TreeElement)

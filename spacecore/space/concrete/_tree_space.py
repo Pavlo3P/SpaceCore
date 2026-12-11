@@ -412,11 +412,14 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             return tuple(self.treedef.flatten_up_to(value))
         leaves, treespec = optree.tree_flatten(value)
         if self.ops.family == "torch" and self.ops.is_tracing():
-            # Dynamo's optree polyfill specs do not compare equal even for one structure.
-            # ponytail: under a torch trace only the leaf count is checked; a same-size
-            # structure mismatch passes, compare specs here if the polyfill learns equality.
-            if len(leaves) != self.arity:
-                raise TypeError(f"TreeSpace expected {self.arity} leaves, got {len(leaves)}.")
+            # Dynamo's optree polyfill specs do not compare equal even for one structure, but
+            # tree_map raises unless its later trees match the first; mapping both ways checks
+            # equality (ChatGPT's control). Trace-time only: compiled code pays nothing.
+            try:
+                optree.tree_map(lambda *_: None, self._template, value)
+                optree.tree_map(lambda *_: None, value, self._template)
+            except (ValueError, TypeError) as exc:
+                raise TypeError(f"TreeSpace structure mismatch: expected {self.treedef}.") from exc
             return tuple(leaves)
         if treespec != self.treedef:
             raise TypeError(
@@ -450,8 +453,10 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         return self.unflatten_tree(parts)
 
     def _map(self, fn: Callable[..., Any], *xs: Any) -> Any:
-        """Apply ``fn(leaf_space, *leaves)`` leafwise; bound like the first input."""
-        return self._from_components(self._leafwise(fn, *xs), like=xs[0])
+        """Apply ``fn(leaf_space, *leaves)`` leafwise; bound when any input is bound."""
+        # Bound if any operand is bound: axpy(-t, raw_grad, bound_x) must stay bound.
+        like = next((x for x in xs if isinstance(x, TreeElement)), None)
+        return self._from_components(self._leafwise(fn, *xs), like=like)
 
     def zero(self) -> Any:
         """Return the additive identity."""

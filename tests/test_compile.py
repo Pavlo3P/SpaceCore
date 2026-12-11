@@ -169,3 +169,21 @@ def test_functionals_on_a_dict_tree_space_compile(backend, op):
     eager, compiled = call(x), compile_(call)(x)
     flat = (lambda v: np.asarray(T.flatten(v))) if op != "value" else np.asarray
     np.testing.assert_allclose(flat(compiled), flat(eager), rtol=1e-6)
+
+
+@pytest.mark.regression("torch-tree-dictionary-compile")
+@pytest.mark.parametrize("wrong", ["keys", "singleton", "missing-container"])
+def test_torch_trace_rejects_same_size_wrong_tree(wrong):
+    # Under a torch trace specs cannot be compared, so the structure check maps the template
+    # against the value both ways; a same-size layout with wrong keys or nesting must fail.
+    ctx, compile_ = _backend("torch")
+    X = sc.DenseCoordinateSpace((1,), ctx)
+    T = sc.TreeSpace.from_template({"a": 0, "b": (0,)}, (X, X), ctx=ctx)
+    a, b = ctx.asarray([1.0]), ctx.asarray([2.0])
+    value = {"keys": {"c": a, "d": (b,)}, "singleton": {"a": (a,), "b": (b,)},
+             "missing-container": {"a": a, "b": b}}[wrong]
+    np.testing.assert_allclose(np.asarray(compile_(lambda x: T._flatten_core(x))({"b": (b,), "a": a})), [1.0, 2.0])
+    import torch
+    torch._dynamo.reset()
+    with pytest.raises(Exception):
+        compile_(lambda x: T._flatten_core(x))(value)
