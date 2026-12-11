@@ -447,15 +447,23 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return super().cond(pred, true_fun, false_fun, *operands)
         from torch.utils import _pytree
 
+        # torch.cond takes and returns flat tensor tuples only, so registered elements cross it
+        # as leaves. The output structure comes from tracing true_fun once outside the cond
+        # (branches are pure and share a structure, as in jax.lax.cond); that unused trace is
+        # dead code Inductor removes, so it costs trace time only.
+        in_leaves, in_spec = _pytree.tree_flatten(operands)
+        out_spec = _pytree.tree_structure(true_fun(*operands))
+
         def branch(fun: Callable[..., Any]) -> Callable[..., Any]:
-            def run(*xs: Any) -> Any:
+            def run(*xs: Any) -> tuple[Any, ...]:
+                leaves = _pytree.tree_leaves(fun(*_pytree.tree_unflatten(list(xs), in_spec)))
                 # A branch may return an operand or a captured outer tensor unchanged; torch.cond
                 # rejects both as aliasing, so every tensor output is cloned (compile path only).
-                leaves, spec = _pytree.tree_flatten(fun(*xs))
-                return _pytree.tree_unflatten(list(self._as_carry(leaves, tuple(leaves))), spec)
+                return self._as_carry(leaves, tuple(leaves))
             return run
 
-        return self.torch.cond(self.torch.as_tensor(pred), branch(true_fun), branch(false_fun), operands)
+        out = self.torch.cond(self.torch.as_tensor(pred), branch(true_fun), branch(false_fun), tuple(in_leaves))
+        return _pytree.tree_unflatten(list(out), out_spec)
 
     def sparse_matmul(
         self,
