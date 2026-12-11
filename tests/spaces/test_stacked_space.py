@@ -295,10 +295,12 @@ class TestEqualityAndConversion:
         assert converted.base.ctx == numpy_ctx
         assert converted.shape == (3, 2)
 
-    def test_stacked_of_stacked_multiplies_count(self, numpy_ctx):
+    def test_stacked_of_stacked_adds_a_copy_axis(self, numpy_ctx):
+        # Every stacked(k) puts k copies on a new leading axis; base.stacked(15) is the flat form.
         base = sc.DenseCoordinateSpace((2,), numpy_ctx)
         out = base.stacked(3).stacked(5)
-        assert out.count == 15
+        assert out.count == 5 and out.base == base.stacked(3)
+        assert out.shape == (5, 3, 2)
 
 
 # ===========================================================================

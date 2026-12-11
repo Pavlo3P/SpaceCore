@@ -207,10 +207,6 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
         rows = vs.reshape((vs.shape[0] * self.count, self.base.size))
         return self.base._unflatten_batch_core(rows).reshape((vs.shape[0],) + self.shape)
 
-    def stacked(self, count: int) -> StackedSpace:
-        """Return a flattened stack of this stack: ``base.stacked(count * k)``."""
-        return StackedSpace(self.base, self.count * int(count), self.ctx)
-
 class _StackedHostMixin:
     """Type-only declarations of the StackedSpace host surface used by stack mixins."""
 

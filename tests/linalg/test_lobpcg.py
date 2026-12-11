@@ -194,3 +194,16 @@ def test_block_bound_to_the_stacked_tree(backend):
     r = compile_(lambda X0: sc.lobpcg(A, X0, tol=1e-10, max_iter=100))(X0)
     np.testing.assert_allclose(np.asarray(r.eigenvalue), [1.0, 2.0], atol=1e-9)
     assert r.x.space == T.stacked(2)  # the block comes back bound to the stack, not to T
+
+
+@pytest.mark.regression("lobpcg-already-stacked-domain")
+def test_domain_that_is_already_a_stack():
+    # X0 in X.stacked(2) for X = R^3.stacked(2) has shape (2, 2, 3), not folded (4, 3).
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((3,), ctx).stacked(2)
+    d = np.array([[1.0, 4.0, 6.0], [2.0, 5.0, 7.0]])
+    A = sc.MatrixFreeLinOp(lambda x: x * d, lambda x: x * d, X, X, ctx)
+    X0 = np.random.default_rng(3).normal(size=(2, 2, 3))
+    r = sc.lobpcg(A, X0, tol=1e-10, max_iter=100)
+    np.testing.assert_allclose(np.sort(r.eigenvalue), [1.0, 2.0], atol=1e-9)
+    assert r.x.shape == (2, 2, 3)
