@@ -182,7 +182,7 @@ noise covariance :math:`\Sigma` they are :math:`\Sigma^{-1}` and
     corr = 0.9 ** np.abs(grid[:, None] - grid)
     cov = sigma[:, None] * corr * sigma
     precision = np.linalg.inv(cov)
-    precision = (precision + precision.T) / 2  # the metric must be exactly symmetric
+    precision = (precision + precision.T) / 2  # removes inversion roundoff: the metric must be symmetric
     b_corr = blur @ x_true + np.linalg.cholesky(cov) @ np.random.default_rng(2).standard_normal(n)
 
     E = sc.DenseCoordinateSpace((n,), ctx)
