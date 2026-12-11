@@ -18,7 +18,7 @@ BACKLOG = Path(__file__).with_name("api_coverage_backlog.txt")
 # Operators are callable public interfaces even though their Python names start with "_".
 OPERATORS = {
     "__add__", "__call__", "__contains__", "__eq__", "__getitem__", "__hash__", "__iter__", "__len__",
-    "__matmul__", "__mul__", "__neg__", "__radd__", "__rmatmul__", "__rmul__",
+    "__matmul__", "__mul__", "__ne__", "__neg__", "__radd__", "__rmatmul__", "__rmul__",
     "__rsub__", "__rtruediv__", "__setitem__", "__sub__", "__truediv__",
 }
 

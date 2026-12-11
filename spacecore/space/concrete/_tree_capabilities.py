@@ -8,6 +8,8 @@ from functools import reduce
 from typing import TYPE_CHECKING, Any, Callable, Sequence, cast
 
 import optree
+from array_api_compat import array_namespace, is_array_api_obj
+from numpy import isscalar
 
 from ...backend import BackendOps
 from ...backend import PyTreeNode
@@ -89,11 +91,52 @@ class TreeSpectralDecomposition(PyTreeNode):
         The producing space's structure, used by :meth:`to_tree`; ``None`` for hand-built
         data. It is static pytree data, so decompositions merged in one ``lax.cond`` or
         ``while_loop`` must agree on it.
+
+    Notes
+    -----
+    For full-graph Torch comparisons use the same ``treedef`` instance. Spaces with the same
+    layout share it. Torch cannot trace comparison of two distinct optree specifications.
     """
 
     eigvals: tuple[Any, ...]
     frames: tuple[Any, ...]
     treedef: Any = None
+
+    def __eq__(self, other: Any) -> Any:
+        """Compare layouts and entries exactly, retaining backend Boolean scalars under tracing."""
+        if type(self) is not type(other):
+            return NotImplemented
+        if self.treedef is not other.treedef and self.treedef != other.treedef:
+            return False
+
+        def equal_leaf(x, y):
+            if x is y:
+                return True
+            # tree_map permits a subtree opposite a leaf; equality cannot broadcast trees or arrays.
+            if not optree.tree_is_leaf(y, none_is_leaf=True) or getattr(x, "shape", ()) != getattr(y, "shape", ()):
+                return False
+            if type(x) is not type(y) and is_array_api_obj(x) and is_array_api_obj(y):
+                array_namespace(x, y)  # mixed backends raise before comparing or transferring data
+            same = x == y
+            return same.all() if hasattr(same, "all") else same
+
+        try:
+            equal = optree.tree_map(equal_leaf, (self.eigvals, self.frames), (other.eigvals, other.frames),
+                                    none_is_leaf=True)
+        except (TypeError, ValueError):  # incompatible array namespaces or tree structures
+            return False
+        return reduce(operator.and_, optree.tree_leaves(equal), True)
+
+    def __ne__(self, other: Any) -> Any:
+        equal = self.__eq__(other)
+        return NotImplemented if equal is NotImplemented else equal ^ True  # works on traced Booleans
+
+    def __hash__(self) -> int:
+        # Hash scalars normally; an array's identity hash would disagree with value equality.
+        data = (self.eigvals, self.frames, self.treedef)
+        if any(hasattr(x, "shape") and not isscalar(x) for x in optree.tree_leaves(data[:2])):
+            raise TypeError("unhashable array-valued TreeSpectralDecomposition")
+        return hash(data)
 
     def __repr__(self) -> str:
         """Summarize spectral arrays rather than dumping their full contents."""

@@ -242,3 +242,54 @@ def test_tree_members_preserve_the_structure_of_their_leaves(numpy_ctx):
     assert spectral == rebuilt and {spectral: 3}[rebuilt] == 3
     with pytest.raises(TypeError):
         hash(sc.TreeSpectralDecomposition((np.array([1., 2.]),), (None,)))
+
+
+@pytest.mark.regression("tree-spectral-array-equality")
+def test_spectral_equality_checks_frames_shapes_and_structure(numpy_ctx):
+    cls = sc.TreeSpectralDecomposition
+    w, frame = numpy_ctx.asarray([1., 2.]), np.eye(2)
+    spec = optree.tree_structure((0,))
+    original = cls((w,), (frame,), spec)
+    equivalent_spec = optree.tree_structure((0,))
+    assert equivalent_spec is not spec
+    assert original == cls((w.copy(),), (frame.copy(),), equivalent_spec)
+    assert original != cls((w + 1,), (frame,), spec)
+    assert original != cls((w,), (frame.T[::-1],), spec)
+    assert original != cls((w[None, :],), (frame,), spec)
+    assert original != cls((w, w), (frame,), spec)
+    assert original != cls((w,), (None,), spec)
+    assert original != cls((w,), (frame,), optree.tree_structure([0]))
+    nested = cls((w,), ({"basis": [frame]},))
+    assert nested == cls((w.copy(),), ({"basis": [frame.copy()]},))
+    assert nested != cls((w,), ({"basis": (frame,)},))
+    with pytest.raises(TypeError):
+        hash(original)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.covers("TreeSpectralDecomposition.__ne__")
+def test_spectral_equal_and_unequal_in_compiled_code(backend):
+    if backend == "jax":
+        jax = pytest.importorskip("jax")
+        ctx = sc.Context(sc.JaxOps(), np.float32)
+        compile_ = jax.jit
+    else:
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float32)
+        compile_ = lambda f: torch.compile(f, fullgraph=True)
+
+    same_layout = optree.tree_structure({"a": (0,)})
+
+    def compare(x, y):
+        a = sc.TreeSpectralDecomposition((x,), (None,), same_layout)
+        b = sc.TreeSpectralDecomposition((y,), (None,), same_layout)
+        return a == b, a != b
+
+    f = compile_(compare)
+    x = ctx.asarray([1., 2.])
+    for y, equal in (([1., 2.], True), ([1., -2.], False)):
+        same, different = f(x, ctx.asarray(y))
+        assert bool(same) is equal and bool(different) is not equal
+    if backend == "torch":
+        with pytest.raises(TypeError):
+            hash(sc.TreeSpectralDecomposition((x,), (None,)))
