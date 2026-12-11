@@ -106,3 +106,22 @@ def test_clustered_spectrum_converges_with_true_residuals(seed):
     assert r.converged
     assert np.linalg.norm(M @ V - V * r.eigenvalue, axis=0).max() < 1e-8
     np.testing.assert_allclose(r.eigenvalue, ev[:k], atol=1e-9)
+
+
+@pytest.mark.regression("lobpcg-search-direction-drift")
+def test_reported_residuals_hold_for_the_returned_vectors():
+    # float32, spectrum shifted to 256: a Ritz image kept by recurrence certified vectors whose
+    # fresh residual was 5.6x the tolerance.
+    rng = np.random.default_rng(9)
+    n, k = 22, 2
+    Q = np.linalg.qr(rng.normal(size=(n, n)))[0]
+    M = ((Q * (256 + np.linspace(0.2, 4, n))) @ Q.T).astype(np.float32)
+    M = (M + M.T) / 2
+    starts = np.linalg.qr(rng.normal(size=(n, k)))[0].astype(np.float32)
+    ctx = sc.Context(sc.NumpyOps(), np.float32)
+    X = sc.DenseCoordinateSpace((n,), ctx)
+    A = sc.DenseLinOp(M, X, X, ctx)
+    tol = float(2 * 260 * np.finfo(np.float32).eps)
+    r = sc.lobpcg(A, tuple(starts.T), tol=tol, max_iter=160)
+    fresh = max(float(X.norm(A.apply(x) - t * x)) for x, t in zip(r.x, r.eigenvalue))
+    assert not r.converged or fresh <= 2 * tol

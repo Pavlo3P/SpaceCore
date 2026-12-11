@@ -20,8 +20,9 @@ def lobpcg(
 
     The block size ``k`` is the length of ``X0``. Each Rayleigh-Ritz step searches the
     span of the current block, its preconditioned residuals and the previous search
-    directions. The solver applies ``A`` to both direction blocks each iteration
-    (``2*k`` applications). Vector arithmetic uses the inner product of ``A.domain``.
+    directions. The solver applies ``A`` afresh to all three blocks each iteration
+    (``3*k`` applications), so the reported residuals hold for the returned vectors.
+    Vector arithmetic uses the inner product of ``A.domain``.
 
     The caller must ensure that ``A`` is self-adjoint, the preconditioner is self-adjoint
     and positive definite, and the starting block has numerical rank ``k`` in that
@@ -142,7 +143,8 @@ def lobpcg(
     # Start from the Ritz pairs of span(X0); P = 0 until the first update.
     AX0 = tuple(apply(x) for x in X0)
     C, theta, full = rayleigh_ritz(X0, AX0)
-    X, AX = lincomb(X0, C), lincomb(AX0, C)
+    X = lincomb(X0, C)
+    AX = tuple(apply(x) for x in X)
     zero = tuple(dom._scale_core(0.0, x) for x in X)
     tol_s = ops.asarray(tol, dtype=real)
 
@@ -157,7 +159,8 @@ def lobpcg(
         # amplifies coefficients, and diverge on clustered spectra (lobpcg-search-direction-drift).
         AW, AP = tuple(apply(w) for w in W), tuple(apply(p) for p in P)
         C, theta, full = rayleigh_ritz(X + W + P, AX + AW + AP)
-        X_new, AX_new = lincomb(X + W + P, C), lincomb(AX + AW + AP, C)
+        X_new = lincomb(X + W + P, C)
+        AX_new = tuple(apply(x) for x in X_new)  # fresh, so the residuals certify the returned vectors
         P = lincomb(W + P, C[k:])  # the new step, without the old X
         return i + 1, X_new, AX_new, P, theta, residual_norms(X_new, AX_new, theta), full
 
