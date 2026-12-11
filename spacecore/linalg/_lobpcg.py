@@ -113,8 +113,9 @@ def lobpcg(
             out.append(acc)
         return tuple(out)
 
-    def rayleigh_ritz(S: tuple, AS: tuple) -> tuple[Any, Any]:
-        """Coefficients (len(S) x k) and values of the k extreme Ritz pairs on span(S)."""
+    def rayleigh_ritz(S: tuple, AS: tuple) -> tuple[Any, Any, Any]:
+        """Coefficients (len(S) x k), values of the k extreme Ritz pairs on span(S), and whether
+        span(S) kept k directions; if not, some returned vectors are zero."""
         G, H = gram(S, S), gram(S, AS)
         H = sign * (H + ops.transpose(H)) / 2
         # Scale to unit diagonal, then whiten; drop directions the Gram matrix cannot see.
@@ -126,32 +127,34 @@ def lobpcg(
         Hw = ops.transpose(T) @ (d[:, None] * H * d[None, :]) @ T
         big = 2 * ops.max(ops.sum(ops.abs(Hw), axis=1)) + 1  # beyond every kept eigenvalue
         theta, Y = ops.eigh(Hw + ops.diag(ops.where(keep, ops.zeros_like(w), big * ops.ones_like(w))))
-        return d[:, None] * (T @ Y[:, :k]), sign * theta[:k]
+        full = ops.sum(ops.where(keep, ops.ones_like(w), ops.zeros_like(w))) >= k
+        return d[:, None] * (T @ Y[:, :k]), sign * theta[:k], full
 
     def residual_norms(X: tuple, AX: tuple, theta: Any) -> Any:
         return ops.stack([dom._norm_core(dom._axpy_core(-theta[j], X[j], AX[j])) for j in range(k)])
 
     # Start from the Ritz pairs of span(X0); P = 0 until the first update.
     AX0 = tuple(apply(x) for x in X0)
-    C, theta = rayleigh_ritz(X0, AX0)
+    C, theta, full = rayleigh_ritz(X0, AX0)
     X, AX = lincomb(X0, C), lincomb(AX0, C)
     zero = tuple(dom._scale_core(0.0, x) for x in X)
     tol_s = ops.asarray(tol, dtype=real)
 
     def cond_fun(state: tuple) -> Any:
-        i, _X, _AX, _P, _AP, _theta, rnorm = state
+        i, _X, _AX, _P, _AP, _theta, rnorm, _full = state
         return (i < max_iter) & (ops.max(rnorm) > tol_s)
 
     def body_fun(state: tuple) -> tuple:
-        i, X, AX, P, AP, theta, _rnorm = state
+        i, X, AX, P, AP, theta, _rnorm, _full = state
         W = tuple(precond(dom._axpy_core(-theta[j], X[j], AX[j])) for j in range(k))
         AW = tuple(apply(w) for w in W)
-        C, theta = rayleigh_ritz(X + W + P, AX + AW + AP)
+        C, theta, full = rayleigh_ritz(X + W + P, AX + AW + AP)
         X_new, AX_new = lincomb(X + W + P, C), lincomb(AX + AW + AP, C)
         P, AP = lincomb(W + P, C[k:]), lincomb(AW + AP, C[k:])  # the new step, without the old X
-        return i + 1, X_new, AX_new, P, AP, theta, residual_norms(X_new, AX_new, theta)
+        return i + 1, X_new, AX_new, P, AP, theta, residual_norms(X_new, AX_new, theta), full
 
-    i, X, _AX, _P, _AP, theta, rnorm = ops.while_loop(
-        cond_fun, body_fun, (0, X, AX, zero, zero, theta, residual_norms(X, AX, theta))
+    i, X, _AX, _P, _AP, theta, rnorm, full = ops.while_loop(
+        cond_fun, body_fun, (0, X, AX, zero, zero, theta, residual_norms(X, AX, theta), full)
     )
-    return LinalgResult(X, ops.max(rnorm) <= tol_s, i, rnorm, eigenvalue=theta)
+    # A zero Ritz vector has a zero residual; only a block that kept k directions certifies.
+    return LinalgResult(X, (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)

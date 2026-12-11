@@ -73,3 +73,15 @@ def test_rejects_plainly_invalid_input(numpy_ctx):
         sc.lobpcg(A, [])
     with pytest.raises(TypeError, match="preconditioner"):
         sc.lobpcg(A, X0, preconditioner=4)
+
+
+@pytest.mark.regression("lobpcg-null-ritz-vector")
+def test_nearly_dependent_start_is_not_reported_converged():
+    # float32 Gram whitening drops the second direction; the zero vector left in its place has
+    # a zero residual and must not count as converged.
+    ctx = sc.Context(sc.NumpyOps(), np.float32)
+    space = sc.DenseCoordinateSpace((12,), ctx)
+    I = np.eye(12, dtype=np.float32)
+    r = sc.lobpcg(sc.IdentityLinOp(space), (ctx.asarray(I[0]), ctx.asarray(I[0] + 0.002 * I[1])), tol=1e-6)
+    norms = np.linalg.norm(np.stack(r.x), axis=1)
+    assert bool(r.converged) == bool(np.all(np.abs(norms - 1) < 1e-3))
