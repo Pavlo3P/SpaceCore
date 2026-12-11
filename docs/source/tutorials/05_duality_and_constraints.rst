@@ -146,13 +146,14 @@ positive kernel is small enough to represent directly in this example.
 
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(1, 3, figsize=(10, 3), layout="constrained")
-    axes[0].semilogy(np.arange(1, len(errors)+1), errors, color="#146b77")
-    axes[0].set(xlabel="PDHG iteration", ylabel="Largest KKT violation")
+    fig, axes = plt.subplots(1, 3, layout="constrained")
+    axes[0].semilogy(np.arange(1, len(errors)+1), errors, color="C0")
+    axes[0].set(xlabel=r"PDHG iteration $k$", ylabel="Largest KKT violation")
     vmax = max(p.max(), regularized.max())
     for ax, plan, title in zip(axes[1:], (p, regularized), ("Linear program", "With entropy")):
+        ax.grid(False)  # Route masses occupy whole cells.
         im = ax.imshow(plan, vmin=0, vmax=vmax, cmap="viridis", aspect="auto")
-        ax.set(title=title, xlabel="Destination", ylabel="Source",
+        ax.set(title=title, xlabel=r"Destination $j$", ylabel=r"Source $i$",
                xticks=range(m), yticks=range(n))
     fig.colorbar(im, ax=axes[1:], label="Mass on route", shrink=.8)
     plt.show()

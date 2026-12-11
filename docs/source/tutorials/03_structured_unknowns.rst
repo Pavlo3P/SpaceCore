@@ -98,11 +98,11 @@ equation remains unsatisfied after each sweep.
     import matplotlib.pyplot as plt
 
     history = np.asarray(residuals)
-    fig, ax = plt.subplots(figsize=(6, 3.1), layout="constrained")
-    for j, (label, color) in enumerate((("First block", "#146b77"), ("Second block", "#b45726"))):
+    fig, ax = plt.subplots(layout="constrained")
+    for j, (label, color) in enumerate((("First block", "C0"), ("Second block", "C1"))):
         # Exact zeros lie below the plotting floor for a logarithmic axis.
         ax.semilogy(np.maximum(history[:, j], 1e-16), label=label, color=color)
-    ax.set(xlabel="Completed sweeps", ylabel="Block residual norm")
+    ax.set(xlabel=r"Completed sweeps $k$", ylabel=r"Block residual norm $\|r_k\|_2$")
     ax.legend(frameon=False)
     plt.show()
 
