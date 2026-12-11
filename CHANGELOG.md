@@ -7,6 +7,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `lobpcg(A, X0, *, largest=False, preconditioner=None, max_iter=100, tol=1e-6)`: the k smallest or
+  largest eigenpairs of a Hermitian operator by LOBPCG, on any space and metric, eager or compiled
+  (`jax.jit`, `torch.compile(fullgraph=True)`).
+
 ### Fixed
 
 - `HermitianSpace` accepts a `LowRankElement` in membership checks, `inner`, `norm` and `trace`

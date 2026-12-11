@@ -33,6 +33,7 @@ Eigenvalue and spectral methods
    :nosignatures:
 
    spacecore.linalg.lanczos_smallest
+   spacecore.linalg.lobpcg
    spacecore.linalg.power_iteration
 
 Matrix functions
@@ -72,6 +73,8 @@ Autodoc
 .. autofunction:: spacecore.linalg.lsqr
 
 .. autofunction:: spacecore.linalg.lanczos_smallest
+
+.. autofunction:: spacecore.linalg.lobpcg
 
 .. autofunction:: spacecore.linalg.power_iteration
 
