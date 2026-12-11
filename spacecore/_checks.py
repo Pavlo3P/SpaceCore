@@ -76,9 +76,6 @@ def set_traced_check_level(level: CheckLevel | None) -> None:
     trace time and cost nothing in the compiled program; ``"standard"`` and above compare
     values, which a tracer cannot do.
 
-    The caller must ensure that a JAX trace is reused only with the same nested check policies.
-    Use a separately traced callable when changing them on structurally equal inputs.
-
     Parameters
     ----------
     level : {"none", "cheap", "standard", "strict"} or None

@@ -279,3 +279,27 @@ def test_compiled_pytree_uses_the_original_level(backend):
     x = ctx.asarray([1., -2.])
     with sc.use_check_level("standard"):
         np.testing.assert_allclose(np.asarray(compile_(apply)(space, x)), [2., -4.])
+
+
+@pytest.mark.regression("jax-static-child-check-policy")
+def test_jit_does_not_reuse_a_trace_across_child_check_levels():
+    # Space equality ignores check levels, so the strict child reused the permissive child's trace.
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    ctx = sc.Context(sc.JaxOps(), jnp.float32)
+    stack = lambda level: sc.StackedSpace(sc.DenseCoordinateSpace((2,), ctx, check_level=level), 2, check_level="cheap")
+
+    def checked(space, x):
+        space.base.check_member(x)
+        return x + 1
+
+    previous = sc.get_traced_check_level()
+    sc.set_traced_check_level("cheap")
+    try:
+        run = jax.jit(checked)
+        run(stack("none"), jnp.zeros(3))
+        with pytest.raises(sc.SpaceValidationError):
+            run(stack("strict"), jnp.zeros(3))
+    finally:
+        sc.set_traced_check_level(previous)

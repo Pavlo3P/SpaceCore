@@ -155,6 +155,14 @@ def field_values(obj: Any) -> dict[str, Any]:
     return values
 
 
+def _static_policies(values: Any) -> tuple[Any, ...]:
+    """Check levels of field values that are rebuildable objects, recursively through their fields."""
+    return tuple(
+        (v.check_level, _static_policies(field_values(v).values())) if getattr(type(v), "_fields", ()) else None
+        for v in values
+    )
+
+
 def rebuild_class(cls: type) -> type:
     """Return the class a conversion rebuilds ``cls`` through: the nearest one whose ``__new__`` picks the subclass.
 
@@ -208,7 +216,14 @@ class PyTreeNode(ABC):
             # None is outside the constructor's (string) keywords and marks a policy to restore afterwards.
             values[type(self)._pytree_policy_key] = self.check_level
         children = tuple(values.pop(name) for name in getattr(self, "_dynamic", ()))
-        return children, tuple(values.items())
+        aux = tuple(values.items())
+        from .._checks import get_traced_check_level
+
+        if get_traced_check_level() != "none":
+            # Space equality ignores check policy, so without the static fields' levels a trace
+            # cached for a permissive child is reused for a strict one (jax-static-child-check-policy).
+            aux += ((..., _static_policies(values.values())),)
+        return children, aux
 
     @classmethod
     def tree_unflatten(cls, aux: Any, children: tuple[Any, ...]) -> Self:
@@ -222,6 +237,7 @@ class PyTreeNode(ABC):
             The dynamic members, possibly transformed or traced.
         """
         fields = dict(aux)
+        fields.pop(..., None)
         saved_level = fields.pop(None, None)
         result = cls(**fields, **dict(zip(getattr(cls, "_dynamic", ()), children)))
         if saved_level is not None:
