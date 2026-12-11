@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Literal, Sequence, Tuple, Type, cast
 
-import functools
-
 import numpy as np
 import torch
 
@@ -88,16 +86,16 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     # cast at every boundary; mirrors the base ``xp: ClassVar[Any]`` design.
     torch: Any = _torch
 
-    @functools.cached_property
+    @property
     def xp(self) -> Any:
-        """``array_api_compat.torch``, imported on first use (it fails on a mocked torch, e.g. in docs)."""
+        """``array_api_compat.torch``, imported on use (it fails on a mocked torch, e.g. in docs).
+
+        Not a ``cached_property``: on Python 3.11 that takes an RLock, which Dynamo cannot
+        enter, and a cached module would not pickle. A repeated import is a dictionary lookup.
+        """
         import array_api_compat.torch as xp
 
         return xp
-
-    def __getstate__(self) -> dict[str, Any]:
-        """Import the cached Array API namespace again after unpickling."""
-        return {name: value for name, value in vars(self).items() if name != "xp"}
 
     _family = BackendFamily.torch.value
     _allow_sparse = True
@@ -478,12 +476,15 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return super()._tree_leaves(layout, value, nested)
         from collections import defaultdict
         import optree
+        from optree.utils import total_order_sorted
 
         def parts(node):
-            children, metadata, keys, _ = optree.tree_flatten_one_level(node, **layout.options)
             if type(node) is dict or type(node) is defaultdict:
-                # Dynamo records insertion order in metadata, while optree sorts ordinary dict keys.
-                metadata = (getattr(node, "default_factory", None), keys)
+                # Flattened here in optree's key order: Dynamo records insertion order in optree's
+                # dict metadata, and Torch 2.15 cannot wrap that metadata object at all.
+                keys = tuple(total_order_sorted(node))
+                return [node[k] for k in keys], (getattr(node, "default_factory", None), keys)
+            children, metadata, _, _ = optree.tree_flatten_one_level(node, **layout.options)
             return children, metadata
 
         leaves = []

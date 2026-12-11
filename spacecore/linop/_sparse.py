@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from enum import Enum, auto
-from functools import cached_property
 from math import prod
 from typing import Any, cast
 
@@ -231,7 +230,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             return cast(Any, type(A))((self.ops.conj(A_any.data), A_any.indices), **kwargs)
         raise TypeError(f"Cannot conjugate sparse array of type {type(A).__name__}.")
 
-    @cached_property
+    @property
     def A(self) -> SparseArray:
         """
         Stored sparse matrix representation of this operator.

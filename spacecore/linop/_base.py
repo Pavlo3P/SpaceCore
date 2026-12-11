@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import warnings
-from functools import cached_property
 from math import prod
 from typing import Any, Generic, TypeVar
 
@@ -84,7 +83,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         """Codomain space of this linear operator."""
         return self.cod
 
-    @cached_property
+    @property
     def A(self) -> Any:
         """
         Native numerical representation of this operator.

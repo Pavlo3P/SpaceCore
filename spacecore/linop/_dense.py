@@ -3,7 +3,6 @@ from __future__ import annotations
 import warnings
 
 from enum import Enum, auto
-from functools import cached_property
 from math import prod
 from typing import Any, cast
 
@@ -237,7 +236,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
             return _DenseMode.EUCLIDEAN_TENSOR
         return _DenseMode.GENERAL_METRIC
 
-    @cached_property
+    @property
     def A(self) -> DenseArray:
         """
         Stored dense tensor representation of this operator.
