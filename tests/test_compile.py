@@ -174,8 +174,7 @@ def test_functionals_on_a_dict_tree_space_compile(backend, op):
 @pytest.mark.regression("torch-tree-dictionary-compile")
 @pytest.mark.parametrize("wrong", ["keys", "singleton", "missing-container"])
 def test_torch_trace_rejects_same_size_wrong_tree(wrong):
-    # Under a torch trace specs cannot be compared, so the structure check maps the template
-    # against the value both ways; a same-size layout with wrong keys or nesting must fail.
+    # Equal leaf counts do not establish that a dictionary has the expected keys and nesting.
     ctx, compile_ = _backend("torch")
     X = sc.DenseCoordinateSpace((1,), ctx)
     T = sc.TreeSpace.from_template({"a": 0, "b": (0,)}, (X, X), ctx=ctx)
@@ -187,6 +186,73 @@ def test_torch_trace_rejects_same_size_wrong_tree(wrong):
     torch._dynamo.reset()
     with pytest.raises(Exception):
         compile_(lambda x: T._flatten_core(x))(value)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_independent_tree_layouts_compare_inside_a_trace(backend):
+    from collections import OrderedDict
+    from dataclasses import replace
+
+    ctx, compile_ = _backend(backend)
+    leaf = sc.ElementwiseJordanSpace((2,), ctx)
+
+    def space(template):
+        return sc.TreeSpace(template, (leaf,))
+
+    left = space({"x": 0, "empty": ()})
+    right = space({"empty": (), "x": 0})
+    wrong_empty = space({"empty": [], "x": 0})
+    wrong_kind = space(OrderedDict((("empty", ()), ("x", 0))))
+
+    def compare(x):
+        tree = {"empty": (), "x": x}
+        a = left.spectral_decompose(tree)
+        b = right.spectral_decompose(tree)
+        matches = left == right and left != wrong_empty and left != wrong_kind
+        return a.to_tree()["x"] + matches, a == b
+
+    x = ctx.asarray([1., 2.])
+    values, equal_spectra = compile_(compare)(x)
+    np.testing.assert_allclose(np.asarray(values), [2., 3.])
+    assert bool(equal_spectra)
+    spectrum = left.spectral_decompose({"empty": (), "x": x})
+    assert not bool(spectrum == replace(spectrum, treedef=wrong_empty.treedef))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_registered_tree_node_preserves_its_value_and_tag(backend):
+    from dataclasses import dataclass
+    import optree
+
+    @dataclass
+    class Block:
+        value: object
+        tag: str
+
+    namespace = "test_spacecore_block"
+    optree.register_pytree_node(Block, lambda b: ((b.value,), b.tag),
+                                lambda tag, children: Block(children[0], tag), namespace=namespace)
+    try:
+        ctx, compile_ = _backend(backend)
+        leaf = sc.DenseCoordinateSpace((2,), ctx)
+        layout = optree.tree_structure(Block(0, "left"), namespace=namespace)
+        space = sc.TreeSpace(layout, (leaf,))
+        nested = sc.TreeSpace(layout, (sc.TreeSpace((0,), (leaf,)),))
+
+        def round_trip(x):
+            (value,) = space.flatten_tree(Block(x, "left"))
+            (subtree,) = nested.flatten_tree(Block((x,), "left"))
+            rebuilt = space.unflatten_tree((value,))
+            try:
+                space.flatten_tree(Block(x, "right"))
+            except TypeError:
+                return rebuilt.value + subtree[0]
+            raise AssertionError("A different static tag must be rejected.")
+
+        x = ctx.asarray([2., 3.])
+        np.testing.assert_array_equal(np.asarray(compile_(round_trip)(x)), [4., 6.])
+    finally:
+        optree.unregister_pytree_node(Block, namespace=namespace)
 
 
 @pytest.mark.regression("compiled-loop-adjoint-and-captured-carry")

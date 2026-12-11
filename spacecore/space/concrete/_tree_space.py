@@ -12,6 +12,7 @@ from ...contextual import resolve_context_priority
 from ...contextual import Context
 from ...backend import CheckLevel
 from ...backend import PyTreeNode
+from ...backend._container import _TreeLayout
 from ...mapping import Algebraic, Scalar, register
 from ...types import DenseArray
 from ..base import (
@@ -24,9 +25,6 @@ from .._capabilities import (
     CapabilitySet, registry_key,
     _space_capabilities,
 )
-
-# ponytail: grows by one entry per distinct tree structure ever built; a WeakValueDictionary if that matters.
-_TREEDEFS: dict[optree.PyTreeSpec, optree.PyTreeSpec] = {}
 
 _TREE_REGISTRY: dict[CapabilitySet, type[TreeSpace]] = {}
 
@@ -304,12 +302,8 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
         # Convert leaves to one context; record flat sizes and slices into the coordinate vector.
         uniform_spaces = tuple(space.convert(resolved_ctx) for space in spaces)
-        # Interned: equal structures share one object, so space equality is an `is` test,
-        # which torch.compile can trace (it cannot compare two PyTreeSpec objects).
-        self._treedef = _TREEDEFS.setdefault(treespec, treespec)
+        self._layout = _TreeLayout(treespec, any(isinstance(s, TreeSpace) for s in uniform_spaces), resolved_ctx.ops)
         self._leaf_paths = tuple(optree.treespec_paths(treespec))
-        # The structure with leaf indices as leaves, from which a compiled trace rebuilds the spec.
-        self._template = optree.tree_unflatten(treespec, range(treespec.num_leaves))
         self.leaf_spaces = uniform_spaces
         offsets = (0, *accumulate(prod(map(int, s.shape)) for s in uniform_spaces))
         self._slices = tuple(slice(a, b) for a, b in pairwise(offsets))
@@ -354,24 +348,23 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         return any(s._projects_coordinates for s in self.leaf_spaces)
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        # Unpickling restores a fresh spec; re-intern it so equality stays an `is` test.
         self.__dict__.update(state)
-        self._treedef = _TREEDEFS.setdefault(self._treedef, self._treedef)
+        if "_layout" not in state:  # pickles written before layouts stored a raw optree specification
+            spec = self.__dict__.pop("_treedef")
+            self._layout = _TreeLayout(spec, any(isinstance(s, TreeSpace) for s in self.leaf_spaces), self.ops)
+            self.__dict__.pop("_template", None)
 
     def _eq_algebra(self, other: Any) -> bool:
-        # Tier 2: tree structure (treedef) + ordered leaf spaces.
         return (
             super()._eq_algebra(other)
-            # Interned at construction and on unpickling: `is` is exact, and torch.compile
-            # can trace it (it cannot run `==` on two PyTreeSpec objects).
-            and self.treedef is other.treedef
+            and self._layout == other._layout
             and self.leaf_spaces == other.leaf_spaces
         )
 
     @property
     def treedef(self) -> optree.PyTreeSpec:
         """Return the immutable optree structure definition."""
-        return self._treedef
+        return self._layout.spec
 
     @property
     def leaf_paths(self) -> tuple[tuple[Any, ...], ...]:
@@ -407,36 +400,14 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             if value.space != self:
                 raise TypeError("TreeElement is bound to a different TreeSpace.")
             return value.leaves
-        if any(isinstance(s, TreeSpace) for s in self.leaf_spaces):
-            # A block endpoint can itself be a tree. Stop at the declared outer leaves.
-            return tuple(self.treedef.flatten_up_to(value))
-        leaves, treespec = optree.tree_flatten(value)
-        if self.ops.family == "torch" and self.ops.is_tracing():
-            # Dynamo's optree polyfill specs do not compare equal even for one structure, but
-            # tree_map raises unless its later trees match the first; mapping both ways checks
-            # equality (ChatGPT's control). Trace-time only: compiled code pays nothing.
-            try:
-                optree.tree_map(lambda *_: None, self._template, value)
-                optree.tree_map(lambda *_: None, value, self._template)
-            except (ValueError, TypeError) as exc:
-                raise TypeError(f"TreeSpace structure mismatch: expected {self.treedef}.") from exc
-            return tuple(leaves)
-        if treespec != self.treedef:
-            raise TypeError(
-                f"TreeSpace structure mismatch: expected {self.treedef}, got {treespec}."
-            )
-        return tuple(leaves)
+        return self._layout.flatten(value)
 
     def unflatten_tree(self, leaves: Sequence[Any]) -> Any:
         """Rebuild the configured Python tree from ordered leaves."""
         leaves_tuple = tuple(leaves)
         if len(leaves_tuple) != self.arity:
             raise ValueError(f"TreeSpace expected {self.arity} leaves, got {len(leaves_tuple)}.")
-        if self.ops.family == "torch" and self.ops.is_tracing():
-            # Dynamo's optree polyfill cannot unflatten dict specs; mapping leaf indices
-            # through the template builds the same tree and compiles (ChatGPT's probe).
-            return optree.tree_map(lambda i: leaves_tuple[i], self._template)
-        return optree.tree_unflatten(self.treedef, leaves_tuple)
+        return self._layout.unflatten(leaves_tuple)
 
     def element(self, value: Any) -> TreeElement:
         """Bind a matching Python tree value to this space."""

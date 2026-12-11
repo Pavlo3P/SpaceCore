@@ -11,8 +11,8 @@ import optree
 from array_api_compat import array_namespace, is_array_api_obj
 from numpy import isscalar
 
-from ...backend import BackendOps
-from ...backend import PyTreeNode
+from ...backend import BackendOps, PyTreeNode
+from ...backend._container import _TreeLayout
 from ..base import (
     CoordinateSpace,
     InnerProductSpace,
@@ -94,19 +94,32 @@ class TreeSpectralDecomposition(PyTreeNode):
 
     Notes
     -----
-    For full-graph Torch comparisons use the same ``treedef`` instance. Spaces with the same
-    layout share it. Torch cannot trace comparison of two distinct optree specifications.
+    Decompositions produced by a space carry its prepared layout. For hand-built decompositions
+    compared under full-graph Torch, reuse the same ``treedef`` object.
     """
 
     eigvals: tuple[Any, ...]
     frames: tuple[Any, ...]
     treedef: Any = None
 
+    def __post_init__(self):
+        # Preserve the public optree field while retaining the producing space's compiled operations.
+        layout = self.treedef
+        if isinstance(layout, _TreeLayout):
+            object.__setattr__(self, "_layout", layout)
+            object.__setattr__(self, "treedef", layout.spec)
+
+    @property
+    def _structure(self):
+        # Hand-built spectra and older pickles contain only the public optree spec.
+        return getattr(self, "_layout", self.treedef)
+
     def __eq__(self, other: Any) -> Any:
         """Compare layouts and entries exactly, retaining backend Boolean scalars under tracing."""
         if type(self) is not type(other):
             return NotImplemented
-        if self.treedef is not other.treedef and self.treedef != other.treedef:
+        a, b = self._structure, other._structure
+        if a is not b and a != b:
             return False
 
         def equal_leaf(x, y):
@@ -162,11 +175,11 @@ class TreeSpectralDecomposition(PyTreeNode):
                 "TreeSpectralDecomposition.to_tree() requires 'treedef'; it is set "
                 "only on decompositions produced by TreeSpace.spectral_decompose."
             )
-        return optree.tree_unflatten(self.treedef, self.eigvals)
+        return self._structure.unflatten(self.eigvals)
 
     def tree_flatten(self):
         """Flatten spectral data for JAX pytree registration (``treedef`` is static aux)."""
-        return (self.eigvals, self.frames), self.treedef
+        return (self.eigvals, self.frames), self._structure
 
     @classmethod
     def tree_unflatten(cls, aux: Any, children: Sequence[Any]) -> "TreeSpectralDecomposition":
@@ -214,7 +227,7 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
         return TreeSpectralDecomposition(
             eigvals=tuple(eigvals for eigvals, _frame in decompositions),
             frames=tuple(frame for _eigvals, frame in decompositions),
-            treedef=self.treedef,
+            treedef=self._layout,
         )
 
     def _from_spectrum_core(

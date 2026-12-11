@@ -124,6 +124,18 @@ class BackendOps(ABC, Generic[DenseT]):
         """``value``, whose gradient is the gradient of ``surrogate()`` on autodiff backends."""
         return value
 
+    def _tree_leaves(self, layout, value, nested):
+        """Return ordered leaves, or None for an incompatible layout."""
+        import optree
+
+        if nested:  # Stop at the outer leaves when a component is itself a tree.
+            return tuple(layout.spec.flatten_up_to(value))
+        leaves, actual = optree.tree_flatten(value, **layout.options)
+        return tuple(leaves) if actual == layout.spec else None
+
+    def _tree_unflatten(self, layout, leaves):
+        return layout.spec.unflatten(leaves)
+
     def _krylov_tree(self) -> Any:
         """A ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
         return None

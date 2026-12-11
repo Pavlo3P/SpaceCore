@@ -406,6 +406,41 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         proxy = surrogate()
         return value.detach() + (proxy - proxy.detach())  # adds exactly zero to the value
 
+    def _tree_leaves(self, layout, value, nested):
+        if not self.is_tracing():
+            return super()._tree_leaves(layout, value, nested)
+        from collections import defaultdict
+        import optree
+
+        def parts(node):
+            children, metadata, keys, _ = optree.tree_flatten_one_level(node, **layout.options)
+            if type(node) is dict or type(node) is defaultdict:
+                # Dynamo records insertion order in metadata, while optree sorts ordinary dict keys.
+                metadata = (getattr(node, "default_factory", None), keys)
+            return children, metadata
+
+        leaves = []
+
+        def matches(template, node):
+            if optree.tree_is_leaf(template, **layout.options):
+                leaves.append(node)
+                return nested or optree.tree_is_leaf(node, **layout.options)
+            if type(template) is not type(node):
+                return False
+            expected, meta = parts(template)
+            actual, other = parts(node)
+            return ((meta is other or meta == other) and len(expected) == len(actual)
+                    and all(matches(a, b) for a, b in zip(expected, actual)))
+
+        return tuple(leaves) if matches(layout.template, value) else None
+
+    def _tree_unflatten(self, layout, leaves):
+        if not self.is_tracing():
+            return super()._tree_unflatten(layout, leaves)
+        import optree
+        # A captured optree spec cannot rebuild dictionaries in Dynamo; use the stored leaf indices.
+        return optree.tree_map(lambda i: leaves[i], layout.template, **layout.options)
+
     def _krylov_tree(self) -> Any:
         # Compiled torch indexes the basis with a traced counter, so leaves are stacked as on JAX;
         # eager torch keeps a list, which never copies the basis.
