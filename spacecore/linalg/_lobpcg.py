@@ -16,57 +16,63 @@ def lobpcg(
     tol: float = 1e-6,
 ) -> LinalgResult:
     r"""
-    Approximate the k smallest (or largest) eigenpairs of a Hermitian operator by LOBPCG.
+    Compute the smallest or largest eigenpairs of a self-adjoint operator with LOBPCG.
 
-    Each iteration applies ``A`` to 2k elements and solves a Rayleigh-Ritz problem on the
-    span of the current block ``X``, the preconditioned residuals ``W = T(A X - X Theta)``
-    and the previous search directions ``P``. All vector work uses the space algebra of
-    ``A.domain`` and its real inner product, so any space works, as in
-    :func:`lanczos_smallest`.
+    The block size ``k`` is the length of ``X0``. Each Rayleigh-Ritz step searches the
+    span of the current block, its preconditioned residuals and the previous search
+    directions. The solver applies ``A`` to both direction blocks each iteration
+    (``2*k`` applications). Vector arithmetic uses the inner product of ``A.domain``.
 
-    The caller must ensure that ``A`` (and any preconditioner) is self-adjoint and the
-    preconditioner positive definite in the domain metric, that the k elements of ``X0``
-    are linearly independent, and that 3k does not exceed the dimension of the space. On a
-    complex space the inner product is the real part of the Hermitian one, so every
-    eigenvalue appears twice (for ``x`` and ``i x``); ask for twice as many pairs.
+    The caller must ensure that ``A`` is self-adjoint, the preconditioner is self-adjoint
+    and positive definite, and the starting block has numerical rank ``k`` in that
+    metric. Use a space of real dimension at least ``3*k`` and finite data and a finite,
+    nonnegative tolerance when tracing. An invariant starting subspace can exclude the desired eigenvectors.
 
     Parameters
     ----------
     A : LinOp
-        Square operator, Hermitian in the domain's inner product.
+        A square operator on an inner-product space.
     X0 : sequence of elements
-        k starting elements of ``A.domain``; k is static under ``jax.jit``.
+        Initial block of elements of ``A.domain``. Its length is static under ``jax.jit``.
     largest : bool, optional
-        Return the largest eigenpairs instead of the smallest.
+        Select the largest eigenvalues when true. The default selects the smallest.
     preconditioner : LinOp or None, optional
-        ``T``, applied to the residuals; an approximate inverse of ``A`` (shifted to be
-        positive definite) speeds convergence.
+        Operator on ``A.domain`` applied to each residual. An approximate inverse of a
+        positive definite shift of ``A`` is one choice. The default uses the identity.
     max_iter : int, optional
-        Maximum number of iterations; static under ``jax.jit``.
+        Maximum number of block iterations, static under ``jax.jit``.
     tol : float, optional
-        Stop when every residual norm ``||A x_j - theta_j x_j||`` is at most ``tol``.
+        Absolute tolerance for each residual norm in the domain metric.
 
     Returns
     -------
     LinalgResult
-        ``x`` is a tuple of k orthonormal Ritz vectors, ``eigenvalue`` the k Ritz values in
-        ascending order (descending when ``largest``), ``residual_norm`` their k residual
-        norms, ``num_iters`` the iterations run.
+        ``x`` contains the Ritz vectors. The matching arrays ``eigenvalue`` and
+        ``residual_norm`` follow ascending order of eigenvalue, or descending order
+        when ``largest=True``. ``num_iters`` counts completed block iterations.
+        ``converged`` requires a full block and every reported residual within ``tol``.
+        Rank loss can leave a zero vector in an unsuccessful result.
 
     Raises
     ------
     TypeError
-        If ``A`` or ``preconditioner`` is not a :class:`LinOp`.
+        If an operator has the wrong type or a parameter has an invalid type.
     ValueError
-        If ``A`` is not square or is known non-Hermitian, ``X0`` is empty, or a
-        parameter is invalid.
+        If ``A`` fails the square or self-adjointness check, the preconditioner acts on
+        another space, the starting block is empty, or a parameter is out of range.
 
     Notes
     -----
-    Rank-deficient directions in the Rayleigh-Ritz basis (for example the zero ``P`` of
-    the first iteration) are removed by whitening its Gram matrix, and get an eigenvalue
-    beyond the Gershgorin bound so they are never selected. The subspace therefore keeps
-    its size 3k, and the loop compiles to one graph.
+    Knyazev, `Toward the Optimal Preconditioned Eigensolver
+    <https://doi.org/10.1137/S1064827500366124>`_, *SIAM J. Sci. Comput.*
+    23 (2001), Algorithm 5.1, p. 527, gives the three-block recurrence.
+    The implementation whitens the scaled trial Gram matrix and moves discarded
+    directions above the retained spectrum using a Gershgorin bound. This keeps
+    the projected problem at a fixed size inside the compiled loop.
+
+    Orthogonality uses the real part of the inner product. For a complex-linear
+    Hermitian operator, ``x`` and ``1j*x`` can occupy separate slots for the same
+    complex eigenline. Hermitian matrix spaces use real scalars.
 
     Examples
     --------
