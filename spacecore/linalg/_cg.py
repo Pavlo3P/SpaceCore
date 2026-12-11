@@ -144,23 +144,24 @@ def cg(
     # underflow nor overflow, 1 / s is finite, and x0 is never divided. ||b|| is rescaled the
     # same way by its own largest coordinate. Cost: two reductions and three scalings per solve.
     real_dtype = A.ops.real_dtype(A.dtype)
-    x_start, s, norm_b = x, 1.0, None
+    x_start, s = x, 1.0
     r_max = coordinate_max(cod, r)
     if r_max is not None:
         tiny = A.ops.asarray(A.ops.xp.finfo(A.ops.sanitize_dtype(real_dtype)).tiny, dtype=real_dtype)
         s = A.ops.maximum(A.ops.asarray(r_max, dtype=real_dtype), tiny)
         s_b = A.ops.maximum(A.ops.asarray(coordinate_max(cod, b), dtype=real_dtype), tiny)
-        # ||b|| in units of s, ratio first: s_b * ||b / s_b|| can overflow even when x is finite.
-        norm_b = (s_b / s) * cod._norm_core(cod._scale_core(1.0 / s_b, b))
+        # tol ||b|| in units of s. tol multiplies s_b before the division: s_b / s alone can
+        # overflow, and tol = 0 would then give 0 * inf = NaN; s_b * ||b / s_b|| keeps ||b|| finite.
+        tol_norm_b = (max(float(tol), 0.0) * s_b / s) * cod._norm_core(cod._scale_core(1.0 / s_b, b))
         r = cod._scale_core(1.0 / s, r)
     else:
-        norm_b = cod._norm_core(b)
+        tol_norm_b = threshold(cod._norm_core(b), tol, 0.0)
     x = dom.zeros()
     p = precond(r)
     rs = dom._real_inner_core(r, p)
     residual_norm = dom._norm_core(r)
-    # Stop when ||r|| <= atol + tol ||b||, measured in units of s (norm_b already is).
-    threshold_value = threshold(norm_b, tol, 0.0) + max(float(atol), 0.0) / s
+    # Stop when ||r|| <= atol + tol ||b||, measured in units of s (tol_norm_b already is).
+    threshold_value = tol_norm_b + max(float(atol), 0.0) / s
     # Scalar diagnostics are real even for a complex operator (ADR-015).
 
     def cond_fun(carry: tuple[Any, Any, Any, Any, Any, int, Any]) -> Any:

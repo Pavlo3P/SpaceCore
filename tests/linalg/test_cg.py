@@ -372,3 +372,16 @@ def test_relative_stopping_does_not_restore_unrepresentable_rhs_norm():
         result = sc.cg(sc.IdentityLinOp(X), b, maxiter=2, check_every=1, tol=1e-8)
     np.testing.assert_array_equal(result.x, b)
     assert bool(result.converged) and result.num_iters == 1
+
+
+@pytest.mark.regression("cg-residual-underflow")
+@pytest.mark.parametrize("offset, expected_iters", [(0.0, 0), (1e-200, 1)])
+def test_zero_tolerance_with_overflowing_scale_ratio_is_not_nan(offset, expected_iters):
+    # ||b|| / max|r0| = 1e400 overflows; tol = 0 must still give a zero threshold, not 0 * inf.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+    with np.errstate(all="ignore"):
+        r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([1e200, offset]), x0=ctx.asarray([1e200, 0.0]),
+                  tol=0.0, atol=0.0, maxiter=2, check_every=1)
+    assert bool(r.converged) and int(r.num_iters) == expected_iters
+    assert r.x[1] == offset and float(r.residual_norm) == 0.0
