@@ -24,8 +24,7 @@ in a fresh session or notebook. The examples use NumPy.
 The examples use the API from this checkout. If an installed release behaves
 differently, check ``spacecore.__version__``. Use the stated numerical
 tolerances. Iteration counts, timings and the last printed digits can vary.
-The tutorial loops use NumPy for plotting and diagnostics, so the operators'
-backend support alone does not make the loops JIT-ready.
+Tutorial 4 shows how to make a loop JIT-ready; the other pages use NumPy.
 
 Run the examples and their assertions without opening plot windows with the
 following command.
@@ -46,6 +45,8 @@ otherwise independent.
   the solver follow the new inner product without changes to the loop.
 * :doc:`03_structured_unknowns` puts several unknowns in one ``TreeSpace`` and solves a
   block system with block operators.
+* :doc:`04_compiled` writes one solver loop and runs it on NumPy, under ``jax.jit`` and
+  under ``torch.compile``, then compares its time with a plain-array loop.
 * :doc:`05_duality_and_constraints` writes a primal-dual method from proximal maps and
   adjoints, and handles constraints through their projections.
 * :doc:`07_manifold_descent` works with matrix unknowns in a geometry defined by an
@@ -58,5 +59,6 @@ otherwise independent.
    01_getting_started
    02_geometry
    03_structured_unknowns
+   04_compiled
    05_duality_and_constraints
    07_manifold_descent
