@@ -45,6 +45,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     def __init__(
         self,
         n: int,
+        *,
         atol: float | None = None,
         rtol: float | None = None,
         enforce_herm: bool = True,

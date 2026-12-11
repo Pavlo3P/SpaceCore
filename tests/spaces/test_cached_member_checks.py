@@ -63,7 +63,7 @@ def test_member_checks_cache_is_per_instance():
 def test_checks_for_level_is_filtered_correctly():
     """``_checks_for_level`` returns only the checks at-or-above the level."""
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
-    space = sc.HermitianSpace(3, ctx)
+    space = sc.HermitianSpace(3, ctx=ctx)
     none_checks = space._checks_for_level("none")
     cheap_checks = space._checks_for_level("cheap")
     standard_checks = space._checks_for_level("standard")
@@ -159,3 +159,10 @@ def test_check_level_change_via_new_space_uses_fresh_cache():
     assert space_std.check_level == "standard"
     assert space_cheap.check_level == "cheap"
     assert space_cheap._cached_member_checks is None
+
+
+def test_hermitian_space_tolerances_are_keyword_only():
+    # A context passed second used to land in ``atol`` and fail later inside allclose.
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    with pytest.raises(TypeError):
+        sc.HermitianSpace(3, ctx)
