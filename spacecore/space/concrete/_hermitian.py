@@ -151,9 +151,9 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         if x_low and y_low:
             return _pair_low_rank(ops, x, y, self.n)
         low, dense = (x, y) if x_low else (y, x)
-        # tr(U D U* B) = sum_i d_i u_i* B u_i, real because B is Hermitian.
-        quad = ops.einsum("ji,jk,ki->i", ops.conj(low.U), dense, low.U)
-        return ops.real(quad) @ low.d
+        # tr(U D U* B) = sum_i (d_i u_i)* B u_i, real because B is Hermitian; weighting first
+        # keeps a huge column with a tiny weight from overflowing.
+        return ops.sum(ops.real(ops.einsum("ji,jk,ki->i", ops.conj(low.U * low.d), dense, low.U)))
 
     def _norm_core(self, x: Any) -> Any:
         # Signed weights can round ||L||^2 slightly below zero; the norm is of the clamp.
@@ -170,8 +170,8 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         from .._element import LowRankElement
 
         if isinstance(x, LowRankElement):
-            # tr(U D U*) = sum_i d_i ||u_i||^2.
-            return self.ops.sum(self.ops.abs(x.U) ** 2, axis=0) @ x.d
+            # tr(U D U*) = sum_i d_i ||u_i||^2, weighted before squaring (no overflow).
+            return self.ops.sum(self.ops.real(self.ops.conj(x.U * x.d) * x.U))
         self._check_unbatched_member(x)
         return self.ops.real(self.ops.einsum("...ii->...", x))
 

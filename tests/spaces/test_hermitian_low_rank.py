@@ -108,6 +108,9 @@ def test_forward_value_survives_scaling_and_adjacent_columns(backend):
     # Finite value 1e20 whose unweighted Gram entry 1e40 overflows float32: was NaN on JAX/Torch.
     huge = sc.LowRankElement(H, ctx.asarray([[1e20], [0.0], [0.0]]), ctx.asarray([1e-30]))
     np.testing.assert_allclose(float(H.inner(huge, huge)), 1e20, rtol=1e-5)
+    eye = ctx.asarray(np.eye(3, dtype=np.float32))  # mixed low-rank/dense pairing and trace: 1e-30 * 1e40
+    np.testing.assert_allclose(float(H.inner(huge, eye)), 1e10, rtol=1e-5)
+    np.testing.assert_allclose(float(H.trace(huge)), 1e10, rtol=1e-5)
     a = np.float32(0.4452)
     U = np.array([[a, np.nextafter(a, np.float32(np.inf))], [0, 0], [0, 0]], dtype=np.float32)
     near = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1.0, -1.0]))
