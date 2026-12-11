@@ -135,6 +135,8 @@ Compare backends
 The weighted solve depends on the backend only through the context. Build it
 once per context, compile it where a compiler is installed, and check that
 every backend returns the NumPy answer.
+Checks are off in the timed runs: each backend builds its objects inside
+``sc.use_check_level("none")``, so the times measure only the arithmetic.
 
 .. code:: python
 
@@ -162,7 +164,9 @@ every backend returns the NumPy answer.
 
     timing = {}
     for name, (bctx, compile_, sync) in backends.items():
-        solve_b, data = compile_(weighted_deblur(bctx)), bctx.asarray(b)
+        with sc.use_check_level("none"):  # objects built here skip all checks
+            solve_b = compile_(weighted_deblur(bctx))
+        data = bctx.asarray(b)
         np.testing.assert_allclose(np.asarray(sync(solve_b(data))), solve(A, D, 100.0), rtol=1e-6, atol=1e-8)
         runs = []
         for _ in range(5):

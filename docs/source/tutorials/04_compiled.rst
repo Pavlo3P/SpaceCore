@@ -80,7 +80,8 @@ fallback, so a passing run means the whole loop compiled.
 
     solvers, results = {}, {}
     for name, (ctx, compile_, _) in backends.items():
-        solvers[name] = compile_(tv_denoiser(ctx))
+        with sc.use_check_level("none"):  # objects built here skip all checks
+            solvers[name] = compile_(tv_denoiser(ctx))
         results[name] = np.asarray(solvers[name](ctx.asarray(y_data)))
 
     for name, x in results.items():
@@ -159,9 +160,6 @@ Read the answer
 
    Left: the same answer from every backend. Right: time per solve on the
    machine that built these pages; expect some variation between runs.
-   Compiled JAX is no slower than the loop written with plain arrays. Eager
-   NumPy also pays for the per-call membership checks.
-
-Lower the check level with ``sc.use_check_level("none")`` around
-``tv_denoiser(ctx)`` and time NumPy again. The checks are then skipped, and
-the remaining gap to plain NumPy is Python call overhead.
+   Compiled JAX is no slower than the loop written with plain arrays. Every
+   backend runs with checks off, so eager NumPy's extra time is Python call
+   overhead.

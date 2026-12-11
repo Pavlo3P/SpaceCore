@@ -111,6 +111,8 @@ Compare backends
 
 Time the same 140 proximal-gradient steps on each installed backend. The scalar
 solution checks the returned vector, including the coordinates that vanish.
+Checks are off in the timed runs: each backend builds its objects inside
+``sc.use_check_level("none")``, so the times measure only the arithmetic.
 
 .. code:: python
 
@@ -129,7 +131,8 @@ solution checks the returned vector, including the coordinates that vanish.
                                lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
 
     def make(ctx):
-        operator, shrink = A.convert(ctx), penalty.convert(ctx)
+        X = sc.DenseCoordinateSpace(b.shape, ctx)
+        operator, shrink = sc.DiagonalLinOp(ctx.asarray(a), X), lam * sc.L1NormFunctional(X)
 
         def solve(data):
             def step(_, x):
@@ -139,7 +142,8 @@ solution checks the returned vector, including the coordinates that vanish.
 
     answers, timing = {}, {}
     for name, (context, compile_, synchronize) in backends.items():
-        solve = compile_(make(context))
+        with sc.use_check_level("none"):  # objects built here skip all checks
+            solve = compile_(make(context))
         data = context.asarray(b)
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=1e-9)

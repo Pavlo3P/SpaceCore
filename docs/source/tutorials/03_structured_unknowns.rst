@@ -124,6 +124,8 @@ Compare backends
 Run the number of completed block sweeps from the convergence plot. Supply the
 two right-hand sides as separate named blocks. Each sweep uses the same two
 CG solves, and flattening the answer makes it comparable to the dense reference.
+Checks are off in the timed runs: each backend builds its objects inside
+``sc.use_check_level("none")``, so the times measure only the arithmetic.
 
 .. code:: python
 
@@ -144,8 +146,11 @@ CG solves, and flattening the answer makes it comparable to the dense reference.
     sweeps = len(residuals) - 1
 
     def make(ctx):
-        space = T.convert(ctx)
-        Au, coupling, Dp = fast_A.convert(ctx), B.convert(ctx), D.convert(ctx)
+        u_space, p_space = sc.DenseCoordinateSpace((3,), ctx), sc.DenseCoordinateSpace((2,), ctx)
+        Au = sc.DenseLinOp(ctx.asarray(np.asarray(fast_A.A)), u_space, u_space)
+        coupling = sc.DenseLinOp(ctx.asarray(np.asarray(B.A)), u_space, p_space)
+        Dp = sc.DiagonalLinOp(ctx.asarray(np.asarray(D.diagonal)), p_space)
+        space = sc.BlockMatrixLinOp(State(State(Au, coupling.H), State(coupling, Dp))).domain
 
         def solve(rhs):
             def step(_, x):
@@ -156,7 +161,8 @@ CG solves, and flattening the answer makes it comparable to the dense reference.
 
     answers, timing = {}, {}
     for name, (context, compile_, synchronize) in backends.items():
-        solve = compile_(make(context))
+        with sc.use_check_level("none"):  # objects built here skip all checks
+            solve = compile_(make(context))
         data = State(context.asarray(b.u), context.asarray(b.p))
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=5e-10)

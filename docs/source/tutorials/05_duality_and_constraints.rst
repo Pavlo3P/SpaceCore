@@ -178,6 +178,8 @@ Compare backends
 Compare the linear-program PDHG solve using the number of updates needed for
 the certificate above. Construct the marginal map with the target backend's
 price space so that its named elements belong to that space.
+Checks are off in the timed runs: each backend builds its objects inside
+``sc.use_check_level("none")``, so the times measure only the arithmetic.
 
 .. code:: python
 
@@ -198,7 +200,9 @@ price space so that its named elements belong to that space.
     steps = len(errors)
 
     def make(ctx):
-        plans, duals = X.convert(ctx), Y.convert(ctx)
+        plans = sc.DenseCoordinateSpace(C.shape, ctx)
+        parts = (sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx))
+        duals = sc.TreeSpace.from_template({"source": 0, "target": 0}, parts)
         rhs = duals.element({"source": ctx.asarray(a), "target": ctx.asarray(b)})
 
         def sums(plan):
@@ -216,7 +220,8 @@ price space so that its named elements belong to that space.
 
     answers, timing = {}, {}
     for name, (context, compile_, synchronize) in backends.items():
-        solve = compile_(make(context))
+        with sc.use_check_level("none"):  # objects built here skip all checks
+            solve = compile_(make(context))
         data = context.asarray(C)
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-7, atol=3e-8)
