@@ -139,4 +139,4 @@ class CoordinateSpace(VectorSpace):
         """Return ``count`` leading-axis copies of this leaf space as one space."""
         from ..concrete import StackedSpace
 
-        return StackedSpace(self, count, self.ctx)
+        return StackedSpace(self, count, self.ctx, check_level=self.check_level)

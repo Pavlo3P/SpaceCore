@@ -47,7 +47,9 @@ Method                      Batched form of
 * ``X.stacked(k)`` works for any vector space. If ``X`` has an inner product,
   the stack sums the inner products of the corresponding copies and applies
   the Riesz map to each copy. ``StackedSpace(base, count)`` is the concrete
-  stack for a single coordinate base.
+  stack for a single coordinate base. A second stack adds an outer copy axis. For
+  a base of shape ``(3,)``, ``base.stacked(2).stacked(4)`` has shape
+  ``(4, 2, 3)``. Use ``base.stacked(8)`` for one axis of eight copies.
 * Call ``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration`` and
   ``expm_multiply`` separately for each right-hand side. A batched right-hand
   side fails the solver's membership check.

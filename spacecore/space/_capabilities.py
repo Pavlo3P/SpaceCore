@@ -70,12 +70,9 @@ def probe_element(space: Space, ops: Any, dtype: Any) -> Any | None:
 # information for class selection. Both registration and lookup go through
 # ``registry_key`` so that adding a capability to ``_space_capabilities`` cannot
 # silently stop the registries from matching.
-_NON_DISPATCH_CAPABILITIES = frozenset({_CAP_COORDINATE})
-
-
-def registry_key(capabilities: CapabilitySet) -> CapabilitySet:
-    """Return the capability-dispatch key for a capability set."""
-    return capabilities - _NON_DISPATCH_CAPABILITIES
+def registry_key(capabilities: CapabilitySet) -> tuple[str, ...]:
+    """Use ordered class names as static keys; compiled loops cannot hash sets of classes."""
+    return tuple(sorted(cap.__name__ for cap in capabilities if cap is not _CAP_COORDINATE))
 
 
 def require(space: Space, capability: type, operation: str) -> None:

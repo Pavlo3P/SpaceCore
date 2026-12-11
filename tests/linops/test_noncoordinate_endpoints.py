@@ -14,7 +14,7 @@ from spacecore.linop._algebra import _same_space_for_algebra
 from spacecore.linop._metric import _metric_is_hermitian_by_basis, metric_rapply
 from spacecore.space.base import CoordinateSpace, InnerProduct, InnerProductSpace, VectorSpace
 from spacecore.space._capabilities import (
-    _CAP_BATCH, _CAP_COORDINATE, _NON_DISPATCH_CAPABILITIES, _space_capabilities, probe_element,
+    _CAP_BATCH, _CAP_COORDINATE, _space_capabilities, probe_element,
     registry_key, require,
 )
 
@@ -267,8 +267,7 @@ def test_registry_key_strips_non_dispatch_capabilities():
     caps = _space_capabilities(leaf)
 
     assert CoordinateSpace in caps
-    assert CoordinateSpace not in registry_key(caps)
-    assert registry_key(caps) == caps - _NON_DISPATCH_CAPABILITIES
+    assert registry_key(caps) == registry_key(caps - {CoordinateSpace})
     # Dispatch still reaches the inner-product specialization rather than the base.
     assert isinstance(leaf.stacked(3), InnerProductSpace)
 

@@ -29,7 +29,7 @@ from ..base._inner_product import InnerProduct
 
 _STACKED_FALLBACK_ERRORS = (TypeError, ValueError, AttributeError, IndexError)
 
-_STACKED_REGISTRY: dict[frozenset[type], type[StackedSpace]] = {}
+_STACKED_REGISTRY: dict[tuple[str, ...], type[StackedSpace]] = {}
 
 
 def _validate_stacked_base(base: Any, owner: str = "StackedSpace") -> CoordinateSpace:

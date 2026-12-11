@@ -1,6 +1,15 @@
 Release notes
 =============
 
+Unreleased
+----------
+
+Nested stacks now keep each copy axis. For a coordinate space ``X``,
+``X.stacked(m).stacked(k)`` has shape ``(k, m) + X.shape``. Its outer
+``count`` is ``k``. Code that expects the former flat shape can use
+``X.stacked(m * k)``. For LOBPCG on ``X.stacked(m)``, supply starts with
+shape ``(k, m) + X.shape``, with one trial vector per outer index.
+
 Version 0.5.0
 -------------
 

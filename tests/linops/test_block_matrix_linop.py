@@ -203,3 +203,40 @@ def test_block_factories_and_materializations_against_independent_blocks(numpy_c
         np.testing.assert_allclose(op.to_dense().reshape(expected.shape), expected)
     assert diagonal.is_hermitian() in (True, None)
     assert row.is_hermitian() is None and square.is_hermitian() is True
+
+
+@pytest.mark.regression("stacked-bound-tree-block")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@pytest.mark.parametrize("diagonal", [True, False], ids=["diagonal", "matrix"])
+def test_bound_rectangular_batch_belongs_to_target_stack(backend, diagonal):
+    if backend == "numpy":
+        ctx, compile_ = sc.Context(sc.NumpyOps(), np.float64), None
+    else:
+        from tests.test_compile import _backend
+        ctx, compile_ = _backend(backend)
+
+    with sc.use_check_level("none"):
+        blocks = _blocks(ctx, weighted=True)
+        A = (sc.BlockDiagonalLinOp((blocks[0][0], blocks[1][1]))
+             if diagonal else sc.BlockMatrixLinOp(blocks))
+        source, target = A.domain.stacked(3), A.codomain.stacked(3)
+
+    def sample(space):
+        return tuple(ctx.asarray(np.arange(3 * leaf.size).reshape((3,) + leaf.shape) + 1)
+                     for leaf in space.leaf_spaces)
+
+    xs, ys = sample(A.domain), sample(A.codomain)
+    def apply_blocks(x, y):
+        return A.vapply(x), A.rvapply(y)
+
+    def row_images(fn, block):
+        return [fn(tuple(leaf[i] for leaf in block)) for i in range(3)]
+
+    forward, adjoint = row_images(A.apply, xs), row_images(A.rapply, ys)
+    for run in (apply_blocks,) if compile_ is None else (apply_blocks, compile_(apply_blocks)):
+        x_image, y_image = run(source.element(xs), target.element(ys))
+        for result, owner, reference in ((x_image, target, forward), (y_image, source, adjoint)):
+            assert isinstance(result, sc.TreeElement) and result.space == owner
+            for j, leaf in enumerate(result.leaves):
+                np.testing.assert_allclose(to_numpy(leaf), np.stack([to_numpy(row[j]) for row in reference]),
+                                           rtol=1e-5, atol=1e-6)
