@@ -5,7 +5,7 @@ from functools import cached_property
 from math import prod
 from typing import Any, Generic, TypeVar
 
-from .._batching import _leading_batch_size, _warn_vmap_fallback_once
+from .._batching import _batched_zeros, _leading_batch_size, _warn_vmap_fallback_once
 from .._errors import CapabilityError
 from .._checks import CheckLevel
 from .._checks import checked_method
@@ -134,12 +134,19 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
     def _vapply_core(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element apply over the leading axis.
         self._require(_CAP_BATCH, "LinOp.vapply")
-        _warn_vmap_fallback_once(self, "vapply", _leading_batch_size(self.domain, xs))
+        size = _leading_batch_size(self.domain, xs, require_axis=True)
+        # An empty batch has a known target representation even on eager backends.
+        if size == 0:
+            return _batched_zeros(self.codomain, (0,))
+        _warn_vmap_fallback_once(self, "vapply", size)
         return self.ops.vmap(self._apply_core, in_axes=0, out_axes=0)(xs)
 
     def _rvapply_core(self, ys: Any) -> Any:
         self._require(_CAP_BATCH, "LinOp.rvapply")
-        _warn_vmap_fallback_once(self, "rvapply", _leading_batch_size(self.codomain, ys))
+        size = _leading_batch_size(self.codomain, ys, require_axis=True)
+        if size == 0:
+            return _batched_zeros(self.domain, (0,))
+        _warn_vmap_fallback_once(self, "rvapply", size)
         return self.ops.vmap(self._rapply_core, in_axes=0, out_axes=0)(ys)
 
     def __call__(self, x: Any) -> Any:
@@ -167,12 +174,12 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
 
     @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
     def vapply(self, xs: Any) -> Any:
-        """Apply over a leading batch axis. Input must have shape ``(N,) + domain.shape``; use ``moveaxis`` for other layouts."""
+        """Map a block in ``domain.stacked(N)`` to its images in ``codomain.stacked(N)``."""
         return self._vapply_core(xs)
 
     @checked_method(in_space="codomain", out_space="domain", in_batched=True, out_batched=True)
     def rvapply(self, ys: Any) -> Any:
-        """Apply the adjoint over a leading batch axis. Input must have shape ``(N,) + codomain.shape``; use ``moveaxis`` for other layouts."""
+        """Map a block in ``codomain.stacked(N)`` into ``domain.stacked(N)`` with the metric adjoint."""
         return self._rvapply_core(ys)
 
     @property
@@ -353,7 +360,7 @@ def _require_linop(op: Any, name: str) -> LinOp:
 
 @checked_method(in_space="codomain", out_space="domain", in_batched=True, out_batched=True)
 def _output_checked_rvapply(self: LinOp, ys: Any) -> Any:
-    """Apply the adjoint over a leading batch axis. Input must have shape ``(N,) + codomain.shape``; use ``moveaxis`` for other layouts."""
+    """Map a block in ``codomain.stacked(N)`` into ``domain.stacked(N)`` with the metric adjoint."""
     return self._rvapply_core(ys)
 
 

@@ -7,6 +7,10 @@ Use ``apply`` for :math:`A x` and ``rapply`` for the metric adjoint
 coordinate conjugate transpose. A different metric requires the adjoint
 in that geometry.
 
+``A.vapply(xs)`` maps a block in ``X.stacked(k)`` into ``Y.stacked(k)``.
+``A.rvapply(ys)`` sends a block the other way using the metric adjoint.
+With a native element the leading copy axis appears on each array leaf.
+
 Matrix-backed operators
 -----------------------
 

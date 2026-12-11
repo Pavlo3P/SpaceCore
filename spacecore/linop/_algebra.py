@@ -8,11 +8,11 @@ from ..mapping import (
     Scalar, ScaledNode, SumNode, ZeroNode, make_scaled_of, make_sum_of, register,
     same_space_for_algebra as _same_space_for_algebra,
 )
-from ..space import DenseElement, Element, TreeSpace
+from ..space import DenseElement, Element
 from ..space.checks import SpaceValidationError
 from .._checks import CheckLevel, minimum_check_level
 from .._checks import checked_method
-from .._batching import _leading_shape
+from .._batching import _batched_zeros, _leading_shape
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE
 from .._repr import summarize_value
 from ..mapping._lazy_algebra import conjugate_scalar as _conjugate_scalar
@@ -31,17 +31,6 @@ def _compose_chain(op: Any) -> tuple:
     """
     chain = getattr(op, "_apply_chain", None)
     return chain if chain is not None else (op,)
-
-
-def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
-    """Return a batched zero element of ``space`` with leading shape ``leading``."""
-    # Product spaces get a tuple of per-component zero batches.
-    if isinstance(space, TreeSpace):
-        return space.unflatten_tree([_batched_zeros(part, leading) for part in space.leaf_spaces])
-    if not hasattr(space, "shape"):
-        return space.stacked(leading[0]).zeros()  # no coordinates: one leading axis
-    return space.ops.zeros(leading + tuple(space.shape), dtype=space.dtype)
-
 
 
 def make_sum(ops: Sequence[LinOp]) -> LinOp:

@@ -36,6 +36,11 @@ Eigenvalue and spectral methods
    spacecore.linalg.lobpcg
    spacecore.linalg.power_iteration
 
+Pass ``lobpcg(A, X0)`` a starting block in ``A.domain.stacked(k)``. Each
+dense starting vector occupies one row. For a tree or a native element,
+each leaf carries the leading copy axis. The solver applies
+``A.vapply`` to blocks and returns the Ritz vectors in ``result.x``.
+
 Matrix functions
 ----------------
 

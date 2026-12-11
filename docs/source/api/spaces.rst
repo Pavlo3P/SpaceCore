@@ -1,8 +1,8 @@
 Spaces API
 ==========
 
-A space defines which elements belong to it, how to represent them as arrays,
-and how to validate or flatten them. It also owns their geometry.
+A space defines its members and their validation rules. Coordinate spaces
+supply flattening and reconstruction. Inner-product spaces own their geometry.
 
 Coordinate and vector spaces
 ----------------------------
@@ -15,6 +15,11 @@ Coordinate and vector spaces
    spacecore.space.CoordinateSpace
    spacecore.space.DenseCoordinateSpace
    spacecore.space.DenseVectorSpace
+
+``X.stacked(k)`` is the space of blocks of ``k`` members of a vector space
+``X``. A dense block adds one leading axis. A registered native element keeps
+its type and adds that axis to every array leaf. A tree stacks each component
+in place. The inner product on a stack sums the component inner products.
 
 Structured spaces
 -----------------

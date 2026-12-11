@@ -1,9 +1,10 @@
 Batching and vectorization
 ==========================
 
-A space describes one element. Its ``v``-methods handle a batch along the
-leading axis. For :math:`A : X \to Y`, ``A.vapply(xs)`` maps input of shape
-``(B,) + X.shape`` to output of shape ``(B,) + Y.shape``.
+For a linear operator from ``X`` to ``Y``, ``A.vapply(xs)`` takes an element of
+``X.stacked(k)`` and returns an element of ``Y.stacked(k)``. Each of the
+``k`` outputs is the image of the corresponding input. With dense vectors
+the arrays have shapes ``(k,) + X.shape`` and ``(k,) + Y.shape``.
 
 .. code-block:: python
 
@@ -13,7 +14,9 @@ leading axis. For :math:`A : X \to Y`, ``A.vapply(xs)`` maps input of shape
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx)
    A = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0]), X, ctx)
-   print(A.vapply(ctx.asarray([[1.0, 1.0], [2.0, 4.0]])))
+   xs = ctx.asarray([[1.0, 1.0], [2.0, 4.0]])
+   X.stacked(2).check_member(xs)
+   print(A.vapply(xs))
 
 .. code-block:: text
 
@@ -38,9 +41,17 @@ Method                      Batched form of
   uses a Python loop and emits a ``RuntimeWarning`` once per class for
   batches larger than 32.
 * For data with a different batch axis, put it first with ``moveaxis``.
-  All leaves of a ``TreeSpace`` batch must have the same batch size.
-* Use ``StackedSpace(base,
-  count)`` when one mathematical element consists of ``count`` copies of ``base``.
+  A tree keeps its keys and nested containers. A registered native element
+  keeps its type. Every array leaf has the same leading length and retains
+  its own trailing shape.
+* ``X.stacked(k)`` works for any vector space. If ``X`` has an inner product,
+  the stack sums the inner products of the corresponding copies and applies
+  the Riesz map to each copy. ``StackedSpace(base, count)`` is the concrete
+  stack for a single coordinate base.
 * Call ``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration`` and
   ``expm_multiply`` separately for each right-hand side. A batched right-hand
   side fails the solver's membership check.
+* ``lobpcg(A, X0)`` uses one block of starting vectors in
+  ``A.domain.stacked(k)``. Its returned ``result.x`` has the same structure.
+  For dense vectors, stack the starts as rows. For a native element,
+  stack the matching array leaves and keep the element's outer type.

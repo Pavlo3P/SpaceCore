@@ -6,22 +6,11 @@ from typing import Any, Callable
 import optree
 
 from ._base import Domain, Functional
-from .._batching import _batched_real_pairing, _check_batched, _check_scalar_shape, _leading_batch_size, _leading_shape
+from .._batching import _batched_real_pairing, _broadcast_space_element, _check_batched, _check_scalar_shape, _leading_batch_size, _leading_shape
 from .._checks import checked_method
 from .._checks import CheckLevel
 from ..contextual import Context
 from ..space import Space, CoordinateSpace, TreeElement, TreeSpace
-
-
-def _broadcast_space_element(space: Any, value: Any, n: int) -> Any:
-    """Broadcast a single space element to a leading-axis batch of size ``n``."""
-    if isinstance(space, TreeSpace):
-        return space._map(lambda part, leaf: _broadcast_space_element(part, leaf, n), value)
-    if isinstance(space, CoordinateSpace):
-        return space.ops.broadcast_to(value, (n, *space.shape))
-    # Broadcast native leaves independently, without constructing flat coordinates.
-    return optree.tree_map(lambda leaf: space.ops.broadcast_to(leaf, (n, *leaf.shape)),
-                           value, namespace="spacecore")
 
 
 def _convert_space_element(space: Space, value: Any, check_bound: bool = True) -> Any:

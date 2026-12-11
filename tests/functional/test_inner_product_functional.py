@@ -230,7 +230,7 @@ def test_native_gradient_checks_batch_lengths(numpy_ctx):
 
     space = PairSpace(numpy_ctx, check_level="standard")
     f = sc.InnerProductFunctional(space.zeros(), space)
-    with pytest.raises(ValueError, match="same leading axis"):
+    with pytest.raises(sc.SpaceValidationError, match="leading axis"):
         f.vgrad(Pair(np.zeros(2), np.zeros((3, 2))))
 
 

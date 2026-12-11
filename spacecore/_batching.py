@@ -5,7 +5,7 @@ from typing import Any
 
 import optree
 
-from .space.base import CoordinateSpace
+from .space.base import CoordinateSpace, RealField, VectorSpace
 from .space.checks import _run_checks
 from .space._capabilities import _CAP_COORDINATE, _CAP_INNER, require
 
@@ -16,9 +16,34 @@ _VMAP_FALLBACK_WARNED: set[tuple[type, str]] = set()
 _VMAP_FALLBACK_WARN_BATCH = 32
 
 
+def _broadcast_space_element(space: Any, value: Any, n: int) -> Any:
+    """Broadcast a single space element to a leading-axis batch of size ``n``."""
+    from .space import TreeSpace
+
+    if isinstance(space, TreeSpace):
+        return space._map(lambda part, leaf: _broadcast_space_element(part, leaf, n), value)
+    if isinstance(space, CoordinateSpace):
+        return space.ops.broadcast_to(value, (n, *space.shape))
+    # Broadcast native leaves independently, without constructing flat coordinates.
+    return optree.tree_map(lambda leaf: space.ops.broadcast_to(leaf, (n, *leaf.shape)),
+                           value, namespace="spacecore")
+
+
+def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
+    """Return a batched zero element of ``space`` with leading shape ``leading``."""
+    from .space import TreeSpace
+
+    # Product spaces preserve their container and the leading axes on every leaf.
+    if isinstance(space, TreeSpace):
+        return space.unflatten_tree([_batched_zeros(part, leading) for part in space.leaf_spaces])
+    if not hasattr(space, "shape"):
+        return _broadcast_space_element(space, space.zeros(), leading[0])
+    return space.ops.zeros(leading + tuple(space.shape), dtype=space.dtype)
+
+
 def _check_batched(space: Any, xs: Any) -> None:
     """Raise if ``xs`` is not a leading-axis batch of elements of ``space``."""
-    if not isinstance(space, CoordinateSpace):
+    if isinstance(space, VectorSpace) and not isinstance(space, (CoordinateSpace, RealField)):
         # Without coordinates, "element or batch" means a member or an element of the stack.
         try:
             space._check_member(xs)
@@ -27,6 +52,7 @@ def _check_batched(space: Any, xs: Any) -> None:
             pass
         space.stacked(_leading_batch_size(space, xs, require_axis=True))._check_member(xs)
         return
+    # Scalar fields already validate real arrays with arbitrary leading axes.
     _run_checks(space, xs, allow_leading=True)
 
 
