@@ -18,7 +18,7 @@ def lobpcg(
     r"""
     Approximate the k smallest (or largest) eigenpairs of a Hermitian operator by LOBPCG.
 
-    Each iteration applies ``A`` to k elements and solves a Rayleigh-Ritz problem on the
+    Each iteration applies ``A`` to 2k elements and solves a Rayleigh-Ritz problem on the
     span of the current block ``X``, the preconditioned residuals ``W = T(A X - X Theta)``
     and the previous search directions ``P``. All vector work uses the space algebra of
     ``A.domain`` and its real inner product, so any space works, as in
@@ -141,20 +141,22 @@ def lobpcg(
     tol_s = ops.asarray(tol, dtype=real)
 
     def cond_fun(state: tuple) -> Any:
-        i, _X, _AX, _P, _AP, _theta, rnorm, _full = state
+        i, _X, _AX, _P, _theta, rnorm, _full = state
         return (i < max_iter) & (ops.max(rnorm) > tol_s)
 
     def body_fun(state: tuple) -> tuple:
-        i, X, AX, P, AP, theta, _rnorm, _full = state
+        i, X, AX, P, theta, _rnorm, _full = state
         W = tuple(precond(dom._axpy_core(-theta[j], X[j], AX[j])) for j in range(k))
-        AW = tuple(apply(w) for w in W)
+        # Fresh images of W and P: images updated by linear combination drift once whitening
+        # amplifies coefficients, and diverge on clustered spectra (lobpcg-search-direction-drift).
+        AW, AP = tuple(apply(w) for w in W), tuple(apply(p) for p in P)
         C, theta, full = rayleigh_ritz(X + W + P, AX + AW + AP)
         X_new, AX_new = lincomb(X + W + P, C), lincomb(AX + AW + AP, C)
-        P, AP = lincomb(W + P, C[k:]), lincomb(AW + AP, C[k:])  # the new step, without the old X
-        return i + 1, X_new, AX_new, P, AP, theta, residual_norms(X_new, AX_new, theta), full
+        P = lincomb(W + P, C[k:])  # the new step, without the old X
+        return i + 1, X_new, AX_new, P, theta, residual_norms(X_new, AX_new, theta), full
 
-    i, X, _AX, _P, _AP, theta, rnorm, full = ops.while_loop(
-        cond_fun, body_fun, (0, X, AX, zero, zero, theta, residual_norms(X, AX, theta), full)
+    i, X, _AX, _P, theta, rnorm, full = ops.while_loop(
+        cond_fun, body_fun, (0, X, AX, zero, theta, residual_norms(X, AX, theta), full)
     )
     # A zero Ritz vector has a zero residual; only a block that kept k directions certifies.
     return LinalgResult(X, (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)

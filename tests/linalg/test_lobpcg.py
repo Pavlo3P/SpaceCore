@@ -85,3 +85,24 @@ def test_nearly_dependent_start_is_not_reported_converged():
     r = sc.lobpcg(sc.IdentityLinOp(space), (ctx.asarray(I[0]), ctx.asarray(I[0] + 0.002 * I[1])), tol=1e-6)
     norms = np.linalg.norm(np.stack(r.x), axis=1)
     assert bool(r.converged) == bool(np.all(np.abs(norms - 1) < 1e-3))
+
+
+@pytest.mark.regression("lobpcg-search-direction-drift")
+@pytest.mark.parametrize("seed", [417, 0, 3])
+def test_clustered_spectrum_converges_with_true_residuals(seed):
+    # A cluster of five eigenvalues 1e-5 apart with 3k = 15 of n = 16: images of P updated by
+    # linear combination drifted to a -2.6e32 Ritz value; fresh images converge.
+    rng = np.random.default_rng(seed)
+    n, k = 16, 5
+    Q = np.linalg.qr(rng.normal(size=(n, n)))[0]
+    ev = np.r_[0.75 + np.arange(k) * 1e-5, np.linspace(1.75, 5.75, n - k)]
+    M = (Q * ev) @ Q.T
+    M = (M + M.T) / 2
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace((n,), ctx)
+    starts = np.linalg.qr(rng.normal(size=(n, k)))[0]
+    r = sc.lobpcg(sc.DenseLinOp(M, X, X, ctx), tuple(starts.T), tol=1e-9, max_iter=100)
+    V = np.stack(r.x, axis=1)
+    assert r.converged
+    assert np.linalg.norm(M @ V - V * r.eigenvalue, axis=0).max() < 1e-8
+    np.testing.assert_allclose(r.eigenvalue, ev[:k], atol=1e-9)
