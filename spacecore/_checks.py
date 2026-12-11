@@ -235,6 +235,15 @@ def mark_checked(wrapper: Any, rewrap: Callable[[Any], Any], core: Any) -> None:
     wrapper._spacecore_core = core
 
 
+def _call_method_body(owner: Any, name: str, *args: Any) -> Any:
+    """Call a nested operation whose input and output the outer method already checks."""
+    method = getattr(owner, name)
+    # Only peel SpaceCore's membership wrapper; keep the user's selected implementation.
+    if getattr(method, "_spacecore_checked", False) and hasattr(method, "__wrapped__"):
+        return method.__wrapped__(owner, *args)
+    return method(*args)
+
+
 def install_public_checks(cls: type) -> None:
     """Give each public method ``cls`` overrides the checks of the checked method it replaces.
 

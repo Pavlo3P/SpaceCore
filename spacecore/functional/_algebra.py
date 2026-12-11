@@ -40,6 +40,10 @@ class ScaledFunctional(ScaledNode, Functional):
     """
     Lazy scalar multiple ``scalar * functional``.
 
+    In a ``torch.compile(fullgraph=True)`` function, use ``ScaledFunctional(w, f)``
+    when ``w`` is a tensor input. Dynamo handles the tensor's infix multiplication
+    before it can dispatch to the functional. A Python scalar works with ``w * f``.
+
     Parameters
     ----------
     scalar : scalar-like

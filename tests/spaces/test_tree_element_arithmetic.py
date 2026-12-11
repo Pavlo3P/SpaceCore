@@ -17,16 +17,34 @@ def _leaves(e):
     return np.concatenate([np.asarray(leaf) for leaf in e.leaves])
 
 
-@pytest.mark.covers("TreeElement.__getitem__", "TreeElement.__truediv__")
+@pytest.mark.covers("TreeElement.__getitem__", "TreeElement.__truediv__",
+                   "TreeElement.__add__", "TreeElement.__radd__", "TreeElement.__sub__",
+                   "TreeElement.__rsub__", "TreeElement.__neg__", "TreeElement.__mul__",
+                   "TreeElement.__rmul__")
 def test_arithmetic_matches_leafwise_numpy():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     T, e = _setup(ctx)
     ref = _leaves(e)
     np.testing.assert_allclose(_leaves(e + e), 2 * ref)
+    np.testing.assert_allclose(_leaves(e * .25), .25 * ref)
+    np.testing.assert_allclose(_leaves(0 - e), -ref)
+    assert 0 + e is e
     np.testing.assert_allclose(_leaves(e - 0.5 * e), 0.5 * ref)
     np.testing.assert_allclose(_leaves(e / 4), ref / 4)
     np.testing.assert_allclose(_leaves(-e), -ref)
     np.testing.assert_allclose(e["u"], [1.0, -2.0, 3.0])
+
+
+@pytest.mark.covers("TreeElement.__matmul__", "TreeElement.__rmatmul__")
+def test_tree_matmul_defers_when_no_composition_rule_exists():
+    _, e = _setup(sc.Context(sc.NumpyOps(), np.float64))
+    other = object()
+    assert e.__matmul__(other) is NotImplemented
+    assert e.__rmatmul__(other) is NotImplemented
+    with pytest.raises(TypeError):
+        e @ other
+    with pytest.raises(TypeError):
+        other @ e
 
 
 def test_space_maps_keep_binding_and_plain_trees_stay_plain():

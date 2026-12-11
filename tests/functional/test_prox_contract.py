@@ -424,3 +424,65 @@ def test_constant_proxes_share_metadata_only_under_cheap_trace_checks(backend):
         np.testing.assert_array_equal(array(X, dual), [0., 0., 0.])
     finally:
         sc.set_traced_check_level(previous)
+
+
+@pytest.mark.parametrize("level, expected_checks", [("none", 0), ("cheap", 2), ("standard", 2),
+                                                   ("strict", 2)])
+def test_prox_checks_domain_membership_only_at_public_boundary(monkeypatch, level, expected_checks):
+    X = space(weighted=False, level="standard")
+    x = X.ctx.asarray([1., -2., 3.])
+
+    class Box(sc.Set):
+        _fields = ("ambient", "check_level")
+        is_convex = True
+
+        def project(self, value):
+            return self.ops.clip(value, -1., 1.)
+
+    funcs = [
+        sc.SquaredL2NormFunctional(X, check_level=level),
+        3.*sc.L1NormFunctional(X, check_level=level) + 2.,
+        sc.IndicatorFunctional(sc.NonnegativeOrthant(X, check_level=level)),
+        sc.IndicatorFunctional(Box(X, check_level=level)),
+    ]
+    checks = []
+    original = type(X)._check_member
+
+    def count(self, value):
+        checks.append(value)
+        return original(self, value)
+
+    monkeypatch.setattr(type(X), "_check_member", count)
+    for functional in funcs:
+        for call in (functional.prox, functional.conjugate_prox):
+            checks.clear()
+            out = call(x, .5)
+            # The Moreau fallback must check a third-party result before it can broadcast.
+            custom_dual = functional is funcs[-1] and call == functional.conjugate_prox
+            assert len(checks) == expected_checks + int(bool(expected_checks) and custom_dual)
+            if expected_checks:
+                assert checks[0] is x and checks[-1] is out
+
+
+def test_composed_prox_keeps_malformed_output_checks():
+    class BadProjection(sc.Set):
+        _fields = ("ambient", "check_level")
+        is_convex = True
+
+        def project(self, x):
+            return x[:1]
+
+    X = space(weighted=False)
+    f = 2.*sc.IndicatorFunctional(BadProjection(X)) + 1.
+    for call in (f.prox, f.conjugate_prox):
+        with pytest.raises((TypeError, ValueError), match="shape"):
+            call(X.ctx.asarray([1., 1., 1.]), .5)
+
+
+@pytest.mark.regression("optimize-soft-threshold-import")
+def test_soft_threshold_kernel_used_by_spacecore_optimize():
+    from spacecore.functional._prox import _soft_threshold
+
+    X = space(weighted=False)
+    x = X.ctx.asarray([-2., .25, 3.])
+    np.testing.assert_allclose(_soft_threshold(X.ops, x, .5), [-1.5, 0., 2.5])

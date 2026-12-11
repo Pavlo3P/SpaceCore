@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .._checks import _call_method_body
 from .._errors import CapabilityError
 from ..mapping import register
 from ..sets import Set
@@ -46,7 +47,7 @@ class IndicatorFunctional(Functional):
                               self.codomain.ctx.asarray(float("inf")))
 
 def _project_indicator(f, geometry, x, step):
-    return f.constraint.project(x)
+    return _call_method_body(f.constraint, "project", x)
 
 
 register("prox", IndicatorFunctional, object, _project_indicator)
