@@ -198,13 +198,18 @@ class ScaledLinOp(ScaledNode, LinOp[Domain, Codomain]):
 
     def is_hermitian(self) -> bool | None:
         """
-        Return ``op.is_hermitian()`` for a real scalar, else ``None`` (undecided).
+        Check self-adjointness using the coefficient and the operand.
 
         Returns
         -------
         bool | None
             Structural Hermiticity, or ``None`` when unknown.
         """
+        if not self.ops._readable(self.scalar):
+            # A real runtime weight preserves a known Hermitian operand, even at zero.
+            if not self.ops.is_complex_dtype(self.scalar.dtype) and self.op.is_hermitian() is True:
+                return True
+            return None
         if _conjugate_scalar(self.scalar) == self.scalar:
             return self.op.is_hermitian()
         return None

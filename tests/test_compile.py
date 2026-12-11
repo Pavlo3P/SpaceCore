@@ -319,3 +319,28 @@ def test_differentiable_weight_is_not_folded(weight):
     w = torch.tensor(weight, dtype=torch.float64, requires_grad=True)
     (grad,) = torch.autograd.grad((w * f)(ctx.asarray([1.0, -2.0])), w)
     assert float(grad) == 2.5  # d/dw of w * ||x||^2 / 2
+
+
+@pytest.mark.regression("scaled-linop-traced-hermiticity")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("kind", ["scaled identity", "dense", "diagonal"])
+def test_quadratic_constructor_compiles_with_runtime_coefficients(backend, kind):
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
+    identity = sc.IdentityLinOp(X, check_level="none")
+
+    def objective(x, weight):
+        if kind == "scaled identity":
+            Q = weight * identity
+        elif kind == "dense":
+            Q = sc.DenseLinOp(weight * ctx.ops.eye(2, dtype=ctx.dtype), X, X, check_level="none")
+        else:
+            Q = sc.DiagonalLinOp(weight * ctx.ops.ones((2,), dtype=ctx.dtype), X, check_level="none")
+        return sc.LinOpQuadraticForm(Q, check_level="none").value_and_grad(x)
+
+    x = ctx.asarray([2., -1.])
+    compiled = compile_(objective)
+    for weight in (2., 0.):
+        value, grad = compiled(x, ctx.asarray(weight))
+        np.testing.assert_allclose(np.asarray(value), 2.5 * weight)
+        np.testing.assert_allclose(np.asarray(grad), np.array([2., -1.]) * weight)

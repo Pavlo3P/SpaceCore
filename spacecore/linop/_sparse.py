@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from ._base import LinOp, _output_checked_rvapply
 from ._metric import (
-    _VECTOR_SPACES, _metric_is_hermitian_by_basis, _requires_euclidean_or_riesz, metric_rapply,
+    _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
 )
 from .._checks import CheckLevel
@@ -278,19 +278,10 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             ``True`` or ``False`` when the structure can be checked, otherwise
             ``None``.
         """
-        # Hermitian needs dom == cod; Euclidean compares A with A^H, else test by basis.
-        if self.dom != self.cod:
-            return False
-        if not cast(Any, self.domain).is_euclidean:  # dom == cod, so cod is too
-            return _metric_is_hermitian_by_basis(self)
-        try:
-            if self.ops.allclose_sparse(self.A, self._AH, atol=0):
-                return True
-            if self.domain._projects_coordinates:
-                return _metric_is_hermitian_by_basis(self)
-            return False
-        except Exception:
-            return None
+        return _hermitian_from_entries(
+            self, self.A, self._AH, self.ops.allclose_sparse,
+            metric_commutes=cast(Any, self.domain).is_euclidean,
+        )
 
     def __eq__(self, other: Any) -> bool:
         if not self.same_math(other):                  # Tier 1: backend

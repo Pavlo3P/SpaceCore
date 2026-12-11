@@ -39,6 +39,24 @@ def _requires_euclidean_or_riesz(dom, cod, opname: str) -> None:
         )
 
 
+def _hermitian_from_entries(op, entries, adjoint_entries, allclose, *, metric_commutes) -> bool | None:
+    """Check coefficient self-adjointness where the metric permits an entrywise comparison."""
+    if op.domain != op.codomain:
+        return False
+    # Tracing cannot read a comparison result, including one obtained from basis actions.
+    if not op.ops._readable(entries):
+        return None
+    if metric_commutes:
+        try:
+            if allclose(entries, adjoint_entries, atol=0):
+                return True
+            if not op.domain._projects_coordinates:
+                return False
+        except Exception:
+            return None
+    return _metric_is_hermitian_by_basis(op)
+
+
 def _metric_is_hermitian_by_basis(op) -> bool | None:
     """Check self-adjointness by comparing forward and adjoint basis actions."""
     # Small square coordinate operators: compare A with A# column by column.

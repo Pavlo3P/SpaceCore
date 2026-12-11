@@ -10,7 +10,7 @@ from typing import Any, cast
 from ._base import Codomain, Domain, LinOp, _output_checked_rvapply
 from .._checks import CheckLevel
 from ._metric import (
-    _VECTOR_SPACES, _metric_is_hermitian_by_basis, _requires_euclidean_or_riesz, metric_rapply,
+    _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
 )
 from ..space import (
@@ -276,16 +276,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
             ``True`` or ``False`` when the structure can be checked, otherwise
             ``None``.
         """
-        # Hermitian needs dom == cod; Euclidean compares A with A^H, else test by basis.
-        if self.dom != self.cod:
-            return False
-        if not cast(Any, self.domain).is_euclidean:  # dom == cod, so cod is too
-            return _metric_is_hermitian_by_basis(self)
-        try:
-            if self.ops.allclose(self._A2, self._A2H, atol=0):
-                return True
-            if self.domain._projects_coordinates:
-                return _metric_is_hermitian_by_basis(self)
-            return False
-        except Exception:
-            return None
+        return _hermitian_from_entries(
+            self, self._A2, self._A2H, self.ops.allclose,
+            metric_commutes=cast(Any, self.domain).is_euclidean,
+        )

@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from ._base import LinOp, _output_checked_rvapply
 from ._metric import (
-    _VECTOR_SPACES, _metric_is_hermitian_by_basis, _requires_euclidean_or_riesz, metric_rapply,
+    _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
 )
 from .._checks import CheckLevel
@@ -178,16 +178,8 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             ``True`` or ``False`` when the structure can be checked, otherwise
             ``None``.
         """
-        # Euclidean or diagonal-weighted: a diagonal commutes with the metric, so it is
-        # Hermitian iff the diagonal is real; any other metric is tested by basis.
         domain = cast(Any, self.domain)
-        if not (domain.is_euclidean or isinstance(getattr(domain, "geometry", None), WeightedInnerProduct)):
-            return _metric_is_hermitian_by_basis(self)
-        try:
-            if self.ops.allclose(self.diagonal, self._diag_adjoint, atol=0):
-                return True
-            if self.domain._projects_coordinates:
-                return _metric_is_hermitian_by_basis(self)
-            return False
-        except Exception:
-            return None
+        return _hermitian_from_entries(
+            self, self.diagonal, self._diag_adjoint, self.ops.allclose,
+            metric_commutes=domain.is_euclidean or isinstance(getattr(domain, "geometry", None), WeightedInnerProduct),
+        )
