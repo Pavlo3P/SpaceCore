@@ -194,7 +194,7 @@ class LowRankElement(Element):
         d, ops = s * self.d, self.ops
         # Only a concrete multiplier the scalar check has seen is proven real; drop the
         # zero imaginary part of its complex dtype. Unchecked or traced ones are not coerced.
-        if (self.space._checks_at_least("cheap") and not ops.is_tracing()
+        if (self.space._checks_at_least("cheap") and ops._readable(s)
                 and ops.is_complex_dtype(ops.get_dtype(d))):
             d = ops.real(d)
         return LowRankElement._make(self.space, self.U, d)

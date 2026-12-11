@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from functools import lru_cache
-from numbers import Number
 from typing import Any, Callable
 
 from .._checks import minimum_check_level
@@ -357,9 +356,8 @@ def make_scaled_of(family: type, scalar: Any, operand: Any) -> Any:
     # differentiable one (folding drops it from autograd). Re-checked after every fold, since
     # folding a tensor into a Python coefficient makes the product a tensor.
     current = operand
-    tracing = operand.ops.is_tracing()
     while True:
-        readable = isinstance(scalar, Number) or not (tracing or getattr(scalar, "requires_grad", False))
+        readable = operand.ops._readable(scalar) and not getattr(scalar, "requires_grad", False)
         if readable and scalar_eq(scalar, 0):
             return family._Zero._of(operand.domain, operand.codomain, operand.ctx)
         if (readable and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):

@@ -44,24 +44,22 @@ def _project_l1_dual(ops: Any, x: Any, threshold: Any) -> Any:
     return ops.where(scale <= bound, x, re * clipped + 1j * (im * clipped))
 
 
+def _scalar_satisfies(owner, value, predicate):
+    # Python numbers are known under tracing. Read an array scalar only when eager checks request it.
+    if not isinstance(value, numbers.Number) and not owner._checks_at_least("cheap"):
+        return True
+    return not owner.ops._readable(value) or predicate(float(value))
+
+
 def validate_step(step: Any, owner: Any, operation: str, *, positive: bool = True) -> None:
     """Validate scalar steps eagerly; unchecked traced values remain caller-owned."""
-    relation = "> 0" if positive else ">= 0"
-    message = f"{operation} requires a finite real scalar step {relation}."
     if isinstance(step, numbers.Number):
-        if (not isinstance(step, numbers.Real) or not math.isfinite(step)
-                or (step <= 0 if positive else step < 0)):
-            raise ValueError(message)
-        return
-    if getattr(step, "shape", None) != ():
-        raise ValueError(message)
-    if not owner.ops.xp.isdtype(step.dtype, ("real floating", "integral")):
-        raise ValueError(message)
-    # A traced step has no value to inspect; it is checked when called eagerly.
-    if owner._checks_at_least("cheap") and not owner.ops.is_tracing():
-        value = float(step)
-        if not math.isfinite(value) or (value <= 0 if positive else value < 0):
-            raise ValueError(message)
+        real = isinstance(step, numbers.Real)
+    else:
+        real = getattr(step, "shape", None) == () and owner.ops.xp.isdtype(step.dtype, ("real floating", "integral"))
+    if not real or not _scalar_satisfies(owner, step, lambda s: math.isfinite(s) and (s > 0 if positive else s >= 0)):
+        relation = "> 0" if positive else ">= 0"
+        raise ValueError(f"{operation} requires a finite real scalar step {relation}.")
 
 
 def apply_prox(functional: Any, x: Any, step: Any) -> Any:
@@ -119,16 +117,11 @@ def _l1_prox(space, x, step, *, project=False):
 
 def _constant(f, geometry, x, step):
     if isinstance(f, ConstantFunctional):
-        # An infinite constant is not a proper convex objective; an unchecked
-        # array constant may be traced, so it is not inspected.
-        if not isinstance(f.constant, numbers.Number) and (
-                not f._checks_at_least("cheap") or f.ops.is_tracing()):
-            return x
         try:
-            value = float(f.constant)
+            finite = _scalar_satisfies(f, f.constant, math.isfinite)
         except (TypeError, ValueError) as exc:
             raise CapabilityError("prox requires a known finite real constant.") from exc
-        if not math.isfinite(value):
+        if not finite:
             raise CapabilityError("prox requires a finite real constant.")
     return x
 

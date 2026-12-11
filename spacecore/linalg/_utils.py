@@ -84,7 +84,7 @@ def check_tol(ops: Any, **tols: Any) -> None:
         elif hasattr(tol, "shape") and hasattr(tol, "dtype"):
             if tuple(tol.shape) != () or ops.is_complex_dtype(tol.dtype):
                 raise TypeError(f"{name} must be a real scalar, got shape {tuple(tol.shape)}, dtype {tol.dtype}.")
-            if ops.is_tracing():
+            if not ops._readable(tol):
                 continue
             value = float(tol)
         else:

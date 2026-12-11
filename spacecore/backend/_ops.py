@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import math
+from numbers import Number
 from typing import Any, Sequence, Tuple, Callable, Optional, Type, ClassVar, Generic, cast
 
 from ..types._array import DenseT
@@ -127,9 +128,13 @@ class BackendOps(ABC, Generic[DenseT]):
         """A ``jax.tree_util``-like module for stacking custom elements, or None to keep a list."""
         return None
 
+    def _readable(self, value: Any) -> bool:
+        """Python numbers are known during tracing; backend scalars can be read only eagerly."""
+        return isinstance(value, Number) or not self.is_tracing()
+
     def _concrete_bool(self, condition: Any, default: bool) -> bool:
-        """``bool(condition)``, or ``default`` while tracing, where the value cannot be read."""
-        return default if self.is_tracing() else bool(condition)
+        """Read a concrete predicate, using the caller's default for a traced value."""
+        return bool(condition) if self._readable(condition) else default
 
     def _cache(self, mapping: Any, key: Any, value: Any) -> Any:
         """Store and return ``value``; skip the store while tracing (torch.compile breaks on it)."""
