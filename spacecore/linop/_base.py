@@ -187,11 +187,13 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         """
         from ._matrix_free import _AdjointViewLinOp
 
-        # Build the adjoint view once and cache it, so A.H is A.H.
+        # Build the adjoint view once and cache it, so A.H is A.H. Not while tracing:
+        # torch.compile rejects an attribute write inside a loop body, and a view is cheap.
         view = getattr(self, "_adjoint_view", None)
         if view is None:
             view = _AdjointViewLinOp(self)
-            self._adjoint_view = view
+            if not self.ops.is_tracing():
+                self._adjoint_view = view
         return view
 
     def adjoint(self) -> LinOp:

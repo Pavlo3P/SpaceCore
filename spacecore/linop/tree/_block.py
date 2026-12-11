@@ -164,8 +164,9 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         view = getattr(self, "_adjoint_view", None)
         if view is None:
             view = self._with_blocks([block.H for block in self.parts])
-            self._adjoint_view = view
-            view._adjoint_view = self
+            if not self.ops.is_tracing():  # torch.compile rejects attribute writes in loops
+                self._adjoint_view = view
+                view._adjoint_view = self
         return view
 
     def fuse(self, *, materialize: bool = False) -> BlockDiagonalLinOp:
@@ -377,8 +378,9 @@ class BlockMatrixLinOp(TreeLinOp[Any, Any]):
                 for row in range(self._row_count)
             ]
             view = BlockMatrixLinOp(_refold(self._column_def, self._row_def, transposed))
-            self._adjoint_view = view
-            view._adjoint_view = self
+            if not self.ops.is_tracing():  # torch.compile rejects attribute writes in loops
+                self._adjoint_view = view
+                view._adjoint_view = self
         return view
 
     def fuse(self, *, materialize: bool = False) -> BlockMatrixLinOp:

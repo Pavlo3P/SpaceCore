@@ -411,7 +411,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             # A predicate may return a carried flag unchanged; torch rejects that as aliasing.
             return self.torch.as_tensor(cond_fun(_pytree.tree_unflatten(list(xs), spec))).clone()
 
-        out = self.torch.while_loop(cond, body, self._as_carry(leaves))
+        # A carry leaf may also be captured by the body's closure (x0 = y with y used in the
+        # update), which torch rejects as aliasing; closures are invisible here, so every
+        # initial leaf is cloned: one copy per loop call, none per iteration.
+        out = self.torch.while_loop(cond, body, self._as_carry(leaves, tuple(leaves)))
         return _pytree.tree_unflatten(list(out), spec)
 
     def take(self, x: DenseArray, indices: DenseArray, axis: int | None = None) -> NativeArray:

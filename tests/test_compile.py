@@ -187,3 +187,24 @@ def test_torch_trace_rejects_same_size_wrong_tree(wrong):
     torch._dynamo.reset()
     with pytest.raises(Exception):
         compile_(lambda x: T._flatten_core(x))(value)
+
+
+@pytest.mark.regression("compiled-loop-adjoint-and-captured-carry")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_user_loop_with_adjoint_and_captured_start_compiles(backend):
+    # A user's PDHG loop: A.H is first built inside the loop body (its cache write broke
+    # torch.compile), and the start x0 = y is also captured by the body (aliasing).
+    ctx, compile_ = _backend(backend)
+    X, Z = sc.DenseCoordinateSpace((5,), ctx), sc.DenseCoordinateSpace((4,), ctx)
+    D = sc.DenseLinOp(ctx.asarray(np.diff(np.eye(5), axis=0)), X, Z, ctx)
+    F = 0.3 * sc.L1NormFunctional(Z)
+
+    def solve(y):
+        def step(_, state):
+            x, p = state
+            x_new = (x - 0.45 * D.H(p) + 0.45 * y) / 1.45
+            return x_new, F.conjugate_prox(p + 0.45 * D(2 * x_new - x), 0.45)
+        return ctx.ops.fori_loop(0, 20, step, (y, Z.zeros()))[0]
+
+    y = ctx.asarray(np.array([0.0, 1.0, 0.2, 1.1, 0.0]))
+    np.testing.assert_allclose(np.asarray(compile_(solve)(y)), np.asarray(solve(y)), rtol=1e-5, atol=1e-6)
