@@ -230,3 +230,23 @@ def test_eager_zero_tensor_still_folds_to_the_zero_functional():
     X = sc.DenseCoordinateSpace((2,), ctx)
     indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
     assert float((ctx.asarray(0.0) * indicator)(ctx.asarray([-1.0, 2.0]))) == 0.0
+
+
+@pytest.mark.regression("torch-tensor-functional-scaling")
+def test_nested_scaling_by_a_traced_tensor_compiles():
+    # Folding w into the outer coefficient 2 makes a tensor; the 0/1 check must not read it.
+    ctx, compile_ = _backend("torch")
+    f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
+    call = lambda x, w: (2 * (w * f))(x)
+    x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
+    np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
+
+
+@pytest.mark.parametrize("weight", [0.0, 1.0])
+def test_differentiable_weight_is_not_folded(weight):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), dtype=torch.float64)
+    f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
+    w = torch.tensor(weight, dtype=torch.float64, requires_grad=True)
+    (grad,) = torch.autograd.grad((w * f)(ctx.asarray([1.0, -2.0])), w)
+    assert float(grad) == 2.5  # d/dw of w * ||x||^2 / 2

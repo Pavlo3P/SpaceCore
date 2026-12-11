@@ -351,14 +351,16 @@ def make_scaled_of(family: type, scalar: Any, operand: Any) -> Any:
     if not is_scalar_like(scalar):
         raise TypeError(f"scalar must be scalar-like, got {type(scalar).__name__}.")
     # 0 gives zero, 1 gives the operand, nested scalars multiply out. The shortcuts read the
-    # scalar's value, which a traced scalar does not have (torch.compile raises on the read);
-    # under tracing they apply to host scalars only.
+    # scalar's value: not for a traced scalar (torch.compile raises on the read), nor for a
+    # differentiable one (folding drops it from autograd). Re-checked after every fold, since
+    # folding a tensor into a Python coefficient makes the product a tensor.
     current = operand
-    host = isinstance(scalar, Number) or not operand.ops.is_tracing()
+    tracing = operand.ops.is_tracing()
     while True:
-        if host and scalar_eq(scalar, 0):
+        readable = isinstance(scalar, Number) or not (tracing or getattr(scalar, "requires_grad", False))
+        if readable and scalar_eq(scalar, 0):
             return family._Zero._of(operand.domain, operand.codomain, operand.ctx)
-        if (host and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):
+        if (readable and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):
             return current
         if not isinstance(current, ScaledNode):
             return family._Scaled(scalar, current)
