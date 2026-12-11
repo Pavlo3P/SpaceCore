@@ -75,8 +75,9 @@ fallback, so a passing run means the whole loop compiled.
         backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
     if importlib.util.find_spec("torch"):
         import torch
-        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
-                               lambda f: torch.compile(f, fullgraph=True), lambda a: a)
+        torch_ctx = sc.Context(sc.TorchOps(), torch.float64)
+        backends["PyTorch, compiled"] = (torch_ctx, lambda f: torch.compile(f, fullgraph=True), lambda a: a)
+        backends["PyTorch, eager"] = (torch_ctx, lambda f: f, lambda a: a)  # on CPU, eager can win
 
     solvers, results = {}, {}
     for name, (ctx, compile_, _) in backends.items():
@@ -162,4 +163,6 @@ Read the answer
    machine that built these pages; expect some variation between runs.
    Compiled JAX is no slower than the loop written with plain arrays. Every
    backend runs with checks off, so eager NumPy's extra time is Python call
-   overhead.
+   overhead. On a CPU, the loop that ``torch.compile`` builds gets slower as
+   PyTorch uses more threads, while the eager loop does not; rerun after
+   ``torch.set_num_threads(1)`` to see the compiled time drop.

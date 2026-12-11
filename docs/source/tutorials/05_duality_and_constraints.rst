@@ -194,8 +194,9 @@ Checks are off in the timed runs: each backend builds its objects inside
         backends["JAX"] = (sc.Context(sc.JaxOps(), np.float64), jax.jit, jax.block_until_ready)
     if importlib.util.find_spec("torch"):
         import torch
-        backends["PyTorch"] = (sc.Context(sc.TorchOps(), torch.float64),
-                               lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
+        torch_ctx = sc.Context(sc.TorchOps(), torch.float64)
+        backends["PyTorch, compiled"] = (torch_ctx, lambda f: torch.compile(f, fullgraph=True), lambda x: x.cpu())
+        backends["PyTorch, eager"] = (torch_ctx, lambda f: f, lambda x: x.cpu())  # on CPU, eager can win
 
     steps = len(errors)
 
