@@ -205,11 +205,22 @@ class _TreeLeafCheck(SpaceCheck):
             leaves = space._components(x)
         except Exception as exc:
             return str(exc)
-        for path, leaf_space, leaf in zip(space.leaf_paths, space.leaf_spaces, leaves):
+        from ..._batching import _leading_shape
+
+        # A declared stack fixes the copy count as well as each member's trailing shape.
+        bound_stack = allow_leading and isinstance(x, TreeElement) and space._is_stack_of(x.space)
+        owners = x.space.leaf_spaces if bound_stack else space.leaf_spaces
+        batch_axes = None
+        for path, base, owner, leaf in zip(space.leaf_paths, space.leaf_spaces, owners, leaves):
             try:
-                _run_checks(leaf_space, leaf, allow_leading=allow_leading)
+                _run_checks(owner, leaf, allow_leading=allow_leading and not bound_stack)
+                if allow_leading:
+                    axes = _leading_shape(base, leaf)
+                    if batch_axes is not None and axes != batch_axes:
+                        return f"Expected batch axes {batch_axes} at {_format_path(path)}, got {axes}."
+                    batch_axes = axes
             except Exception as exc:
-                return f"Invalid leaf at {_format_path(path)} for {type(leaf_space).__name__}: {exc}"
+                return f"Invalid leaf at {_format_path(path)} for {type(owner).__name__}: {exc}"
         return None
 
     def validate(self, space: "TreeSpace", x: Any, *, allow_leading: bool) -> bool:

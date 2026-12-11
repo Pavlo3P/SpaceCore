@@ -240,3 +240,22 @@ def test_bound_rectangular_batch_belongs_to_target_stack(backend, diagonal):
             for j, leaf in enumerate(result.leaves):
                 np.testing.assert_allclose(to_numpy(leaf), np.stack([to_numpy(row[j]) for row in reference]),
                                            rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.regression("tree-block-inconsistent-copy-count")
+def test_checked_tree_block_rejects_mismatched_copy_axes(numpy_ctx):
+    with sc.use_check_level("standard"):
+        leaf = sc.DenseCoordinateSpace((2,), numpy_ctx)
+        identity = sc.IdentityLinOp(leaf)
+        A = sc.BlockDiagonalLinOp((identity, identity))
+        stack = A.domain.stacked(3)
+        mixed_stack = sc.TreeSpace.from_leaf_spaces((leaf.stacked(3), leaf.stacked(1)))
+
+    mixed = (np.ones((3, 2)), np.ones((1, 2)))
+    for block in (mixed, mixed_stack.element(mixed), stack.element((mixed[1], mixed[1]))):
+        for action in (A.vapply, A.rvapply):
+            with pytest.raises(sc.SpaceValidationError):
+                action(block)
+
+    valid = (np.ones((3, 2)), np.zeros((3, 2)))
+    stack.check_member(A.vapply(stack.element(valid)))
