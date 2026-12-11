@@ -1,0 +1,167 @@
+Duality and constraints in optimal transport
+============================================
+
+Ship mass from three sources to four destinations. Solve the transport
+linear program with a primal–dual loop, then add entropy and build its dual
+from functionals. Both models use exactly the same marginal operator.
+
+Specify the constraints
+-----------------------
+
+Write :math:`P\in\mathbb R^{n\times m}` for the plan, :math:`C` for its
+cost matrix and :math:`r=(a,b)\in\mathbb R^{n+m}` for the prescribed masses.
+The transport problem is
+
+.. math::
+
+   \min_{P\geq0}\ \langle C,P\rangle
+   \quad\text{subject to}\quad A(P)=(P\mathbf1,P^\top\mathbf1)=r.
+
+The adjoint converts a vector of source and destination prices into one
+price sum per route. A dot-product check exercises both directions.
+
+.. code:: python
+
+    import numpy as np
+    import spacecore as sc
+    from scipy.optimize import linprog
+
+    a, b = np.array([.25, .45, .30]), np.array([.20, .15, .40, .25])
+    n, m = a.size, b.size
+    source = np.array([0., .42, 1.])
+    target = np.array([.05, .27, .65, .92])
+    C = (source[:, None] - target[None, :])**2
+    r = np.r_[a, b]
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    X = sc.DenseCoordinateSpace(C.shape, ctx)
+    Y = sc.DenseCoordinateSpace(r.shape, ctx)
+
+    def marginals(p):
+        return np.r_[p.sum(axis=1), p.sum(axis=0)]
+
+    def prices(y):
+        return y[:n, None] + y[n:][None, :]
+
+    A = sc.MatrixFreeLinOp(marginals, prices, X, Y)
+    cone = sc.NonnegativeOrthant(X)
+    np.testing.assert_allclose(Y.inner(A(C), r), X.inner(C, A.H(r)))
+
+Write a primal–dual loop
+------------------------
+
+Use :math:`L(P,y)=\langle C,P\rangle+\langle y,r-A(P)\rangle`. Descent
+in the plan projects onto the nonnegative cone. Ascent in the prices uses
+the marginal residual at the extrapolated plan.
+
+.. math::
+
+   P^+=\Pi_+\bigl(P-\tau(C-A^\#y)\bigr),\qquad
+   y^+=y+\sigma\{r-A(2P^+-P)\}.
+
+The steps satisfy :math:`\tau\sigma\|A\|^2<1`. The finite-dimensional
+saddle-point convergence result is Chambolle and Pock, “A First-Order
+Primal-Dual Algorithm for Convex Problems with Applications to Imaging”
+(2011), Theorem 1. Starting with the current prices, the loop takes the
+primal line of Algorithm 1, extrapolates the plan and then takes the next
+dual line. The stopping test uses primal feasibility, dual feasibility
+and the objective difference.
+
+.. code:: python
+
+    cost = sc.InnerProductFunctional(C, X)
+    mass = sc.InnerProductFunctional(r, Y)
+    tau = sigma = .95 / np.sqrt(n + m)
+    p, y = X.zeros(), Y.zeros()
+    errors = []
+    for _ in range(6000):
+        next_p = cone.project(p - tau * (C - A.H(y)))
+        y = y + sigma * (r - A(2*next_p - p))
+        p = next_p
+        violation = max(np.linalg.norm(A(p) - r), np.maximum(A.H(y) - C, 0).max(),
+                        abs(cost(p) - mass(y)))
+        errors.append(violation)
+        if violation < 1e-9:
+            break
+
+    basis = np.eye(n*m).reshape(n*m, n, m)
+    matrix = np.column_stack([marginals(e) for e in basis])
+    assert tau*sigma*np.linalg.norm(matrix, 2)**2 < 1
+    reference = linprog(C.ravel(), A_eq=matrix, b_eq=r, bounds=(0, None))
+    assert reference.success and errors[-1] < 1e-9
+    np.testing.assert_allclose(cost(p), reference.fun, atol=3e-9)
+
+Add entropy and assemble the dual
+----------------------------------
+
+With :math:`\varepsilon>0`, add :math:`\varepsilon\sum P_{ij}(\log P_{ij}-1)`
+to the objective, taking the contribution at zero to be zero. Maximizing
+
+.. math::
+
+   D(z)=\langle r,z\rangle-E(A^\#z),\qquad
+   E(q)=\varepsilon\sum_{ij}\exp((q_{ij}-C_{ij})/\varepsilon)
+
+gives prices :math:`z\in\mathbb R^{n+m}` for the regularized problem.
+The dual gradient is the mismatch between the prescribed marginals and
+those of the Gibbs plan. Write the two scalar-functional terms directly.
+
+.. code:: python
+
+    class GibbsEnergy(sc.Functional):
+        _fields = ("dom", "cost", "epsilon")
+        _dynamic = ("cost",)
+
+        def __init__(self, dom, cost, epsilon):
+            super().__init__(dom)
+            self.cost, self.epsilon = cost, epsilon
+
+        def _grad_core(self, q):
+            return self.ops.exp((q - self.cost) / self.epsilon)
+
+        def _value_core(self, q):
+            return self.epsilon * self.ops.sum(self._grad_core(q))
+
+    epsilon = .09
+    E = GibbsEnergy(X, C, epsilon)
+    dual = mass - (E @ A.H)
+    np.testing.assert_allclose(dual.grad(Y.zeros()), r - A(E.grad(X.zeros())))
+
+Compute the optimal prices by alternating row and column scaling. The
+positive kernel is small enough to represent directly in this example.
+
+.. code:: python
+
+    kernel = np.exp(-C/epsilon)
+    v = np.ones(m)
+    for _ in range(300):
+        u = a / (kernel @ v)
+        v = b / (kernel.T @ u)
+    z = epsilon * np.log(np.r_[u, v])
+    regularized = E.grad(A.H(z))
+    np.testing.assert_allclose(marginals(regularized), r, atol=1e-10)
+    primal = cost(regularized) + epsilon * np.sum(regularized*(np.log(regularized) - 1))
+    np.testing.assert_allclose(primal, dual(z), atol=2e-10)
+
+.. code:: python
+
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 3, figsize=(10, 3), layout="constrained")
+    axes[0].semilogy(np.arange(1, len(errors)+1), errors, color="#146b77")
+    axes[0].set(xlabel="PDHG iteration", ylabel="Largest KKT violation")
+    vmax = max(p.max(), regularized.max())
+    for ax, plan, title in zip(axes[1:], (p, regularized), ("Linear program", "With entropy")):
+        im = ax.imshow(plan, vmin=0, vmax=vmax, cmap="viridis", aspect="auto")
+        ax.set(title=title, xlabel="Destination", ylabel="Source",
+               xticks=range(m), yticks=range(n))
+    fig.colorbar(im, ax=axes[1:], label="Mass on route", shrink=.8)
+    plt.show()
+
+.. figure:: _figures/duality_and_constraints.png
+   :alt: The residual declines and heatmaps with a shared scale show the two feasible transport plans.
+
+   Both plans have the same prescribed marginals. The entropy penalty
+   distributes mass across additional routes. The shared color scale compares the shipped mass route by route.
+
+Reduce the entropy parameter and check the marginals again. Compare the linear
+transport cost of the new plan with the linear-program value.

@@ -1,0 +1,105 @@
+Getting started with a sparse signal
+====================================
+
+Recover a vector from eight noisy observations. The model charges a penalty
+for each coefficient's magnitude, so a small observation can give a fitted
+coefficient of zero. The context selects NumPy and a dtype. The space owns
+the inner product, the operator predicts the observations, and the functional
+supplies the proximal step.
+
+State the objective
+-------------------
+
+For a real diagonal map :math:`A:\mathbb R^8\to\mathbb R^8`, data
+:math:`b\in\mathbb R^8` and a positive penalty :math:`\lambda`, solve
+
+.. math::
+
+   \min_{x\in\mathbb R^8}
+   F(x)=\tfrac12\|Ax-b\|_2^2+\lambda\|x\|_1.
+
+The first term fits the data. The second lets a fitted coefficient vanish
+exactly.
+
+.. code:: python
+
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    a = ctx.asarray([.7, .8, .9, 1., 1.2, 1.4, 1.6, 1.8])
+    b = ctx.asarray([.04, -.92, .22, 1.10, -.70, .05, .78, -.18])
+    X = sc.DenseCoordinateSpace(b.shape, ctx)
+    A = sc.DiagonalLinOp(a, X)
+    loss = sc.SquaredL2NormFunctional(X)
+    lam = .16
+    penalty = lam * sc.L1NormFunctional(X)
+
+    def objective(x):
+        return loss(A(x) - b) + penalty(x)
+
+    np.testing.assert_allclose(objective(X.zeros()), np.dot(b, b) / 2)
+
+Write the update
+----------------
+
+The smooth gradient is :math:`A^\#(Ax-b)`. A proximal-gradient step of length
+:math:`t` is
+
+.. math::
+
+   x^{k+1}=\operatorname{prox}_{t\lambda\|\cdot\|_1}
+            \bigl(x^k-t A^\#(Ax^k-b)\bigr).
+
+Here *t* is the reciprocal of the largest squared diagonal entry. The gradient
+step moves toward the observations and the prox soft-thresholds the result.
+
+.. code:: python
+
+    t = 1 / np.max(a**2)
+    adjoint = A.H
+    x = X.zeros()
+    values = [objective(x)]
+    for _ in range(140):
+        x = penalty.prox(x - t * adjoint(A(x) - b), t)
+        values.append(objective(x))
+
+    # The diagonal instance separates into eight scalar minimizations.
+    ab = a * b
+    exact = np.sign(ab) * np.maximum(np.abs(ab) - lam, 0) / a**2
+    np.testing.assert_allclose(x, exact, atol=1e-9)
+    np.testing.assert_array_equal(x == 0, exact == 0)
+
+Read the answer
+---------------
+
+The diagonal formula gives an independent objective minimum and identifies
+the zero coefficients. The left panel stops at floating-point resolution.
+On the right, the circles give the scalar solutions against which the loop
+was checked.
+
+.. code:: python
+
+    import matplotlib.pyplot as plt
+
+    gap = np.asarray(values) - objective(exact)
+    resolved = gap > 10 * np.finfo(float).eps * max(1, abs(values[0]))
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(8, 3), layout="constrained")
+    ax.semilogy(np.flatnonzero(resolved), gap[resolved], color="#146b77")
+    ax.set(xlabel="Iteration", ylabel="Objective above minimum")
+    bx.bar(np.arange(x.size), x, color="#146b77", width=.55, label="Computed")
+    bx.plot(exact, "o", color="#b45726", fillstyle="none", label="Scalar solution")
+    bx.axhline(0, color=".5", linewidth=.7)
+    bx.set(xlabel="Coefficient", ylabel="Signal amplitude")
+    bx.legend(frameon=False)
+    plt.show()
+
+.. figure:: _figures/getting_started.png
+   :alt: The objective gap falls to numerical precision and the computed coefficients match the scalar solutions.
+
+   The optimizer suppresses two coordinates entirely. The separated solution
+   checks both their positions and the amplitudes of the remaining coefficients.
+
+Change the penalty to 0.30 and rerun the example. A coordinate vanishes
+as soon as :math:`|a_i b_i|\leq\lambda`. A dense design matrix uses the
+same loop and a step chosen from that matrix's spectral norm.

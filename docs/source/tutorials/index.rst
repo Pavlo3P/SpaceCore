@@ -1,9 +1,8 @@
 Tutorials
 =========
 
-The first four tutorials cover the foundations. The worked examples build
-on them. Each page gives its prerequisites, explains the mathematical choices
-and ends with checks and a small experiment. Unless a tutorial specifies
+Each page sets up one problem as it is written on paper, solves it with a short
+loop and checks the answer against an independent computation. Unless a tutorial specifies
 otherwise, its arrays use real float64 values.
 
 Run the examples
@@ -20,9 +19,7 @@ Check out the version you want to use. Create an environment with Python
 
 On Windows, activate the environment with ``.venv\Scripts\activate``. The docs
 extra includes Matplotlib for the plots. Run a page's Python blocks in order
-in a fresh session or notebook. The examples use NumPy. Tutorial 1 also
-compares JAX when it is installed. To run that comparison, use
-``python -m pip install -e ".[jax]"``.
+in a fresh session or notebook. The examples use NumPy.
 
 The examples use the API from this checkout. If an installed release behaves
 differently, check ``spacecore.__version__``. Use the stated numerical
@@ -40,49 +37,26 @@ following command.
 Choose a path
 -------------
 
-Start with tutorials 1 through 4 in order. Continue to 5 for inverse
-problems, 6 or 7 for smooth constrained optimisation, or 8 for primal-dual
-methods. Read 9 once you can build and check an operator expression.
+Read :doc:`01_getting_started` first. Every later page assumes it and is
+otherwise independent.
 
-Foundations
------------
-
-* In :doc:`01_backend_and_context`, run one routine in NumPy and JAX and choose
-  check levels. The example explains why the backend belongs in an explicit ``Context``.
-* In :doc:`02_linear_algebra`, equip spaces with geometry, define an operator
-  :math:`A:X\to Y` and solve a system with conjugate gradients.
-* In :doc:`03_functionals`, use a scalar objective and its metric gradient
-  for gradient descent.
-* In :doc:`04_tree_spaces`, solve a block system with a structured unknown
-  using block operators on a ``TreeSpace``.
-
-Worked examples
----------------
-
-* Solve a weighted inverse problem with metric adjoints in :doc:`05_weighted_tikhonov`.
-* Implement marginalisation as a matrix-free operator and use named dual
-  potentials, functional pullbacks and gradient ascent in :doc:`06_optimal_transport`.
-* Run Riemannian gradient descent in an operator-defined non-Euclidean geometry
-  in :doc:`07_manifold_descent`.
-* Use a Jordan-cone projection in a primal-dual solver for a conic program
-  in :doc:`08_pdhg_conic_program`.
-
-Performance and internals
--------------------------
-
-Combine operators lazily and fuse the expression explicitly with ``fuse()``
-in :doc:`09_kernels_and_fusion`.
+* :doc:`01_getting_started` sets up a problem as it is written on paper, with a space,
+  an operator and two functionals, and solves it with a proximal gradient loop.
+* :doc:`05_weighted_tikhonov` changes the metric of a space. Adjoints, gradients and
+  the solver follow the new inner product without changes to the loop.
+* :doc:`03_structured_unknowns` puts several unknowns in one ``TreeSpace`` and solves a
+  block system with block operators.
+* :doc:`05_duality_and_constraints` writes a primal-dual method from proximal maps and
+  adjoints, and handles constraints through their projections.
+* :doc:`07_manifold_descent` works with matrix unknowns in a geometry defined by an
+  operator.
 
 .. toctree::
    :hidden:
    :maxdepth: 1
 
-   01_backend_and_context
-   02_linear_algebra
-   03_functionals
-   04_tree_spaces
+   01_getting_started
    05_weighted_tikhonov
-   06_optimal_transport
+   03_structured_unknowns
+   05_duality_and_constraints
    07_manifold_descent
-   08_pdhg_conic_program
-   09_kernels_and_fusion

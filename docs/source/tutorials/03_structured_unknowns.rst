@@ -1,0 +1,116 @@
+Structured unknowns and block operators
+=======================================
+
+Solve a system in which one unknown has three entries and the other has two.
+Keep their names throughout the calculation. A dense matrix assembled at the
+end checks the answer.
+
+Build the block operator
+------------------------
+
+Let :math:`u\in\mathbb R^3` and :math:`p\in\mathbb R^2`. For square
+positive-definite blocks :math:`A,D` and :math:`B:\mathbb R^3\to\mathbb R^2`,
+the block equations have the form
+
+.. math::
+
+   K(u,p)=(Au+B^\#p,\,Bu+Dp)=(f,g).
+
+A named row chooses the output and a named column chooses the input.
+The top-left block below is itself a sum.
+
+.. code:: python
+
+    from typing import NamedTuple
+    import numpy as np
+    import spacecore as sc
+
+    class State(NamedTuple):
+        u: object
+        p: object
+
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    U = sc.DenseCoordinateSpace((3,), ctx)
+    P = sc.DenseCoordinateSpace((2,), ctx)
+    A0 = sc.DenseLinOp(ctx.asarray([[3., 1., 0.], [1., 2., 1.], [0., 1., 1.]]), U, U)
+    A1 = sc.DenseLinOp(ctx.asarray(np.eye(3)), U, U)
+    A = A0 + A1
+    B = sc.DenseLinOp(ctx.asarray([[1., 0., 1.], [0., 1., -1.]]), U, P)
+    D = sc.DiagonalLinOp(ctx.asarray([5., 4.]), P)
+    K = sc.BlockMatrixLinOp(State(State(A, B.H), State(B, D)))
+    T = K.domain
+    b = State(ctx.asarray([1., 2., -1.]), ctx.asarray([0., 1.]))
+    T.check_member(b)
+
+Fuse repeated dense work
+------------------------
+
+The lazy sum applies both matrices each time it is called. Fusing this block
+adds the two stored matrices once. The outer block operator still accepts and
+returns a ``State``.
+
+.. code:: python
+
+    fused = K.fuse()
+    fast_A = A.fuse()
+    assert isinstance(fast_A, sc.DenseLinOp)
+    assert isinstance(fused(b), State)
+    np.testing.assert_allclose(T.flatten(fused(b)), T.flatten(K(b)))
+    np.testing.assert_allclose(T.inner(K(b), b), T.inner(b, K.H(b)))
+
+Update one named block at a time
+--------------------------------
+
+A block Gauss–Seidel sweep solves one equation with the other block fixed.
+
+.. math::
+
+   u^{k+1}=A^{-1}(f-B^\#p^k),\qquad
+   p^{k+1}=D^{-1}(g-Bu^{k+1}).
+
+The second solve uses the new first block. Separate residuals show which
+equation remains unsatisfied after each sweep.
+
+.. code:: python
+
+    x = T.zeros()
+    residuals = []
+    for _ in range(90):
+        r = fused(x)
+        residuals.append((U.norm(r.u - b.u), P.norm(r.p - b.p)))
+        if max(residuals[-1]) <= 1e-11:
+            break
+        u = sc.cg(fast_A, b.u - B.H(x.p), maxiter=3, check_every=1, tol=1e-13).x
+        p = sc.cg(D, b.p - B(u), maxiter=2, check_every=1, tol=1e-13).x
+        x = State(u, p)
+
+    K_ref = np.block([[A0.A + A1.A, B.A.T], [B.A, np.diag([5., 4.])]])
+    assert np.linalg.eigvalsh(K_ref).min() > 0
+    probe = State(ctx.asarray([-2., 1., 3.]), ctx.asarray([1., -1.]))
+    np.testing.assert_allclose(T.flatten(K(b)), K_ref @ T.flatten(b))
+    np.testing.assert_allclose(T.flatten(fused.H(probe)), K_ref.T @ T.flatten(probe))
+    reference = np.linalg.solve(K_ref, np.r_[b.u, b.p])
+    np.testing.assert_allclose(T.flatten(x), reference, atol=5e-10)
+    assert max(residuals[-1]) <= 1e-11
+
+.. code:: python
+
+    import matplotlib.pyplot as plt
+
+    history = np.asarray(residuals)
+    fig, ax = plt.subplots(figsize=(6, 3.1), layout="constrained")
+    for j, (label, color) in enumerate((("First block", "#146b77"), ("Second block", "#b45726"))):
+        # Exact zeros lie below the plotting floor for a logarithmic axis.
+        ax.semilogy(np.maximum(history[:, j], 1e-16), label=label, color=color)
+    ax.set(xlabel="Completed sweeps", ylabel="Block residual norm")
+    ax.legend(frameon=False)
+    plt.show()
+
+.. figure:: _figures/structured_unknowns.png
+   :alt: After one sweep the second block residual is at roundoff while the first falls over successive sweeps.
+
+   The second equation is solved last, so its residual stays at roundoff.
+   Its new solution perturbs the first equation until both blocks settle.
+
+Try reversing the update order. The block solved last should now be the one
+with a residual at roundoff.
