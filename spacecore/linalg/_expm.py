@@ -44,7 +44,8 @@ def expm_multiply(
         by ``c`` and ``t`` by ``1/c``. It estimates the local projection residual and is
         not a bound on the error of ``x``. The approximation is
         ``norm(v) V_m exp(t T_m) e_1`` in a metric-orthonormal basis.
-        Higham, *Functions of Matrices*, Sec. 13.2.2, Eq. (13.7).
+        Higham, *Functions of Matrices*, Sec. 13.2.2, Eq. (13.7) for the approximation;
+        the indicator is Saad's estimate in the same section, p. 306.
 
     Raises
     ------

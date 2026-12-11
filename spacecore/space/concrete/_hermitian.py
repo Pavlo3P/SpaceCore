@@ -152,9 +152,10 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     def psd_proj(self, x: DenseArray) -> DenseArray:
         """Project onto the PSD cone in Frobenius norm by clipping negative eigenvalues.
 
-        Horn & Johnson, *Matrix Analysis*, 2nd ed., Thm 4.1.5 and Eq. (5.2.7):
-        in an eigenbasis, off-diagonal entries add squared error and the optimal
-        nonnegative diagonal entries are ``max(lambda_i, 0)``.
+        Horn & Johnson, *Matrix Analysis*, 2nd ed., Thm 4.1.5 gives the unitary
+        eigenbasis. The Frobenius norm is unitarily invariant, so in that basis the
+        off-diagonal entries only add squared error and the optimal nonnegative
+        diagonal entries are ``max(lambda_i, 0)``.
         """
         evals, evecs = self._spectral_decompose_core(x)
         evals = self.ops.maximum(evals, self.ops.zeros_like(evals))
