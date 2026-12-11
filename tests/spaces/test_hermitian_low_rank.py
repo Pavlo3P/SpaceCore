@@ -91,3 +91,21 @@ def test_factor_gradient_with_dependent_columns(backend, compiled):
             return torch.autograd.grad(loss(U), U)[0]
         actual = (torch.compile(grad) if compiled else grad)(ctx.asarray(U0))
     np.testing.assert_allclose(np.asarray(actual), expected, rtol=1e-6)
+
+
+@pytest.mark.regression("low-rank-signed-norm-cancellation")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_forward_value_survives_scaling_and_adjacent_columns(backend):
+    # ChatGPT's controls: a rescaled rank-one projector overflowed the unweighted Gram
+    # square, and two adjacent columns with weights [1, -1] rounded the value to zero.
+    from tests.test_compile import _backend
+
+    ops = _backend(backend)[0].ops if backend != "numpy" else sc.NumpyOps()
+    ctx = sc.Context(ops, ops.xp.float32)
+    H = sc.HermitianSpace(3, ctx=ctx)
+    big = sc.LowRankElement(H, ctx.asarray([[1e10], [0.0], [0.0]]), ctx.asarray([1e-20]))
+    assert abs(float(H.inner(big, big)) - 1.0) < 1e-5
+    a = np.float32(0.4452)
+    U = np.array([[a, np.nextafter(a, np.float32(np.inf))], [0, 0], [0, 0]], dtype=np.float32)
+    near = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1.0, -1.0]))
+    assert float(H.inner(near, near)) > 0

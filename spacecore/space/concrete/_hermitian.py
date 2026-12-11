@@ -265,11 +265,16 @@ def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
         return pair(S1, S1 if x is y else (y.U * y.d) @ _herm_t(ops, y.U))
     # Value: compress onto [U1 U2] = Q R and pair the small R_k D_k R_k*. The Gram form
     # sum d1_i d2_j |u1_i* u2_j|^2 cancels to zero for signed weights once a column norm
-    # rounds (low-rank-signed-norm-cancellation). Gradient: the Gram form, which is the same
-    # function; QR's derivative is NaN for dependent columns (low-rank-qr-factor-gradient).
-    G = ops.abs(_herm_t(ops, x.U) @ y.U)
-    gram = x.d @ (G * G) @ y.d
+    # rounds (low-rank-signed-norm-cancellation).
     R = ops.xp.linalg.qr(x.U if x is y else ops.concatenate([x.U, y.U], axis=1))[1]  # reduced by default
     R1, R2 = (R, R) if x is y else (R[:, :r1], R[:, r1:])
     accurate = pair((R1 * x.d) @ _herm_t(ops, R1), (R2 * y.d) @ _herm_t(ops, R2))
-    return gram + _stop_gradient(ops, accurate - gram)
+    if ops.family not in ("jax", "torch"):
+        return accurate  # no autodiff here, so no gradient path to supply
+    # Gradient: the Gram form, the same function, since QR's derivative is NaN for dependent
+    # columns (low-rank-qr-factor-gradient). Each weight scales its Gram factor before the
+    # product, so a huge column with a tiny weight does not overflow. The value stays QR's:
+    # stop(accurate) + (proxy - stop(proxy)) adds exactly zero to it.
+    G = _herm_t(ops, x.U) @ y.U
+    proxy = pair(x.d[:, None] * G, G * y.d[None, :])
+    return _stop_gradient(ops, accurate) + (proxy - _stop_gradient(ops, proxy))
