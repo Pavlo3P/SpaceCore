@@ -440,7 +440,7 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         # instead of BLAS: on CPU about 4x slower than eager. A one-column matrix stays on mm.
         return (M @ v[:, None])[:, 0] if self.is_tracing() else M @ v
 
-    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+    def _sparse_actions(self, matrix: Any) -> tuple[Callable, Callable]:
         torch = self.torch
         coo = matrix.to_sparse_coo()
         row, col = coo._indices()

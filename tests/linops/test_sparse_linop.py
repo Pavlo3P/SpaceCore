@@ -33,20 +33,6 @@ import spacecore as sc
 from tests._helpers import has_jax, jax_real_dtype, to_numpy
 
 
-class _TransposeCountingCSR(sps.csr_matrix):
-    """A CSR matrix that counts how often ``.T`` is accessed."""
-
-    def __init__(self, *args, counter=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.counter = counter
-
-    @property
-    def T(self):
-        if self.counter is not None:
-            self.counter["calls"] += 1
-        return super().T
-
-
 def _assert_adjoint_identity(op, x, y):
     lhs = op.codomain.inner(op.apply(x), y)
     rhs = op.domain.inner(x, op.rapply(y))
@@ -218,21 +204,22 @@ class TestStoredMatrix:
         y_from_apply = to_numpy(op.codomain.flatten(op.apply(x)))
         np.testing.assert_allclose(y_from_dense, y_from_apply)
 
-    def test_reuses_cached_transpose(self, numpy_ctx):
-        ctx = numpy_ctx
-        dom = sc.DenseCoordinateSpace((2,), ctx)
-        cod = sc.DenseCoordinateSpace((3,), ctx)
-        counter = {"calls": 0}
-        A = _TransposeCountingCSR([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], counter=counter)
+    @pytest.mark.parametrize("weighted", [False, True])
+    @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+    def test_in_place_update_reaches_both_directions(self, weighted, dtype):
+        # Including after a pickle round trip, which separates arrays that shared memory.
+        import pickle
 
-        op = sc.SparseLinOp(A, dom, cod, ctx)
-        transpose_calls = counter["calls"]
-
-        op.rapply(ctx.asarray([1.0, -1.0, 2.0]))
-        op.rapply(ctx.asarray([3.0, -2.0, 1.0]))
-
-        assert transpose_calls == 1
-        assert counter["calls"] == transpose_calls
+        ctx = sc.Context(sc.NumpyOps(), dtype)
+        geometry = sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])) if weighted else None
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=geometry)
+        op = sc.SparseLinOp(sps.csr_matrix(ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), X, X, ctx)
+        x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([-1.0, 0.5 + (1j if dtype is np.complex128 else 0.0)])
+        for restored in (op, pickle.loads(pickle.dumps(op))):
+            restored.to_sparse().data *= 2
+            np.testing.assert_allclose(restored.apply(x), restored.to_matrix() @ x)
+            assert np.isclose(X.inner(restored.apply(x), y), X.inner(x, restored.rapply(y)))
+            np.testing.assert_allclose(restored.rvapply(y[None])[0], restored.rapply(y))
 
 
 # ===========================================================================

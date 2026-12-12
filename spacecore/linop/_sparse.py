@@ -163,15 +163,13 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
                 f"Expected A.shape == (prod(cod.shape), prod(dom.shape)) == {expected}, got {A.shape}"
             )
 
-        # Cache A^T and A^H once, and note which spaces are plain dense arrays.
+        # Store A only: its products read it live, so in-place updates reach both directions.
         self._A = A  # No dtype conversion
         self._cod_size = expected[0]
         self._dom_size = expected[1]
         dtype = self.ops.get_dtype(self.A)
         self._A_is_complex = self.ops.is_complex_dtype(dtype)
-        self._AT = self.ops._sparse_transpose(self.A)
-        self._AH = self._sparse_conj(self._AT) if self._A_is_complex else self._AT
-        self._forward, self._adjoint = self.ops._sparse_actions(A, self._AH)
+        self._forward, self._adjoint = self.ops._sparse_actions(A)
         self._dom_dense_array = type(self.dom) in _VECTOR_SPACES
         self._cod_dense_array = type(self.cod) in _VECTOR_SPACES
         self._dom_is_flat = self._dom_dense_array and tuple(self.dom.shape) == (self._dom_size,)
@@ -186,7 +184,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
         # Rebuild derived actions from the restored storage, including pre-action pickles.
-        self._forward, self._adjoint = self.ops._sparse_actions(self._A, self._AH)
+        self._forward, self._adjoint = self.ops._sparse_actions(self._A)
 
     def __getstate__(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items() if k not in ("_forward", "_adjoint")}

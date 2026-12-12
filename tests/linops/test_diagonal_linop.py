@@ -129,16 +129,27 @@ class TestToDense:
             to_numpy(op.to_dense()), np.diag(flat).reshape((2, 2, 2, 2))
         )
 
-    def test_A_is_cached_and_equals_numpy_diag(self, numpy_ctx):
-        # Folded from tests/linops/test_to_dense.py
-        # (test_diagonal_linop_A_is_cached).
+    def test_A_equals_numpy_diag(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DiagonalLinOp(numpy_ctx.asarray([1.0, 2.0, 3.0]), space, numpy_ctx)
+        np.testing.assert_allclose(to_numpy(op.A), np.diag([1.0, 2.0, 3.0]))
 
-        A = op.A
-
-        assert op.A is A
-        np.testing.assert_allclose(to_numpy(A), np.diag([1.0, 2.0, 3.0]))
+    @pytest.mark.parametrize("weighted", [False, True])
+    def test_in_place_update_reaches_every_action(self, weighted):
+        # The adjoint, the dense form and the Hermiticity verdict all read the live diagonal.
+        ctx = sc.Context(sc.NumpyOps(), np.complex128)
+        geometry = sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])) if weighted else None
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=geometry)
+        op = sc.DiagonalLinOp(ctx.asarray([1.0, 2.0]), X)
+        assert op.is_hermitian()
+        op.diagonal[0] = 1j
+        x = ctx.asarray([1.0, 1.0])
+        np.testing.assert_allclose(op.apply(x), [1j, 2.0])
+        np.testing.assert_allclose(op.rapply(x), [-1j, 2.0])
+        np.testing.assert_allclose(op.A, np.diag([1j, 2.0]))
+        assert not op.is_hermitian()
+        with pytest.raises(ValueError):
+            sc.LinOpQuadraticForm(op)
 
 
 # ===========================================================================

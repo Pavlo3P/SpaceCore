@@ -10,12 +10,12 @@ Checklist item 11:
 * The constructor accepts Euclidean ``DenseCoordinateSpace`` subclasses and
   ``HermitianSpace``; rejects bad ``A`` shapes and non-Euclidean spaces that
   lack Riesz maps.
-* The flattened matrix is computed once at construction and reused across
-  ``apply`` / ``rapply`` (no per-call reshape).
+* Every action reads the stored tensor live: in-place updates and pickle round trips
+  reach ``apply``, ``rapply``, ``rvapply`` and ``to_matrix`` alike.
 * Adjoint identity ``<A x, y>_cod == <x, A† y>_dom`` holds on Euclidean,
   weighted-fused, and Hermitian spaces (real and complex).
-* Weighted-fused mode (``_mode.name == 'WEIGHTED_FUSED'``) precomputes
-  ``_weighted_A2H`` and is preserved/recomputed after ``convert``.
+* Weighted-fused mode (``_mode.name == 'WEIGHTED_FUSED'``) scales around the live
+  adjoint and is preserved after ``convert``.
 * ``to_dense`` / ``to_matrix`` / ``A`` return the stored tensor / flattened
   matrix.
 * ``convert`` preserves the action, returns ``self`` for a same-context
@@ -25,6 +25,8 @@ Checklist item 11:
   matrix products.
 """
 from __future__ import annotations
+
+import pickle
 
 import numpy as np
 import pytest
@@ -37,23 +39,7 @@ from tests._helpers import has_jax, jax_real_dtype, to_numpy
 _MATRIX = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
 
 
-class ReshapeCountingArray(np.ndarray):
-    """ndarray subclass that counts ``reshape`` calls on the original array."""
 
-    def __new__(cls, data, counter):
-        obj = np.asarray(data).view(cls)
-        obj.counter = counter
-        obj._track_reshape = True
-        return obj
-
-    def __array_finalize__(self, obj):
-        self.counter = getattr(obj, "counter", None)
-        self._track_reshape = False
-
-    def reshape(self, *shape, **kwargs):
-        if self.counter is not None and self._track_reshape:
-            self.counter["calls"] += 1
-        return super().reshape(*shape, **kwargs)
 
 
 def _assert_adjoint_identity(op, x, y, rtol=1e-6, atol=1e-6):
@@ -257,7 +243,8 @@ class TestWeightedFusedMode:
         y = numpy_ctx.asarray([2.0, -0.5, 1.25])
 
         assert op._mode.name == "WEIGHTED_FUSED"
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), to_numpy(op._weighted_A2H @ y))
+        expected = (matrix.T @ (np.array([3.0, 7.0, 11.0]) * y)) / np.array([2.0, 5.0])
+        np.testing.assert_allclose(to_numpy(op.rapply(y)), expected)
         np.testing.assert_allclose(
             to_numpy(op.rapply(y)),
             to_numpy(metric_rapply(
@@ -287,7 +274,6 @@ class TestWeightedFusedMode:
 
         assert op._mode.name == "WEIGHTED_FUSED"
         assert converted._mode.name == "WEIGHTED_FUSED"
-        assert hasattr(converted, "_weighted_A2H")
         _assert_adjoint_identity(
             converted,
             new_ctx.asarray([0.25, -1.5]),
@@ -381,26 +367,35 @@ class TestToDenseToMatrix:
 
 
 # ===========================================================================
-# Cached matrix reshape (computed once)
+# Live storage: in-place updates, pickling and repeated gradients
 # ===========================================================================
-class TestCachedReshape:
-    def test_reuses_cached_matrix_reshape(self, numpy_ctx):
-        # Source: legacy test_dense_linop.py
-        dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        counter = {"calls": 0}
-        A = ReshapeCountingArray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], counter)
+class TestLiveStorage:
+    @pytest.mark.parametrize("weighted", [False, True])
+    @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+    def test_in_place_update_reaches_every_action(self, weighted, dtype):
+        ctx = sc.Context(sc.NumpyOps(), dtype)
+        geometry = sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])) if weighted else None
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=geometry)
+        op = sc.DenseLinOp(ctx.asarray([[1.0, 2.0], [3.0, 4.0]]), X, X, ctx)
+        x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([-1.0, 0.5])
+        for restored in (op, pickle.loads(pickle.dumps(op))):
+            restored.A[0, 1] = 5.0 + (1j if dtype is np.complex128 else 0.0)
+            M = restored.to_matrix()
+            np.testing.assert_allclose(M, restored.A)
+            np.testing.assert_allclose(restored.apply(x), restored.A @ x)
+            assert np.isclose(X.inner(restored.apply(x), y), X.inner(x, restored.rapply(y)))
+            np.testing.assert_allclose(restored.rvapply(y[None])[0], restored.rapply(y))
 
-        op = sc.DenseLinOp(A, dom, cod, numpy_ctx)
-        matrix_reshape_calls = counter["calls"]
-
-        op.apply(numpy_ctx.asarray([7.0, 8.0]))
-        op.rapply(numpy_ctx.asarray([1.0, -1.0, 2.0]))
-        op.apply(numpy_ctx.asarray([9.0, 10.0]))
-        op.rapply(numpy_ctx.asarray([3.0, -2.0, 1.0]))
-
-        assert matrix_reshape_calls == 1
-        assert counter["calls"] == matrix_reshape_calls
+    def test_repeated_independent_torch_gradients(self):
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float64)
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])))
+        W = ctx.asarray([[1.0, 2.0], [3.0, 4.0]]).requires_grad_()
+        op = sc.DenseLinOp(W, X, X, ctx)
+        x = ctx.asarray([1.0, 2.0])
+        grads = [torch.autograd.grad(f(x).sum(), W)[0] for f in (op.apply, op.rapply, op.apply, op.rapply)]
+        torch.testing.assert_close(grads[0], grads[2])
+        torch.testing.assert_close(grads[1], grads[3])
 
 
 # ===========================================================================

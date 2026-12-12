@@ -117,9 +117,12 @@ class BackendOps(ABC, Generic[DenseT]):
     def _matvec(self, M: DenseArray, v: DenseArray) -> DenseT:
         return M @ v
 
-    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
-        """Prepare native sparse products once per operator."""
-        return matrix.__matmul__, adjoint.__matmul__
+    def _sparse_actions(self, matrix: Any) -> tuple[Callable, Callable]:
+        """Native products ``A x`` and ``A^H y`` that read ``matrix`` live on every call."""
+        if not self.is_complex_dtype(self.get_dtype(matrix)):
+            return matrix.__matmul__, lambda y: self._sparse_transpose(matrix) @ y
+        # A^H y = conj(A^T conj(y)): a transpose view and two vector conjugations, no data copy.
+        return matrix.__matmul__, lambda y: self.conj(self._sparse_transpose(matrix) @ self.conj(y))
 
     def _sparse_transpose(self, A: SparseArray) -> Any:
         return A.T

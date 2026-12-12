@@ -14,6 +14,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `unflatten` put values under the wrong keys; under `jax.jit` it raised a structure
   mismatch, because JAX rebuilds dicts in sorted key order. Dicts now match the spec by key.
 - Two `TreeSpace` layouts with the same keys but a different leaf order no longer compare equal.
+- A functional (or space, operator) that overrides a public method with `@checked_method` and defines no core again works in the paths that call cores, such as `vvalue`: its body is installed as the core, as an undecorated override's is. 0.5.1 raised `NotImplementedError` there; it broke spacecore-optimize 0.0.2.
+- Operators read their coefficients live. `DenseLinOp`, `DiagonalLinOp` and `SparseLinOp`
+  (SciPy and JAX) no longer keep transposed, conjugated, weighted or reshaped copies made
+  at construction. In 0.5.1 an in-place coefficient update, for example an optimizer step,
+  or a pickle round trip could leave the adjoint, `to_matrix`, `A` or the Hermiticity
+  verdict on the old values. A Torch operator whose coefficients require grad could also
+  fail a second independent backward pass.
 
 ## [0.5.1] — 2026-12-11
 
