@@ -272,7 +272,8 @@ def install_public_checks(cls: type) -> None:
                 continue
             core = checked._spacecore_core
             # ``super().<name>(...)`` would reach the base method, which calls the core back.
-            calls_super = "__class__" in method.__code__.co_freevars and name in method.__code__.co_names
+            # (zero-argument or explicit two-argument super)
+            calls_super = {"super", name} <= set(method.__code__.co_names)
             # Map onto a core only where the base method really delegates to one.
             if core is None or core in vars(cls) or calls_super or not hasattr(cls, core):
                 setattr(cls, name, rewrap(method))
@@ -289,7 +290,7 @@ def _install_decorated_body(cls: type, checked: Any) -> None:
     if core is None or body is None or core in vars(cls) or not hasattr(cls, core):
         return
     code = body.__code__
-    if core in code.co_names or ("__class__" in code.co_freevars and body.__name__ in code.co_names):
+    if core in code.co_names or {"super", body.__name__} <= set(code.co_names):
         return  # It calls the core or super(): as a core it would call itself.
     setattr(cls, core, body)
 

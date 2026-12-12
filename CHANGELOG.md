@@ -15,6 +15,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   mismatch, because JAX rebuilds dicts in sorted key order. Dicts now match the spec by key.
 - Two `TreeSpace` layouts with the same keys but a different leaf order no longer compare equal.
 - A functional (or space, operator) that overrides a public method with `@checked_method` and defines no core again works in the paths that call cores, such as `vvalue`: its body is installed as the core, as an undecorated override's is. 0.5.1 raised `NotImplementedError` there; it broke spacecore-optimize 0.0.2.
+- The default `vvalue` batches the public `value` body, not the core. A `value` override that
+  calls an inherited `_value_core` or `super().value` cannot be the core; in 0.5.1 `vvalue`
+  silently batched the inherited core and skipped the override.
+- An override that calls `super(Cls, self).<same name>` (the two-argument form) is no longer
+  installed as the core, where it recursed without end; only the zero-argument form was detected.
 - Operators read their coefficients live. `DenseLinOp`, `DiagonalLinOp` and `SparseLinOp`
   (SciPy and JAX) no longer keep transposed, conjugated, weighted or reshaped copies made
   at construction. In 0.5.1 an in-place coefficient update, for example an optimizer step,

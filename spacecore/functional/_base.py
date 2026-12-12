@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
 
 from .._batching import _leading_batch_size, _warn_vmap_fallback_once
 
-from .._checks import checked_method, mark_checked
+from .._checks import _call_method_body, checked_method, mark_checked
 from ..mapping import Mapping
 from ..contextual import Context, resolve_context_priority
 from .._checks import CheckLevel
@@ -244,7 +244,9 @@ class Functional(Mapping, Generic[Domain]):
             # No row is available to vmap; a real-valued functional fixes the output dtype.
             return self.ops.zeros((0,), dtype=self.codomain.dtype)
         _warn_vmap_fallback_once(self, "vvalue", size)
-        return self.ops.vmap(self._value_core, in_axes=0, out_axes=0)(xs)
+        # The public body, unchecked: an override that delegates to an inherited core (or to
+        # super()) is not the core, and batching the core would silently skip it.
+        return self.ops.vmap(lambda x: _call_method_body(self, "value", x), in_axes=0, out_axes=0)(xs)
 
     def _vgrad_core(self, xs: Any) -> Any:
         """Check-free batched-gradient core."""

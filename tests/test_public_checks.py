@@ -112,4 +112,38 @@ def test_a_decorated_override_that_calls_the_core_is_not_installed():
 
     X = _space()
     assert "_value_core" not in vars(_Doubled)
-    np.testing.assert_allclose(_Doubled(X, X.ctx).value(X.ctx.asarray([1.0, 2.0])), 6.0)
+    f = _Doubled(X, X.ctx)
+    np.testing.assert_allclose(f.value(X.ctx.asarray([1.0, 2.0])), 6.0)
+    # Batching runs the override, not the inherited core it delegates to.
+    np.testing.assert_allclose(f.vvalue(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), [6.0, 14.0])
+
+
+class _Total(sc.Functional):
+    _fields = ("dom", "ctx")
+
+    def _value_core(self, x):
+        return self.ops.sum(x)
+
+
+class _PlusOne(_Total):
+    def value(self, x):
+        return super().value(x) + 1.0
+
+
+class _PlusOneOldStyle(_Total):
+    def value(self, x):
+        return super(_PlusOneOldStyle, self).value(x) + 1.0
+
+
+class _PlusOneChecked(_Total):
+    @sc.checked_method(in_space="domain", out_space="codomain")
+    def value(self, x):
+        return super().value(x) + 1.0
+
+
+@pytest.mark.parametrize("cls", [_PlusOne, _PlusOneOldStyle, _PlusOneChecked])
+def test_vvalue_batches_an_override_that_calls_super(cls):
+    # Neither super() form can be the core; batching must still run the override.
+    X = _space()
+    assert "_value_core" not in vars(cls)
+    np.testing.assert_allclose(cls(X, X.ctx).vvalue(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), [4.0, 8.0])
