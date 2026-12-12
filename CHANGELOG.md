@@ -5,6 +5,16 @@ All notable changes to SpaceCore are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A `TreeSpace` built from an insertion-ordered optree spec keeps its leaf order when
+  compiled. Under `torch.compile` 0.5.1 returned the leaves in sorted key order, so
+  `unflatten` put values under the wrong keys; under `jax.jit` it raised a structure
+  mismatch, because JAX rebuilds dicts in sorted key order. Dicts now match the spec by key.
+- Two `TreeSpace` layouts with the same keys but a different leaf order no longer compare equal.
+
 ## [0.5.1] — 2026-12-11
 
 ### Migration

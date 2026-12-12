@@ -472,35 +472,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         return value.detach() + (proxy - proxy.detach())  # adds exactly zero to the value
 
     def _tree_leaves(self, layout, value, nested):
+        # Dynamo cannot trace optree's C++ flattening of dicts; match the template in Python.
         if not self.is_tracing():
             return super()._tree_leaves(layout, value, nested)
-        from collections import defaultdict
-        import optree
-        from optree.utils import total_order_sorted
-
-        def parts(node):
-            if type(node) is dict or type(node) is defaultdict:
-                # Flattened here in optree's key order: Dynamo records insertion order in optree's
-                # dict metadata, and Torch 2.15 cannot wrap that metadata object at all.
-                keys = tuple(total_order_sorted(node))
-                return [node[k] for k in keys], (getattr(node, "default_factory", None), keys)
-            children, metadata, _, _ = optree.tree_flatten_one_level(node, **layout.options)
-            return children, metadata
-
-        leaves = []
-
-        def matches(template, node):
-            if optree.tree_is_leaf(template, **layout.options):
-                leaves.append(node)
-                return nested or optree.tree_is_leaf(node, **layout.options)
-            if type(template) is not type(node):
-                return False
-            expected, meta = parts(template)
-            actual, other = parts(node)
-            return ((meta is other or meta == other) and len(expected) == len(actual)
-                    and all(matches(a, b) for a, b in zip(expected, actual)))
-
-        return tuple(leaves) if matches(layout.template, value) else None
+        return self._tree_slots(layout, value, nested)
 
     def _tree_unflatten(self, layout, leaves):
         if not self.is_tracing():

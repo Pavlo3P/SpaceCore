@@ -130,8 +130,10 @@ class _TreeLayout:
         if not isinstance(other, _TreeLayout):
             return self.spec is other or self.spec == other  # JAX spectral metadata may also be a raw optree spec.
         # Both templates use leaves as placeholders, even when a block holds another tree.
+        # Matching keys is not enough: both layouts must also put each leaf at the same position.
         return self is other or (self.options == other.options and
-                                 self.ops._tree_leaves(self, other.template, nested=False) is not None)
+                                 self.ops._tree_leaves(self, other.template, nested=False)
+                                 == tuple(range(self.spec.num_leaves)))
 
     def __hash__(self):
         return hash(self.spec)

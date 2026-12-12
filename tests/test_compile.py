@@ -345,3 +345,32 @@ def test_quadratic_constructor_compiles_with_runtime_coefficients(backend, kind)
         value, grad = compiled(x, ctx.asarray(weight))
         np.testing.assert_allclose(np.asarray(value), 2.5 * weight)
         np.testing.assert_allclose(np.asarray(grad), np.array([2., -1.]) * weight)
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_insertion_ordered_tree_keeps_its_leaf_order_when_compiled(backend):
+    # jax.jit rebuilds dicts in sorted key order and Dynamo cannot trace optree's dict metadata;
+    # both used to break a spec that keeps insertion order ("z" before "a").
+    import optree
+
+    ctx, compile_ = _backend(backend)
+    value = {"z": ctx.asarray([2.0]), "a": ctx.asarray([7.0, 8.0])}
+    with optree.dict_insertion_ordered(True, namespace="test-insertion"):
+        spec = optree.tree_structure(value, namespace="test-insertion")
+    T = sc.TreeSpace(spec, (sc.DenseCoordinateSpace((1,), ctx), sc.DenseCoordinateSpace((2,), ctx)), ctx=ctx)
+    flat = compile_(T.flatten)(value)
+    np.testing.assert_array_equal(np.asarray(flat), [2.0, 7.0, 8.0])
+    restored = T.unflatten(flat)
+    np.testing.assert_array_equal(np.asarray(restored["z"]), [2.0])
+def test_insertion_ordered_and_sorted_layouts_differ():
+    # Same keys, same leaf spaces, but "z" first in one spec and "a" first in the other.
+    import optree
+
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    leaf = sc.DenseCoordinateSpace((1,), ctx)
+    value = {"z": 0, "a": 0}
+    with optree.dict_insertion_ordered(True, namespace="test-insertion"):
+        inserted = sc.TreeSpace(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
+    ordered = sc.TreeSpace(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
+    assert inserted != ordered
+    assert inserted == sc.TreeSpace(inserted.treedef, (leaf, leaf), ctx=ctx)
