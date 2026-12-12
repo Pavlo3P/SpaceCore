@@ -182,6 +182,17 @@ class Mapping(Algebraic, PyTreeNode, ContextBound):
         ``check_level``.
     """
 
+    def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
+        """Route NumPy arithmetic through the same rules before a 0-D array becomes a number."""
+        import numpy as np
+
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        if ufunc is np.negative:
+            return -self
+        op = {np.add: "add", np.subtract: "sub", np.multiply: "mul", np.matmul: "matmul"}.get(ufunc)
+        return _combine(op, *inputs) if op is not None else NotImplemented
+
     @property
     @abstractmethod
     def domain(self) -> Any:

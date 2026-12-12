@@ -33,10 +33,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   or a pickle round trip could leave the adjoint, `to_matrix`, `A` or the Hermiticity
   verdict on the old values. A Torch operator whose coefficients require grad could also
   fail a second independent backward pass.
-- Scaling and shifting by a tensor keep the tensor live. `w * (3 * f)`, `f + w`, `f - w` and
-  their operator forms no longer multiply or negate tensor coefficients at construction, so
-  in-place updates are seen and repeated gradients work; a zero trainable offset keeps its
-  gradient. Only Python numbers are folded.
+- Scaling an operator or functional and shifting a functional keep tensor coefficients
+  live. `w * (3 * f)`, `3 * (w * A)`, `f + w` and `f - w` no longer multiply or negate
+  tensor coefficients at construction, so in-place updates are seen and repeated
+  gradients work; a zero trainable offset keeps its gradient. Only Python numbers are folded.
+- A 0-D NumPy array on the left of `*`, `+`, `-` or in `np.multiply` stays live. NumPy
+  used to turn it into a Python number before SpaceCore saw it, freezing its value.
 
 ## [0.5.1] — 2026-12-11
 

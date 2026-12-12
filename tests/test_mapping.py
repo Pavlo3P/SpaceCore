@@ -41,6 +41,20 @@ def test_derived_forms(ops):
     assert A + 0 is A and 0 + F is F and sum([A, B]) == A + B
 
 
+@pytest.mark.regression("numpy-left-coefficient-snapshot")
+@pytest.mark.parametrize("initial", [0., 1., 2.])
+def test_numpy_left_coefficient_stays_live(ops, initial):
+    ctx, A, _, F = ops
+    x = ctx.asarray([1., -2., .5])
+    w = ctx.asarray(initial)
+    scaled = w * A, A * w, np.multiply(w, A)
+    times, plus, minus = w * F, w + F, w - F
+    w[...] = 3.
+    for op in scaled:
+        np.testing.assert_allclose(op(x), w * A(x))
+    np.testing.assert_allclose([times(x), plus(x), minus(x)], [w * F(x), w + F(x), w - F(x)])
+
+
 class _Num(Mapping):
     """A toy family: registering one ``add`` and one ``mul`` rule buys the whole algebra."""
 
