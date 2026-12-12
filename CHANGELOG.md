@@ -26,6 +26,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   or a pickle round trip could leave the adjoint, `to_matrix`, `A` or the Hermiticity
   verdict on the old values. A Torch operator whose coefficients require grad could also
   fail a second independent backward pass.
+- Scaling and shifting by a tensor keep the tensor live. `w * (3 * f)`, `f + w`, `f - w` and
+  their operator forms no longer multiply or negate tensor coefficients at construction, so
+  in-place updates are seen and repeated gradients work; a zero trainable offset keeps its
+  gradient. Only Python numbers are folded.
 
 ## [0.5.1] — 2026-12-11
 

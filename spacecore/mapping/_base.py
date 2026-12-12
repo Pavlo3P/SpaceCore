@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from functools import lru_cache
+from numbers import Number
 from typing import Any, Callable
 
 from .._checks import minimum_check_level
@@ -33,7 +34,7 @@ _RULES: dict[tuple[str, type, type], Callable[..., Any]] = {}
 def register(op: str, left: type, right: type, rule: Callable[..., Any]) -> None:
     """Register ``rule(a, b)`` as the result of ``a <op> b`` for these operand kinds.
 
-    ``op`` is ``"add"``, ``"mul"`` or ``"matmul"``; ``left`` and ``right`` are
+    ``op`` is ``"add"``, ``"sub"``, ``"mul"`` or ``"matmul"``; ``left`` and ``right`` are
     classes (matched along the MRO) or :class:`Scalar`. For ``"prox"``, keys
     are functional and geometry classes, and the rule takes ``(f, geometry, x,
     step)``. ``object`` matches any geometry, including a native space without
@@ -83,6 +84,10 @@ def _combine(op: str, a: Any, b: Any) -> Any:
     rule = _find_rule(op, a, b)
     if rule is not None:
         return rule(a, b)
+    # Most differences are sums. A functional can defer negation of a live offset.
+    if op == "sub":
+        neg = _negate(b)
+        return NotImplemented if neg is NotImplemented else _combine("add", a, neg)
     # Families without scalar addition still support builtin sum().
     if op == "add":
         if _is_zero(b):
@@ -106,17 +111,23 @@ class Algebraic:
 
     @classmethod
     def __torch_function__(cls, func: Any, types: Any, args: Any = (), kwargs: Any = None) -> Any:
-        # Under torch.compile, Dynamo handles ``tensor * f`` itself and never reaches our
-        # reflected operator; torch's override protocol hands the call to this hook instead.
-        # Multiplication only, matched by identity: addition still reads scalar values.
+        # Dynamo can intercept tensor arithmetic before Python reaches the reflected operator.
+        # Match by identity so unrelated Torch calls keep their normal dispatch.
         import torch
 
-        muls = (torch.mul, torch.multiply, torch.Tensor.mul, torch.Tensor.multiply,
-                torch.Tensor.__mul__, torch.Tensor.__rmul__)
-        if kwargs or func not in muls:
+        if kwargs or len(args) != 2:
             return NotImplemented
         a, b = args
-        return _combine("mul", b, a) if func is torch.Tensor.__rmul__ else _combine("mul", a, b)
+        if func in (torch.mul, torch.multiply, torch.Tensor.mul, torch.Tensor.multiply,
+                    torch.Tensor.__mul__, torch.Tensor.__rmul__):
+            return _combine("mul", b, a) if func is torch.Tensor.__rmul__ else _combine("mul", a, b)
+        if func in (torch.add, torch.Tensor.add, torch.Tensor.__add__, torch.Tensor.__radd__):
+            return _combine("add", b, a) if func is torch.Tensor.__radd__ else _combine("add", a, b)
+        if func in (torch.sub, torch.subtract, torch.Tensor.sub, torch.Tensor.subtract, torch.Tensor.__sub__):
+            return _combine("sub", a, b)
+        if func in (torch.rsub, torch.Tensor.__rsub__):
+            return _combine("sub", b, a)
+        return NotImplemented
 
     def __add__(self, other: Any) -> Any:
         """Return ``self + other`` per the registered ``add`` rule."""
@@ -128,13 +139,11 @@ class Algebraic:
 
     def __sub__(self, other: Any) -> Any:
         """Return ``self + (-1) * other``."""
-        neg = _negate(other)
-        return NotImplemented if neg is NotImplemented else _combine("add", self, neg)
+        return _combine("sub", self, other)
 
     def __rsub__(self, other: Any) -> Any:
         """Return ``other + (-1) * self``."""
-        neg = _negate(self)
-        return NotImplemented if neg is NotImplemented else _combine("add", other, neg)
+        return _combine("sub", other, self)
 
     def __neg__(self) -> Any:
         """Return ``(-1) * self``."""
@@ -276,7 +285,17 @@ class ScaledNode:
         level = operand.check_level if check_level is None else check_level
         # Bind with the operand's endpoints and context.
         self._init_map(operand.domain, operand.codomain, operand.ctx, level)
-        self.scalar, self.operand = scalar, operand.convert(self.ctx)
+        # Keep the original factors as pytree children, but scale the result just once.
+        self._factor, self._child = scalar, operand.convert(self.ctx)
+        self.operand = self._child.operand if isinstance(self._child, ScaledNode) else self._child
+
+    @property
+    def scalar(self) -> Any:
+        """Current coefficient, with a fresh autograd graph for each evaluation."""
+        if isinstance(self._child, ScaledNode):
+            return self._factor * self._child.scalar
+        return self._factor
+
 
 class SumNode:
     """Lazy finite sum of operands sharing domain and codomain; the family class adds evaluation."""
@@ -346,22 +365,18 @@ def make_sum_of(family: type, parts: Any) -> Any:
 
 
 def make_scaled_of(family: type, scalar: Any, operand: Any) -> Any:
-    """Return the canonical ``scalar * operand``: ``0`` gives zero, ``1`` the operand, nested scalars fold."""
+    """Fold numeric constants in ``scalar * operand`` and keep array coefficients live."""
     if not isinstance(operand, family):
         raise TypeError(f"operand must be a {family.__name__}, got {type(operand).__name__}.")
     if not is_scalar_like(scalar):
         raise TypeError(f"scalar must be scalar-like, got {type(scalar).__name__}.")
-    # 0 gives zero, 1 gives the operand, nested scalars multiply out. The shortcuts read the
-    # scalar's value: not for a traced scalar (torch.compile raises on the read), nor for a
-    # differentiable one (folding drops it from autograd). Re-checked after every fold, since
-    # folding a tensor into a Python coefficient makes the product a tensor.
-    current = operand
-    while True:
-        readable = operand.ops._readable(scalar) and not getattr(scalar, "requires_grad", False)
-        if readable and scalar_eq(scalar, 0):
+    # Only numbers are constants. An array can change value between optimizer steps.
+    while isinstance(scalar, Number):
+        if scalar == 0:
             return family._Zero._of(operand.domain, operand.codomain, operand.ctx)
-        if (readable and scalar_eq(scalar, 1)) or isinstance(current, ZeroNode):
-            return current
-        if not isinstance(current, ScaledNode):
-            return family._Scaled(scalar, current)
-        scalar, current = scalar * current.scalar, current.operand
+        if scalar == 1:
+            return operand
+        if not isinstance(operand, ScaledNode) or not isinstance(operand._factor, Number):
+            break
+        scalar, operand = scalar * operand._factor, operand._child
+    return operand if isinstance(operand, ZeroNode) else family._Scaled(scalar, operand)

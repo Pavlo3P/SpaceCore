@@ -128,7 +128,7 @@ class ScaledLinOp(ScaledNode, LinOp[Domain, Codomain]):
         Validation level; the ambient default when omitted.
     """
 
-    _fields = ("scalar", "op:operand")
+    _fields = ("scalar:_factor", "op:_child")
     _dynamic = ("scalar", "op")
 
     def _apply_core(self, x: Any) -> Any:

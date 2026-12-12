@@ -293,7 +293,7 @@ def test_traced_tensor_scales_a_functional(order):
     np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
 
 
-def test_eager_zero_tensor_still_folds_to_the_zero_functional():
+def test_eager_zero_tensor_gives_zero_outside_the_indicator_domain():
     torch = pytest.importorskip("torch")
     ctx = sc.Context(sc.TorchOps(), dtype=torch.float64)
     X = sc.DenseCoordinateSpace((2,), ctx)
@@ -303,13 +303,65 @@ def test_eager_zero_tensor_still_folds_to_the_zero_functional():
 
 @pytest.mark.regression("torch-tensor-functional-scaling")
 def test_nested_scaling_by_a_traced_tensor_compiles():
-    # Folding w into the outer coefficient 2 makes a tensor; the 0/1 check must not read it.
+    # The runtime coefficient stays live when a numeric factor surrounds it.
     ctx, compile_ = _backend("torch")
     f = sc.SquaredL2NormFunctional(sc.DenseCoordinateSpace((2,), ctx))
     def call(x, w):
         return (2 * (w * f))(x)
     x, w = ctx.asarray([1.0, -2.0]), ctx.asarray(3.0)
     np.testing.assert_allclose(np.asarray(compile_(call)(x, w)), np.asarray(call(x, w)))
+
+
+@pytest.mark.regression("nested-tensor-scaling-reuses-graph")
+@pytest.mark.regression("trainable-functional-offset")
+def test_reused_tensor_coefficients_keep_their_values_and_gradients():
+    torch = pytest.importorskip("torch")
+    ctx, compile_ = _backend("torch")
+    with sc.use_check_level("none"):
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        f = sc.SquaredL2NormFunctional(X)
+        w = ctx.asarray(0.).requires_grad_()
+        A = 3 * (w * sc.IdentityLinOp(X))
+        F = w * (3 * f)
+        shifted = f + w
+        difference = f - w
+        constant = sc.make_constant_functional(X, w)
+
+    def evaluate(x):
+        return A.apply(x), F(x), shifted(x), difference(x), constant(x)
+
+    x = ctx.asarray([1., 2.])
+    compiled = compile_(evaluate)
+    for value in (0., 2., 3.):
+        with torch.no_grad():
+            w.fill_(value)
+        expected = (3 * value * x, 3 * value * f(x), f(x) + value,
+                    f(x) - value, ctx.asarray(value))
+        for run in (evaluate, compiled):
+            result = run(x)
+            torch.testing.assert_close(result, expected)
+            ax, scaled, plus, minus, offset = result
+            loss = ax.sum() + scaled + plus - minus + offset
+            grad, = torch.autograd.grad(loss, w)
+            torch.testing.assert_close(grad, 3 * (x.sum() + f(x)) + 3)
+
+
+@pytest.mark.regression("trainable-functional-offset")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_traced_offset_in_either_order(backend):
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    f = sc.SquaredL2NormFunctional(X)
+
+    def evaluate(x, b):
+        return (f + b)(x), (b + f)(x), (f - b)(x), (b - f)(x), sc.make_constant_functional(X, b)(x)
+
+    run = compile_(evaluate)
+    x = ctx.asarray([1., 2.])
+    for value in (0., 3.):
+        b = ctx.asarray(value)
+        expected = [2.5 + value, 2.5 + value, 2.5 - value, value - 2.5, value]
+        np.testing.assert_allclose(np.asarray(run(x, b)), expected)
 
 
 @pytest.mark.parametrize("weight", [0.0, 1.0])
