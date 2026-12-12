@@ -89,7 +89,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rapply_core(y)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return self._adjoint(self._cod_weights * y) / self._dom_weights
+            return self._adjoint(self.cod.geometry.weights * y) / self.dom.geometry.weights
         return metric_rapply(
             self.domain, self.codomain, self._euclidean_rapply_core, y
         )
@@ -112,7 +112,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rvapply_core(ys)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return self._adjoint((ys * self._cod_weights).T).T / self._dom_weights
+            return self._adjoint((ys * self.cod.geometry.weights).T).T / self.dom.geometry.weights
         return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
 
     def _euclidean_rapply_core(self, y: Any) -> Any:
@@ -176,10 +176,6 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         self._cod_is_flat = self._cod_dense_array and tuple(self.cod.shape) == (self._cod_size,)
         # Pick the apply strategy once.
         self._mode = self._select_mode()
-        if self._mode is _SparseMode.WEIGHTED_FUSED:
-            # Weights may be stored at any shape that broadcasts to the space's.
-            self._dom_weights = self.ops.broadcast_to(self.dom.geometry.weights, tuple(self.dom.shape))
-            self._cod_weights = self.ops.broadcast_to(self.cod.geometry.weights, tuple(self.cod.shape))
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)

@@ -221,6 +221,16 @@ class TestStoredMatrix:
             assert np.isclose(X.inner(restored.apply(x), y), X.inner(x, restored.rapply(y)))
             np.testing.assert_allclose(restored.rvapply(y[None])[0], restored.rapply(y))
 
+    def test_weighted_adjoint_reads_the_live_metric_after_pickling(self):
+        import pickle
+
+        ctx = sc.Context(sc.NumpyOps(), np.float64)
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])))
+        op = pickle.loads(pickle.dumps(sc.SparseLinOp(sps.csr_matrix(np.array([[1.0, 2.0], [3.0, 4.0]])), X, X, ctx)))
+        op.domain.geometry.weights[0] = 5.0
+        x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([-1.0, 0.5])
+        assert np.isclose(op.domain.inner(op.apply(x), y), op.domain.inner(x, op.rapply(y)))
+
 
 # ===========================================================================
 # Metric adjoint identity (weighted + general)
