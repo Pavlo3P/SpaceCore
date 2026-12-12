@@ -7,6 +7,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Migration
+
+- Scaled or shifted operators and functionals pickled with 0.5.1 do not load correctly
+  in this version (evaluating them raises `AttributeError: _child`). Rebuild them from
+  their coefficients instead of unpickling.
+
 ### Fixed
 
 - A `TreeSpace` built from an insertion-ordered optree spec keeps its leaf order when
