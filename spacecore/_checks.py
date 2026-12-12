@@ -250,7 +250,8 @@ def install_public_checks(cls: type) -> None:
     Families implement ``_*_core`` methods. A class that overrides a public checked
     method instead, without decorating it, has that override installed as its core and
     the public name restored to the base's checked method, so internal paths (which call
-    cores) and public calls both see it. An override that calls ``super().<same name>``
+    cores) and public calls both see it. A decorated override keeps its own checks, and its
+    body is installed as the core. An override that calls ``super().<same name>``
     cannot be a core (the base method would call it back), so it is re-checked in place; so is one
     whose class also defines the core, or whose base method has no core. Runs from
     ``ContextBound.__init_subclass__``, so it covers spaces, operators and functionals.
@@ -259,7 +260,10 @@ def install_public_checks(cls: type) -> None:
         if name.startswith("_") or not inspect.isfunction(method):
             continue
         if getattr(method, "_spacecore_checked", False):
-            _restore_core_of_assigned(cls, name, method)
+            if method.__qualname__.rpartition(".")[0] == cls.__qualname__:
+                _install_decorated_body(cls, method)
+            else:
+                _restore_core_of_assigned(cls, name, method)
             continue
         for base in cls.__mro__[1:]:
             checked = vars(base).get(name)
@@ -276,6 +280,18 @@ def install_public_checks(cls: type) -> None:
                 setattr(cls, core, method)
                 setattr(cls, name, checked)
             break
+
+
+def _install_decorated_body(cls: type, checked: Any) -> None:
+    # A decorated override keeps its own checks; its body also becomes the core, so the
+    # paths that call cores (vvalue, compositions) reach it, as for an undecorated override.
+    core, body = checked._spacecore_core, getattr(checked, "__wrapped__", None)
+    if core is None or body is None or core in vars(cls) or not hasattr(cls, core):
+        return
+    code = body.__code__
+    if core in code.co_names or ("__class__" in code.co_freevars and body.__name__ in code.co_names):
+        return  # It calls the core or super(): as a core it would call itself.
+    setattr(cls, core, body)
 
 
 def _restore_core_of_assigned(cls: type, name: str, checked: Any) -> None:

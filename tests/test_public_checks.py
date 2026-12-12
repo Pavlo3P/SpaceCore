@@ -78,3 +78,38 @@ def test_assigning_a_base_method_restores_the_base_core():
 
     X = _space()
     np.testing.assert_allclose(_Default(X).derivative_at(X.ctx.asarray([1.0, 2.0])).representer, [3.0, 3.0])
+
+
+def test_a_decorated_override_keeps_its_checks_and_becomes_the_core():
+    # 0.5.0 batched through the public value; 0.5.1 batches through the core, which a
+    # decorated override left as the raising default (found in spacecore-optimize).
+    class _SumSquares(sc.Functional):
+        _fields = ("dom", "ctx")
+
+        @sc.checked_method(in_space="domain", out_space="codomain")
+        def value(self, x):
+            return self.ops.sum(x * x)
+
+    X = _space()
+    f = _SumSquares(X, X.ctx)
+    assert vars(_SumSquares)["_value_core"] is vars(_SumSquares)["value"].__wrapped__
+    np.testing.assert_allclose(f.vvalue(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), [5.0, 25.0])
+    with pytest.raises(sc.SpaceValidationError):
+        f.value(np.ones(3))
+
+
+def test_a_decorated_override_that_calls_the_core_is_not_installed():
+    class _Delegating(sc.Functional):
+        _fields = ("dom", "ctx")
+
+        def _value_core(self, x):
+            return self.ops.sum(x)
+
+    class _Doubled(_Delegating):
+        @sc.checked_method(in_space="domain", out_space="codomain")
+        def value(self, x):
+            return 2.0 * self._value_core(x)
+
+    X = _space()
+    assert "_value_core" not in vars(_Doubled)
+    np.testing.assert_allclose(_Doubled(X, X.ctx).value(X.ctx.asarray([1.0, 2.0])), 6.0)
