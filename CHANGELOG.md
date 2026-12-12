@@ -13,6 +13,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `b * F`, `b - F` or `(b * F) + 1`) fail in this version when evaluated, with an
   `AttributeError` naming `_child`. Rebuild them from their coefficients instead of
   unpickling. Plain shifts such as `F + b` and `F - b` load correctly.
+- An array weight is now a live scaling, not a constant: `ctx.asarray(0.) * A` has the
+  Hermiticity of `A`, so `LinOpQuadraticForm` rejects it for a non-Hermitian `A`. Use the
+  number `0`, or `ZeroLinOp`, for a constant zero.
 
 ### Fixed
 
