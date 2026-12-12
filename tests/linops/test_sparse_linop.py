@@ -407,6 +407,41 @@ def test_torch_uncoalesced_sparse_values_are_live_and_differentiable():
 
 
 
+@pytest.mark.regression("torch-block-sparse-stale-values")
+@pytest.mark.regression("torch-operator-repeated-backward")
+@pytest.mark.parametrize("layout", ["coo", "csr", "csc", "bsr", "bsc"])
+def test_torch_sparse_leaf_survives_independent_backwards_and_updates(layout):
+    torch = pytest.importorskip("torch")
+    ctx = sc.Context(sc.TorchOps(), torch.float64)
+    dense = ctx.asarray([[1, 2], [3, 4]])
+    if layout in ("bsr", "bsc"):
+        # Transposing the blocks makes their values noncontiguous.
+        matrix = getattr(dense.T, "to_sparse_" + layout)((2, 2)).transpose(0, 1)
+    else:
+        matrix = getattr(dense, "to_sparse_" + layout)()
+    matrix.requires_grad_()
+    with sc.use_check_level("none"):
+        space = sc.DenseCoordinateSpace((2,), ctx)
+        op = sc.SparseLinOp(matrix, space, space)
+
+    def actions(x, y):
+        return op.apply(x), op.rapply(y)
+
+    compiled = torch.compile(actions, fullgraph=True)
+    x, y = ctx.asarray([1, 2]), ctx.asarray([-3, 4])
+    for step in range(2):
+        if step:
+            with torch.no_grad():
+                matrix.values().mul_(2)
+        reference = matrix.detach().to_dense()
+        for evaluate in (actions, compiled):
+            forward, adjoint = evaluate(x, y)
+            torch.testing.assert_close(forward, reference @ x)
+            torch.testing.assert_close(adjoint, reference.T @ y)
+            grad, = torch.autograd.grad(forward.sum() + adjoint.sum(), matrix)
+            torch.testing.assert_close(grad.to_dense(), x[None, :] + y[:, None])
+
+
 @pytest.mark.regression("torch-sparse-fullgraph")
 def test_sparse_hermiticity_after_value_update():
     torch = pytest.importorskip("torch")
