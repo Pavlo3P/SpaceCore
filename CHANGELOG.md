@@ -9,9 +9,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Migration
 
-- Scaled or shifted operators and functionals pickled with 0.5.1 do not load correctly
-  in this version (evaluating them raises `AttributeError: _child`). Rebuild them from
-  their coefficients instead of unpickling.
+- Objects pickled with 0.5.1 that contain a scaled operator or functional (for example
+  `b * F`, `b - F` or `(b * F) + 1`) fail in this version when evaluated, with an
+  `AttributeError` naming `_child`. Rebuild them from their coefficients instead of
+  unpickling. Plain shifts such as `F + b` and `F - b` load correctly.
 
 ### Fixed
 
