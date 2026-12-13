@@ -46,7 +46,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     and adjoint use dense index and value arrays within the graph, with sparse storage
     throughout. Rebuild the operator if the sparsity pattern changes. Set
     ``requires_grad`` on a Torch matrix before construction: an operator built from a
-    frozen matrix gives it no gradient, so rebuild it after enabling gradients.
+    frozen matrix may omit its gradient, so rebuild it after enabling gradients.
 
     Parameters
     ----------
