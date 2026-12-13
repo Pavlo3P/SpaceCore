@@ -44,7 +44,9 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     on Euclidean spaces and ``R_X^{-1} A^dagger R_Y`` otherwise. The matrix is used as
     given. Construct a Torch operator before entering a compiled function. Its forward
     and adjoint use dense index and value arrays within the graph, with sparse storage
-    throughout. Rebuild the operator if the sparsity pattern changes.
+    throughout. Rebuild the operator if the sparsity pattern changes. Set
+    ``requires_grad`` on a Torch matrix before construction: an operator built from a
+    frozen matrix gives it no gradient, so rebuild it after enabling gradients.
 
     Parameters
     ----------
