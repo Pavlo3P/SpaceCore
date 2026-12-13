@@ -426,3 +426,25 @@ def test_insertion_ordered_and_sorted_layouts_differ():
     ordered = sc.TreeSpace(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
     assert inserted != ordered
     assert inserted == sc.TreeSpace(inserted.treedef, (leaf, leaf), ctx=ctx)
+
+
+@pytest.mark.regression("compiled-gram-equality")
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@sc.use_check_level("none")
+def test_quadratic_gram_with_runtime_matrix(backend):
+    ctx, compile_ = _backend(backend)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+
+    def loss(matrix, x):
+        A = sc.DenseLinOp(matrix, X, X, ctx)
+        # Explicit composition also works on Torch versions before 2.14.
+        return sc.LinOpQuadraticForm(A.H.__matmul__(A)).value_and_grad(x)
+
+    run = compile_(loss)
+    for scale in (1., 2.):
+        matrix = ctx.asarray([[1., scale], [0., 2.]])
+        x = ctx.asarray([2., -1.])
+        value, grad = run(matrix, x)
+        residual = np.asarray(matrix) @ np.asarray(x)
+        np.testing.assert_allclose(np.asarray(value), residual @ residual / 2)
+        np.testing.assert_allclose(np.asarray(grad), np.asarray(matrix).T @ residual)

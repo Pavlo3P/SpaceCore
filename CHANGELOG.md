@@ -26,6 +26,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An operator compares equal to itself without comparing arrays, so `torch.compile` traces a
+  Gram operator such as `A.H @ A`, which compared its shared operand with `aten.allclose`.
 - A `TreeSpace` whose leaf is itself a tree supports spectral decomposition, spectra and
   reconstruction: a child tree keeps its structured eigenvalues and frames, and only the
   flat `spectrum` view collapses stacked axes. It raised `TypeError` before.

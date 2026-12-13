@@ -212,6 +212,9 @@ class Mapping(Algebraic, PyTreeNode, ContextBound):
 
     def __eq__(self, other: Any) -> bool:
         """Compare declared ``_fields``; without them, fall back to identity symmetrically."""
+        # A shared operand (e.g. in a Gram operator) needs no array comparison.
+        if self is other:
+            return True
         if not getattr(type(self), "_fields", ()) or not self.same_math(other):
             return NotImplemented
         ops = self.ops
