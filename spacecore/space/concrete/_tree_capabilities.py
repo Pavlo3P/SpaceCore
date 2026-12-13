@@ -205,24 +205,31 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
         The structured result is a structure-only view — its leaves are
         eigenvalue-shaped, so it is **not** a member of the space.
         """
-        # Per-leaf spectra: as a tree, or concatenated into one vector.
-        parts = self._leafwise(lambda s, leaf: s._spectrum_core(leaf), x)
+        def spectrum(space, leaf):
+            if structured and isinstance(space, TreeSpace):
+                return space._spectrum_core(leaf, structured=True)
+            return space._spectrum_core(leaf)
+
+        parts = self._leafwise(spectrum, x)
         if structured:
             return self._from_components(parts)
-        if len(parts) == 1:
-            return parts[0]
-        return self.ops.concatenate(parts, axis=-1)
+        # Stacked leaves carry extra axes. Only the direct-sum view flattens them.
+        flat = tuple(self.ops.ravel(part) if part.ndim != 1 else part for part in parts)
+        return flat[0] if len(flat) == 1 else self.ops.concatenate(flat, axis=-1)
 
     def _spectral_decompose_core(self, x: Any) -> TreeSpectralDecomposition:
         """Return leafwise spectral data tagged with the space ``treedef``.
 
-        Eigenvalues and frames are stored as flat leaf-order tuples (so
-        :meth:`from_spectrum` round-trips, including on nested trees); the
-        ``treedef`` lets :meth:`TreeSpectralDecomposition.to_tree` expose the
-        eigenvalues in the tree's own structure.
+        Each tuple has one entry per immediate leaf. A child tree contributes
+        its structured eigenvalues and frame tuple so :meth:`from_spectrum`
+        can reconstruct it after a spectral transformation.
         """
-        # Decompose each leaf and keep the tree structure for to_tree.
-        decompositions = self._leafwise(lambda s, leaf: s._spectral_decompose_core(leaf), x)
+        def decompose(space, leaf):
+            data = space._spectral_decompose_core(leaf)
+            # A child tree contributes its structured spectrum and its own frame tuple.
+            return (data.to_tree(), data.frames) if isinstance(space, TreeSpace) else data
+
+        decompositions = self._leafwise(decompose, x)
         return TreeSpectralDecomposition(
             eigvals=tuple(eigvals for eigvals, _frame in decompositions),
             frames=tuple(frame for _eigvals, frame in decompositions),
@@ -246,17 +253,17 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
             )
         if len(decomposition.eigvals) != self.arity or len(decomposition.frames) != self.arity:
             raise ValueError("TreeSpace.from_spectrum decomposition arity mismatch.")
-        leaf_spaces = cast("Sequence[JordanAlgebraSpace]", self.leaf_spaces)
-        return self._from_components(
-            tuple(
-                space._from_spectrum_core(eigvals, spectral_frame)
-                for space, eigvals, spectral_frame in zip(
-                    leaf_spaces,
-                    decomposition.eigvals,
-                    decomposition.frames,
-                )
-            )
-        )
+
+        def rebuild(space, values, frames):
+            if isinstance(space, TreeSpace):
+                # Use the caller's transformed eigenvalues with the original child frames.
+                child = TreeSpectralDecomposition(space.flatten_tree(values), frames)
+                return space._from_spectrum_core(child)
+            return space._from_spectrum_core(values, frames)
+
+        return self._from_components(tuple(map(
+            rebuild, self.leaf_spaces, decomposition.eigvals, decomposition.frames
+        )))
 
     def _spectral_apply_core(self, x: Any, f: Callable[[Any], Any]) -> Any:
         """Apply each leaf space's spectral calculus independently."""

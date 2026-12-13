@@ -294,3 +294,36 @@ def test_spectral_equal_and_unequal_in_compiled_code(backend):
     if backend == "torch":
         with pytest.raises(TypeError):
             hash(sc.TreeSpectralDecomposition((x,), (None,)))
+
+
+@pytest.mark.regression("nested-tree-spectra")
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+@sc.use_check_level("none")
+def test_nested_spectrum_preserves_child_frames_and_copy_axes(backend):
+    module = pytest.importorskip(backend)
+    ops = getattr(sc, {"numpy": "NumpyOps", "jax": "JaxOps", "torch": "TorchOps"}[backend])
+    ctx = sc.Context(ops(), dtype="float32")
+    H = sc.HermitianSpace(2, ctx)
+    child = sc.TreeSpace({"pair": 0}, (H.stacked(2),), ctx=ctx)
+    X = sc.TreeSpace((0, 0), (H, child), ctx=ctx)
+    a = ctx.asarray([[2., 1.], [1., 2.]])
+    x = (a, {"pair": ctx.ops.stack((2 * a, 3 * a))})
+
+    def run(z):
+        spectrum = X.spectrum(z, structured=True)
+        data = X.spectral_decompose(z)
+        # As in a spectral regularizer, replace the eigenvalues but retain the frames.
+        v, blocks = data.eigvals
+        updated = sc.TreeSpectralDecomposition((v, {"pair": -blocks["pair"]}), data.frames)
+        return X.spectrum(z), spectrum[1]["pair"], X.from_spectrum(updated)
+
+    compiled = run
+    if backend == "jax":
+        compiled = module.jit(run)
+    if backend == "torch":
+        compiled = module.compile(run, fullgraph=True, backend="eager")
+    flat, pair, result = compiled(x)
+    np.testing.assert_allclose(to_numpy(flat), [1, 3, 2, 6, 3, 9], atol=2e-6)
+    np.testing.assert_allclose(to_numpy(pair), [[2, 6], [3, 9]], atol=2e-6)
+    np.testing.assert_allclose(to_numpy(result[0]), to_numpy(a), atol=2e-6)
+    np.testing.assert_allclose(to_numpy(result[1]["pair"]), -to_numpy(x[1]["pair"]), atol=2e-6)
