@@ -753,6 +753,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return self.torch.where(condition, x, y)
         return self.torch.where(condition, x, y, out=out)
 
+    def kron(self, a: DenseArray, b: DenseArray, **kwargs: Any) -> NativeArray:
+        # torch.kron uses a view that fails for a transposed factor paired with an identity.
+        return self.torch.kron(cast(Any, a).contiguous(), cast(Any, b).contiguous(), **kwargs)
+
     def concatenate(
         self,
         arrays: Sequence[DenseArray],

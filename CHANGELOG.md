@@ -26,6 +26,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A `TreeSpace` whose leaf is itself a tree supports spectral decomposition, spectra and
+  reconstruction: a child tree keeps its structured eigenvalues and frames, and only the
+  flat `spectrum` view collapses stacked axes. It raised `TypeError` before.
+- `TorchOps.kron` accepts a transposed (non-contiguous) factor; Torch's native product
+  failed for a transposed factor paired with an identity, as in a complex adjoint view.
 - `TorchOps.maximum` and `minimum` accept a Python scalar for either argument, as the
   other backends do; Torch rejected `ops.maximum(tensor, 0.0)`. The scalar keeps the
   tensor's device and floating dtype.

@@ -212,6 +212,24 @@ def test_torch_ops_index_add_accumulates_under_compile(ops):
     np.testing.assert_allclose(to_numpy(out), [0.0, 5.0, 0.0, 5.0, 0.0])
 
 
+@pytest.mark.regression("torch-kron-strides")
+def test_torch_kron_accepts_adjoint_views(ops):
+    import torch
+
+    def both(x, eye):
+        return ops.kron(x.mH, eye) + ops.kron(eye, x.mH)
+
+    x = torch.tensor([[1, 2j], [-2j, 3]], dtype=torch.complex128, requires_grad=True)
+    eye = torch.eye(2, dtype=x.dtype)
+    a = to_numpy(x).conj().T
+    expected = np.kron(a, np.eye(2)) + np.kron(np.eye(2), a)
+    for run in (both, torch.compile(both, fullgraph=True, backend="eager")):
+        out = run(x, eye)
+        np.testing.assert_array_equal(to_numpy(out), expected)
+        grad, = torch.autograd.grad(out.real.sum(), x)
+        torch.testing.assert_close(grad, 4 * torch.ones_like(x))
+
+
 # ---------------------------------------------------------------------------
 # Constants and astype(None)
 # ---------------------------------------------------------------------------
@@ -293,6 +311,7 @@ def test_space_pickle_after_using_torch_namespace(ops):
     ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))
 
 
+@pytest.mark.regression("torch-scalar-extrema")
 def test_torch_extrema_accept_python_scalars(ops):
     import torch
 
