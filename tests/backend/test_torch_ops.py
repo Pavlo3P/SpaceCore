@@ -291,3 +291,21 @@ def test_space_pickle_after_using_torch_namespace(ops):
     assert restored == space
     assert restored.check_level == "strict"
     ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))
+
+
+def test_torch_extrema_accept_python_scalars(ops):
+    import torch
+
+    # An SDPLab eigenvalue clip passes a Python zero, including inside compiled code.
+    def clip(x):
+        return ops.minimum(1.123456789, ops.maximum(x, 0.0))
+
+    x = torch.tensor([-1.0, 0.25, 2.0], dtype=torch.float64, requires_grad=True)
+    for run in (clip, torch.compile(clip, fullgraph=True)):
+        y = run(x)
+        torch.testing.assert_close(y, x.clamp(0.0, 1.123456789), atol=0, rtol=0)
+        torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], x.new_tensor([0, 1, 0]))
+    out = torch.empty_like(x)
+    assert ops.maximum(0.0, x.detach(), out=out) is out
+    torch.testing.assert_close(out, x.clamp_min(0))
+    torch.testing.assert_close(ops.minimum(x, 0.0), x.clamp_max(0))

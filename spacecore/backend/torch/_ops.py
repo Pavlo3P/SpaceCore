@@ -724,6 +724,23 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return cast(NativeArray, out)
         return result
 
+    @staticmethod
+    def _extrema_arg(x: Any, other: Any) -> Any:
+        # Torch extrema require two tensors. Keep Python scalars on the operand's device.
+        if torch.is_tensor(x):
+            return x
+        if not torch.is_tensor(other):
+            return torch.as_tensor(x)
+        # Keep float64 precision while allowing integer data and a floating bound to promote.
+        dtype = other.dtype if other.is_floating_point() else None
+        return torch.as_tensor(x, device=other.device, dtype=dtype)
+
+    def maximum(self, x1: DenseArray | float, x2: DenseArray | float, **kwargs: Any) -> NativeArray:
+        return self.torch.maximum(self._extrema_arg(x1, x2), self._extrema_arg(x2, x1), **kwargs)
+
+    def minimum(self, x1: DenseArray | float, x2: DenseArray | float, **kwargs: Any) -> NativeArray:
+        return self.torch.minimum(self._extrema_arg(x1, x2), self._extrema_arg(x2, x1), **kwargs)
+
     def where(
         self,
         condition: DenseArray | bool,

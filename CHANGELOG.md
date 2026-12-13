@@ -26,6 +26,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `TorchOps.maximum` and `minimum` accept a Python scalar for either argument, as the
+  other backends do; Torch rejected `ops.maximum(tensor, 0.0)`. The scalar keeps the
+  tensor's device and floating dtype.
 - A `TreeSpace` built from an insertion-ordered optree spec keeps its leaf order when
   compiled. Under `torch.compile` 0.5.1 returned the leaves in sorted key order, so
   `unflatten` put values under the wrong keys; under `jax.jit` it raised a structure
