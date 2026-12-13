@@ -40,10 +40,10 @@ def test_metric_and_complex_direction(complex_, weighted):
 class NativeDerivative(sc.Functional):
     """An objective with a callable differential and no gradient implementation."""
 
-    def value(self, x):
+    def _value_core(self, x):
         return x[0] ** 3 + x[1] ** 2
 
-    def derivative_at(self, x):
+    def _derivative_core(self, x):
         return sc.MatrixFreeLinearFunctional(
             lambda h: 3 * x[0] ** 2 * h[0] + 2 * x[1] * h[1], self.domain,
         )
@@ -60,7 +60,7 @@ class NativeDerivative(sc.Functional):
 
 
 class RepresentedDerivative(NativeDerivative):
-    def derivative_at(self, x):
+    def _derivative_core(self, x):
         coordinates = self.ctx.asarray([3 * x[0] ** 2, 2 * x[1]])
         return sc.InnerProductFunctional(self.domain.riesz_inverse(coordinates), self.domain)
 
@@ -118,13 +118,13 @@ def test_real_pairing_roundtrip_batch_and_pullback():
 def test_fused_evaluation_is_used_once():
     class Fused(RepresentedDerivative):
         calls = 0
-        derivative_at = sc.Functional.derivative_at
+        _derivative_core = sc.Functional._derivative_core
 
-        def value_and_grad(self, x, factor=1):
+        def _value_and_grad_core(self, x, factor=1):
             self.calls += 1
             return factor * super().value(x), factor * self.ctx.asarray([3*x[0]**2, 2*x[1]])
 
-        def grad(self, x, factor=1):
+        def _grad_core(self, x, factor=1):
             return self.value_and_grad(x, factor)[1]
 
     f = Fused(space())

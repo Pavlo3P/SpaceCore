@@ -6,7 +6,7 @@ from enum import Enum, auto
 from math import prod
 from typing import Any, cast
 
-from ._base import Codomain, Domain, LinOp, _output_checked_rvapply
+from ._base import Codomain, Domain, LinOp
 from .._checks import CheckLevel
 from ._metric import (
     _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
@@ -243,7 +243,6 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         """
         return self._A
 
-    rvapply = _output_checked_rvapply
 
     def to_dense(self) -> DenseArray:
         """

@@ -3,8 +3,8 @@ Extending SpaceCore
 
 Implement the check-free cores and declare ``_fields`` for each new operator,
 functional or space. Write hooks for any state those fields cannot rebuild.
-A ``Set`` uses a different interface. Override ``contains`` and ``project``
-directly (:doc:`proximal_contract`).
+A ``Set`` implements ``_project_core`` and optionally ``_contains_core``
+(:doc:`proximal_contract`).
 
 Cores, not public methods
 -------------------------
@@ -43,10 +43,13 @@ Composites, tree operators and ``linalg`` solvers call the cores of their
 constituents directly. The outer method validates once. A core can assume
 valid inputs.
 
-Implement the core by name. If a subclass overrides a public method without a
-decorator, SpaceCore treats the override as the core and supplies the base
-checks. An override that calls ``super().<name>`` keeps its own wrapper. Calling
-an operation with neither a core nor a default raises ``NotImplementedError``.
+Implement the core by name; never override the public method. A subclass that
+defines a public checked method such as ``value`` raises ``TypeError`` when the
+class is created, and the message names the core to implement. An override
+would be seen only by direct calls, while batching, sums, scaling and
+composition call the core. To extend an inherited core, call
+``super()._value_core(x)`` inside ``_value_core``. Calling an operation with
+neither a core nor a default raises ``NotImplementedError``.
 
 Enforce capability requirements in the core so they hold at every check
 level. For example, an adjoint requires inner products. A ``LinOp`` can call

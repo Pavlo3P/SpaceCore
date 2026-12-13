@@ -9,9 +9,9 @@ def _ctx():
     return sc.Context(sc.NumpyOps(), dtype=np.float64)
 
 
-def test_an_undecorated_override_keeps_the_base_checks():
+def test_a_core_operation_keeps_the_base_checks():
     class _Space(sc.DenseVectorSpace):
-        def axpy(self, a, x, y):  # older style: overrides the public operation
+        def _axpy_core(self, a, x, y):
             return a * x + y
 
     X = _Space((2,), _ctx())

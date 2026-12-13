@@ -141,7 +141,8 @@ def checked_method(
         Check the output has shape ``(N,)`` for an input batch of size ``N``; needs ``in_space``.
     core : str or None, optional
         The check-free core this public method calls, ``_<name>_core`` by default; ``None``
-        when it has none. Recorded for :func:`install_public_checks`.
+        when it has none. A subclass may override a public method only when it has none
+        (:func:`install_public_checks`).
 
     Returns
     -------
@@ -222,16 +223,15 @@ def checked_method(
 
             return y
 
-        mark_checked(wrapper, decorate, f"_{method.__name__}_core" if core is _DEFAULT_CORE else core)
+        mark_checked(wrapper, f"_{method.__name__}_core" if core is _DEFAULT_CORE else core)
         return cast(_Method, wrapper)
 
     return decorate
 
 
-def mark_checked(wrapper: Any, rewrap: Callable[[Any], Any], core: Any) -> None:
-    """Record on a checked public method how to re-check an override and which core it calls."""
+def mark_checked(wrapper: Any, core: Any) -> None:
+    """Record on a checked public method which core it calls."""
     wrapper._spacecore_checked = True
-    wrapper._spacecore_rewrap = rewrap
     wrapper._spacecore_core = core
 
 
@@ -245,65 +245,23 @@ def _call_method_body(owner: Any, name: str, *args: Any) -> Any:
 
 
 def install_public_checks(cls: type) -> None:
-    """Give each public method ``cls`` overrides the checks of the checked method it replaces.
+    """Refuse a subclass that overrides a checked public method: it implements the core.
 
-    Families implement ``_*_core`` methods. A class that overrides a public checked
-    method instead, without decorating it, has that override installed as its core and
-    the public name restored to the base's checked method, so internal paths (which call
-    cores) and public calls both see it. A decorated override keeps its own checks, and its
-    body is installed as the core. An override that calls ``super().<same name>``
-    cannot be a core (the base method would call it back), so it is re-checked in place; so is one
-    whose class also defines the core, or whose base method has no core. Runs from
-    ``ContextBound.__init_subclass__``, so it covers spaces, operators and functionals.
+    Public methods are checked wrappers over check-free ``_*_core`` methods, and every
+    internal path (batching, sums, scaling, composition) calls the cores. An override of
+    the public method would be seen by direct calls only, so it is rejected at class
+    creation. SpaceCore's own classes may redeclare a public method with
+    ``@checked_method`` to change its checks. Runs from ``ContextBound.__init_subclass__``,
+    so it covers spaces, operators and functionals.
     """
-    for name, method in list(vars(cls).items()):
+    library = cls.__module__.split(".")[0] == "spacecore"
+    for name, method in vars(cls).items():
         if name.startswith("_") or not inspect.isfunction(method):
             continue
-        if getattr(method, "_spacecore_checked", False):
-            if method.__qualname__.rpartition(".")[0] == cls.__qualname__:
-                _install_decorated_body(cls, method)
-            else:
-                _restore_core_of_assigned(cls, name, method)
+        base = next((vars(b)[name] for b in cls.__mro__[1:] if name in vars(b)), None)
+        core = getattr(base, "_spacecore_core", None)
+        if core is None or method is base or (library and getattr(method, "_spacecore_checked", False)):
             continue
-        for base in cls.__mro__[1:]:
-            checked = vars(base).get(name)
-            rewrap = getattr(checked, "_spacecore_rewrap", None)
-            if rewrap is None:
-                continue
-            core = checked._spacecore_core
-            # ``super().<name>(...)`` would reach the base method, which calls the core back.
-            # (zero-argument or explicit two-argument super)
-            calls_super = {"super", name} <= set(method.__code__.co_names)
-            # Map onto a core only where the base method really delegates to one.
-            if core is None or core in vars(cls) or calls_super or not hasattr(cls, core):
-                setattr(cls, name, rewrap(method))
-            else:
-                setattr(cls, core, method)
-                setattr(cls, name, checked)
-            break
-
-
-def _install_decorated_body(cls: type, checked: Any) -> None:
-    # A decorated override keeps its own checks; its body also becomes the core, so the
-    # paths that call cores (vvalue, compositions) reach it, as for an undecorated override.
-    core, body = checked._spacecore_core, getattr(checked, "__wrapped__", None)
-    if core is None or body is None or core in vars(cls) or not hasattr(cls, core):
-        return
-    code = body.__code__
-    if core in code.co_names or {"super", body.__name__} <= set(code.co_names):
-        return  # It calls the core or super(): as a core it would call itself.
-    setattr(cls, core, body)
-
-
-def _restore_core_of_assigned(cls: type, name: str, checked: Any) -> None:
-    # ``name = Base.name`` restores Base's behaviour, so it also restores Base's core.
-    core = getattr(checked, "_spacecore_core", None)
-    if core is None or core in vars(cls):
-        return
-    # The defining class, not a subclass that merely re-installed the same wrapper.
-    owner_name = checked.__qualname__.rpartition(".")[0]
-    for base in cls.__mro__[1:]:
-        if base.__qualname__ == owner_name and vars(base).get(name) is checked:
-            if core in vars(base):
-                setattr(cls, core, vars(base)[core])
-            return
+        raise TypeError(
+            f"{cls.__qualname__}.{name} overrides a checked public method; implement {core} instead."
+        )

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
 
 from .._batching import _leading_batch_size, _warn_vmap_fallback_once
 
-from .._checks import _call_method_body, checked_method, mark_checked
+from .._checks import checked_method, mark_checked
 from ..mapping import Mapping
 from ..contextual import Context, resolve_context_priority
 from .._checks import CheckLevel
@@ -40,13 +40,13 @@ def _checked_pair(method: _Method) -> _Method:
         return value, second
 
     checked = checked_method(in_space="domain")(outputs_checked)
-    mark_checked(checked, _checked_pair, f"_{method.__name__}_core")
+    mark_checked(checked, f"_{method.__name__}_core")
     return checked
 
 
 class Functional(Mapping, Generic[Domain]):
     r"""
-    A real-valued map ``F : X -> R``; subclasses implement ``value`` and optionally ``grad``.
+    A real-valued map ``F : X -> R``; subclasses implement ``_value_core`` and optionally ``_grad_core``.
 
     ``grad`` is the Riesz gradient, an element of ``X``. Batched evaluation falls back
     to ``vmap``.
@@ -198,7 +198,7 @@ class Functional(Mapping, Generic[Domain]):
         """Gradient over a leading batch axis; implement ``_vgrad_core`` to support it."""
         return self._vgrad_core(xs)
 
-    # Default cores. An undecorated public override becomes the class's core (see
+    # Default cores. Subclasses implement cores, never the public methods (see
     # install_public_checks), so these defaults only derive one core from another.
 
     def _has_native_derivative(self) -> bool:
@@ -206,7 +206,7 @@ class Functional(Mapping, Generic[Domain]):
 
     def _value_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free value core."""
-        raise NotImplementedError(f"{type(self).__name__} defines neither value nor _value_core.")
+        raise NotImplementedError(f"{type(self).__name__} does not define _value_core.")
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free gradient core; the base reads a native derivative's representer."""
@@ -244,9 +244,7 @@ class Functional(Mapping, Generic[Domain]):
             # No row is available to vmap; a real-valued functional fixes the output dtype.
             return self.ops.zeros((0,), dtype=self.codomain.dtype)
         _warn_vmap_fallback_once(self, "vvalue", size)
-        # The public body, unchecked: an override that delegates to an inherited core (or to
-        # super()) is not the core, and batching the core would silently skip it.
-        return self.ops.vmap(lambda x: _call_method_body(self, "value", x), in_axes=0, out_axes=0)(xs)
+        return self.ops.vmap(self._value_core, in_axes=0, out_axes=0)(xs)
 
     def _vgrad_core(self, xs: Any) -> Any:
         """Check-free batched-gradient core."""

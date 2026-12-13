@@ -198,14 +198,14 @@ class TestToDenseToMatrix:
                 self.apply_calls = 0
                 self.vapply_calls = 0
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 self.apply_calls += 1
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return dense.T @ y
 
-            def vapply(self, xs):
+            def _vapply_core(self, xs):
                 self.vapply_calls += 1
                 return xs @ dense.T
 
@@ -253,14 +253,14 @@ class TestToDenseToMatrix:
                 self.apply_calls = 0
                 self.vapply_calls = 0
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 self.apply_calls += 1
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return dense.T @ y
 
-            def vapply(self, xs):
+            def _vapply_core(self, xs):
                 self.vapply_calls += 1
                 return super().vapply(xs)
 
@@ -307,10 +307,10 @@ class TestNativeRepresentation:
             def A(self):
                 return {"backend": "custom", "data": dense}
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return numpy_ctx.ops.transpose(dense) @ y
 
             def tree_flatten(self):

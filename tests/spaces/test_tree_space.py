@@ -53,10 +53,10 @@ class _CoordinateOnlySpace(sc.CoordinateSpace):
     def _scale_core(self, a, x):
         return a * x
 
-    def flatten(self, x):
+    def _flatten_core(self, x):
         return x.reshape((-1,))
 
-    def unflatten(self, vector):
+    def _unflatten_core(self, vector):
         return vector.reshape(self.shape)
 
     def _convert(self, new_ctx):

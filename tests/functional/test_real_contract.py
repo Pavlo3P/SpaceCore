@@ -38,11 +38,11 @@ def test_codomain_is_the_real_field():
 
 
 @pytest.mark.parametrize("method", ["value", "vvalue", "value_and_grad", "value_and_derivative"])
-def test_overriding_evaluators_are_checked(method):
+def test_evaluator_cores_are_checked(method):
     def invalid(self, x):
         return (np.asarray(1j), x) if method.startswith("value_and_") else np.asarray(1j)
 
-    cls = type("Invalid", (sc.Functional,), {"_fields": ("dom",), method: invalid})
+    cls = type("Invalid", (sc.Functional,), {"_fields": ("dom",), f"_{method}_core": invalid})
     X = _space("standard")
     with pytest.raises(TypeError, match="real value"):
         getattr(cls(X, check_level="cheap"), method)(X.zeros())

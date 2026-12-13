@@ -75,11 +75,11 @@ def test_functional_policy_controls_field_output_check(level, raises):
 
 def test_exact_batch_check_is_stronger_than_scalar_field_batch_membership():
     class InvalidBatch(sc.MatrixFreeLinearFunctional):
-        def value(self, x):
+        def _value_core(self, x):
             return x.sum()
 
         @checked_method(in_space='domain', in_batched=True, out_batched_scalar=True)
-        def vvalue(self, xs):
+        def _vvalue_core(self, xs):
             return self.ctx.asarray(np.ones((len(xs), 1)))
 
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)

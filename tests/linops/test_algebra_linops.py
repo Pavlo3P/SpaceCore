@@ -626,10 +626,10 @@ class TestMatrixFreeFromCoordinateAdjoint:
                 super().__init__((2,), ctx, geometry=MethodInnerProduct())
                 self.weights = ctx.asarray([2.0, 5.0])
 
-            def riesz(self, x):
+            def _riesz_core(self, x):
                 return self.weights * x
 
-            def riesz_inverse(self, x):
+            def _riesz_inverse_core(self, x):
                 return x / self.weights
 
         space = MethodRieszSpace(numpy_ctx)

@@ -38,7 +38,7 @@ class _SumSquares(sc.Functional):
     so the base-class behaviours can be exercised directly.
     """
 
-    def value(self, x):
+    def _value_core(self, x):
         return self.ops.sum(x * x)
 
     def tree_flatten(self):
@@ -56,21 +56,21 @@ class _SumSquares(sc.Functional):
 class _ScaledSumSquares(_SumSquares):
     """``F(x, scale=1.0) = scale * sum(x * x)`` — exercises auxiliary value args."""
 
-    def value(self, x, scale=1.0):
+    def _value_core(self, x, scale=1.0):
         return self.ops.sum(x * x) * scale
 
 
 class _SumSquaresGrad(_SumSquares):
     """``_SumSquares`` with a gradient, so ``value_and_grad`` has both halves."""
 
-    def grad(self, x):
+    def _grad_core(self, x):
         return 2.0 * x
 
 
 class _SumSquaresFused(_SumSquaresGrad):
     """Overrides ``value_and_grad`` with a single-pass evaluator."""
 
-    def value_and_grad(self, x):
+    def _value_and_grad_core(self, x):
         return self.ops.sum(x * x), 2.0 * x
 
 
@@ -296,10 +296,10 @@ class TestCheckScalarShape:
 class _NonScalar(sc.Functional):
     """Violates the ``F : X -> K`` contract by returning its input."""
 
-    def value(self, x, *args, **kwargs):
+    def _value_core(self, x, *args, **kwargs):
         return x
 
-    def grad(self, x, *args, **kwargs):
+    def _grad_core(self, x, *args, **kwargs):
         return self.domain.zeros()
 
     def tree_flatten(self):

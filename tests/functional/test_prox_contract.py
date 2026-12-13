@@ -168,7 +168,7 @@ def test_checked_array_steps_and_missing_membership():
             f.prox(X.zeros(), X.ctx.asarray(t))
 
     class ProjectionOnly(sc.NonnegativeOrthant):
-        def contains(self, x):
+        def _contains_core(self, x):
             return None
 
     indicator = sc.IndicatorFunctional(ProjectionOnly(X))
@@ -438,7 +438,7 @@ def test_prox_checks_domain_membership_only_at_public_boundary(monkeypatch, leve
         _fields = ("ambient", "check_level")
         is_convex = True
 
-        def project(self, value):
+        def _project_core(self, value):
             return self.ops.clip(value, -1., 1.)
 
     funcs = [
@@ -471,7 +471,7 @@ def test_composed_prox_keeps_malformed_output_checks():
         _fields = ("ambient", "check_level")
         is_convex = True
 
-        def project(self, x):
+        def _project_core(self, x):
             return x[:1]
 
     X = space(weighted=False)
@@ -569,15 +569,15 @@ def test_compiled_prox_weight_and_step_may_be_views_of_the_input():
 
 
 @pytest.mark.regression("custom-set-member-checks")
-def test_custom_set_checks_legacy_overrides_and_core_results():
-    class LegacyBox(sc.Set):
+def test_custom_set_checks_core_inputs_and_results():
+    class Box(sc.Set):
         _fields = ("ambient", "check_level")
         is_convex = True
 
-        def contains(self, x):
+        def _contains_core(self, x):
             return self.ops.xp.all(self.ops.abs(x) <= 1)
 
-        def project(self, x):
+        def _project_core(self, x):
             return self.ops.clip(x, -1, 1)
 
     class ShortProjection(sc.Set):
@@ -587,7 +587,7 @@ def test_custom_set_checks_legacy_overrides_and_core_results():
             return x[:1]
 
     X = space(weighted=False)
-    C = LegacyBox(X)
+    C = Box(X)
     x = X.ctx.asarray([2., -.5, -3.])
     np.testing.assert_array_equal(C.project(x), [1., -.5, -1.])
     assert not C.contains(x)

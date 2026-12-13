@@ -10,7 +10,6 @@ import optree
 from ._base import TreeLinOp
 from .._algebra import _same_space_for_algebra
 from .._base import LinOp
-from ..._checks import checked_method
 from ...contextual import Context
 from ..._checks import CheckLevel
 from ...space import TreeSpace
@@ -133,24 +132,10 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         x_parts = tuple(p._rapply_core(yi) for p, yi in zip(self.parts, y_parts))
         return self.dom._from_components(x_parts, like=y)
 
-    @checked_method(
-        in_space="domain", out_space="codomain", in_batched=True, out_batched=True
-    )
-    def vapply(self, x: Any) -> Any:
-        """Apply each block over a tree of leading-axis batches."""
-        return self._vapply_core(x)
-
     def _vapply_core(self, x: Any) -> Any:
         x_parts = self.dom._components(x)
         y_parts = tuple(p._vapply_core(xi) for p, xi in zip(self.parts, x_parts))
         return self.cod._from_components(y_parts, like=x, batch_source=self.dom)
-
-    @checked_method(
-        in_space="codomain", out_space="domain", in_batched=True, out_batched=True
-    )
-    def rvapply(self, y: Any) -> Any:
-        """Apply each metric adjoint over a tree of leading-axis batches."""
-        return self._rvapply_core(y)
 
     def _rvapply_core(self, y: Any) -> Any:
         y_parts = self.cod._components(y)

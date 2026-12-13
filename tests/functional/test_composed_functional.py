@@ -28,7 +28,7 @@ from tests._helpers import to_numpy
 class _SumSquares(sc.Functional):
     """Generic (non-specialized) functional: ``F(x) = sum(x * x)``."""
 
-    def value(self, x):
+    def _value_core(self, x):
         return self.ops.sum(x * x)
 
     def tree_flatten(self):

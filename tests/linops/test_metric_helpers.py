@@ -51,10 +51,10 @@ class TestSpaceHasRieszMaps:
         from tests.linalg.test_native_krylov import PairSpace
 
         class WithMaps(PairSpace):
-            def riesz(self, x):
+            def _riesz_core(self, x):
                 return x
 
-            def riesz_inverse(self, x):
+            def _riesz_inverse_core(self, x):
                 return x
 
         assert space_has_riesz_maps(WithMaps(numpy_ctx)) is True

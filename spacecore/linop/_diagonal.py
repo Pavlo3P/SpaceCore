@@ -4,7 +4,7 @@ from enum import Enum, auto
 from math import prod
 from typing import Any, cast
 
-from ._base import LinOp, _output_checked_rvapply
+from ._base import LinOp
 from ._metric import (
     _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
@@ -165,7 +165,6 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         """Dense tensor representation of this diagonal operator."""
         return self.to_dense()
 
-    rvapply = _output_checked_rvapply
 
     def to_matrix(self) -> DenseArray:
         """Return the flattened dense diagonal matrix representation."""

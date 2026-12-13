@@ -49,10 +49,10 @@ class _PairCoordinateSpace(sc.CoordinateSpace):
     def _scale_core(self, a, x):
         return (a * x[0], a * x[1])
 
-    def flatten(self, x):
+    def _flatten_core(self, x):
         return self.ctx.asarray([x[0], x[1]])
 
-    def unflatten(self, v):
+    def _unflatten_core(self, v):
         return (float(v[0]), float(v[1]))
 
     def _convert(self, new_ctx):
@@ -67,10 +67,10 @@ class _InnerPair(_PairCoordinateSpace, sc.InnerProductSpace):
     def _inner_core(self, x, y):
         return x[0] * y[0] + x[1] * y[1]
 
-    def riesz(self, x):
+    def _riesz_core(self, x):
         return x
 
-    def riesz_inverse(self, x):
+    def _riesz_inverse_core(self, x):
         return x
 
     @property

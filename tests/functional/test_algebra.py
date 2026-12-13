@@ -23,10 +23,10 @@ class _SumSquares(sc.Functional):
     so the functional is valid on dense *and* tree domains.
     """
 
-    def value(self, x, *args, **kwargs):
+    def _value_core(self, x, *args, **kwargs):
         return self.ops.sum(self.domain.flatten(x) ** 2)
 
-    def grad(self, x, *args, **kwargs):
+    def _grad_core(self, x, *args, **kwargs):
         return self.domain.scale(2.0, x)
 
     def tree_flatten(self):

@@ -11,7 +11,6 @@ from ..mapping import (
 from ..space import DenseElement, Element
 from ..space.checks import SpaceValidationError
 from .._checks import CheckLevel, minimum_check_level
-from .._checks import checked_method
 from .._batching import _batched_zeros, _leading_shape
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE
 from .._repr import summarize_value
@@ -142,8 +141,15 @@ class ScaledLinOp(ScaledNode, LinOp[Domain, Codomain]):
         return scale(_conjugate_scalar(self.scalar), x)
 
     def _vapply_core(self, xs: Any) -> Any:
+        self._require(_CAP_BATCH, "ScaledLinOp.vapply")
         ys = self.op._vapply_core(xs)
         return self.codomain._scale_batch_core(self.scalar, ys)
+
+    def _rvapply_core(self, ys: Any) -> Any:
+        # Adjoint of s A is conj(s) A*.
+        self._require(_CAP_BATCH, "ScaledLinOp.rvapply")
+        xs = self.op._rvapply_core(ys)
+        return self.domain._scale_batch_core(_conjugate_scalar(self.scalar), xs)
 
     def __init__(self, scalar: Any, op: LinOp[Domain, Codomain], check_level: CheckLevel | None = None) -> None:
         super().__init__(scalar, op, check_level)
@@ -152,19 +158,6 @@ class ScaledLinOp(ScaledNode, LinOp[Domain, Codomain]):
     def op(self) -> LinOp[Domain, Codomain]:
         """The scaled operand."""
         return self.operand
-
-    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
-    def vapply(self, xs: Any) -> Any:
-        """Return ``scalar * op.vapply(xs)``."""
-        self._require(_CAP_BATCH, "ScaledLinOp.vapply")
-        return self._vapply_core(xs)
-
-    def rvapply(self, ys: Any) -> Any:
-        """Return ``conj(scalar) * op.rvapply(ys)``."""
-        self._require(_CAP_BATCH, "ScaledLinOp.rvapply")
-        # Adjoint of s A is conj(s) A*.
-        xs = self.op.rvapply(ys)
-        return self.domain._scale_batch_core(_conjugate_scalar(self.scalar), xs)
 
     def fuse(self, *, materialize: bool = False) -> LinOp:
         r"""Fuse the operand and fold the scalar into a dense matrix (ADR-021).
@@ -234,7 +227,13 @@ class SumLinOp(SumNode, LinOp[Domain, Codomain]):
 
     def _vapply_core(self, xs: Any) -> Any:
         # Row-wise sum of the batched applies.
+        self._require(_CAP_BATCH, "SumLinOp.vapply")
         return reduce(self.codomain._add_batch_core, (part._vapply_core(xs) for part in self.ops_tuple))
+
+    def _rvapply_core(self, ys: Any) -> Any:
+        # Adjoint of a sum is the sum of adjoints.
+        self._require(_CAP_BATCH, "SumLinOp.rvapply")
+        return reduce(self.domain._add_batch_core, (part._rvapply_core(ys) for part in self.ops_tuple))
 
     def __init__(self, ops: Sequence[LinOp[Domain, Codomain]], check_level: CheckLevel | None = None) -> None:
         super().__init__(ops, check_level)
@@ -243,19 +242,6 @@ class SumLinOp(SumNode, LinOp[Domain, Codomain]):
     def ops_tuple(self) -> tuple[LinOp[Domain, Codomain], ...]:
         """The summed operators (alias of ``parts``)."""
         return self.parts
-
-    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
-    def vapply(self, xs: Any) -> Any:
-        """Return ``sum_i ops[i].vapply(xs)``."""
-        self._require(_CAP_BATCH, "SumLinOp.vapply")
-        return self._vapply_core(xs)
-
-    @checked_method(in_space="codomain", out_space="domain", in_batched=True, out_batched=True)
-    def rvapply(self, ys: Any) -> Any:
-        """Return ``sum_i ops[i].rvapply(ys)``."""
-        self._require(_CAP_BATCH, "SumLinOp.rvapply")
-        # Adjoint of a sum is the sum of adjoints.
-        return reduce(self.domain._add_batch_core, (op.rvapply(ys) for op in self.ops_tuple))
 
     def fuse(self, *, materialize: bool = False) -> LinOp:
         r"""Fuse each term and combine the dense terms into one ``DenseLinOp`` (ADR-021).
@@ -338,9 +324,16 @@ class ComposedLinOp(LinOp[Domain, Codomain]):
         return z
 
     def _vapply_core(self, xs: Any) -> Any:
+        self._require(_CAP_BATCH, "ComposedLinOp.vapply")
         for leaf in self._apply_chain:
             xs = leaf._vapply_core(xs)
         return xs
+
+    def _rvapply_core(self, zs: Any) -> Any:
+        self._require(_CAP_BATCH, "ComposedLinOp.rvapply")
+        for leaf in reversed(self._apply_chain):
+            zs = leaf._rvapply_core(zs)
+        return zs
 
     def __init__(
         self,
@@ -360,17 +353,6 @@ class ComposedLinOp(LinOp[Domain, Codomain]):
         # Cached at construction so every apply runs a single check-free loop
         # instead of re-walking the binary ComposedLinOp tree.
         self._apply_chain = _compose_chain(right) + _compose_chain(left)
-
-    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
-    def vapply(self, xs: Any) -> Any:
-        """Return ``left.vapply(right.vapply(xs))``."""
-        self._require(_CAP_BATCH, "ComposedLinOp.vapply")
-        return self._vapply_core(xs)
-
-    def rvapply(self, zs: Any) -> Any:
-        """Return ``right.rvapply(left.rvapply(zs))``."""
-        self._require(_CAP_BATCH, "ComposedLinOp.rvapply")
-        return self.right.rvapply(self.left.rvapply(zs))
 
     def fuse(self, *, materialize: bool = False) -> LinOp:
         r"""Fuse a composition of dense operators into one ``DenseLinOp`` (ADR-021).
@@ -445,17 +427,10 @@ class ZeroLinOp(ZeroNode, LinOp[Domain, Codomain]):
         return self.domain.zeros()
 
     def _vapply_core(self, xs: Any) -> Any:
+        self._require(_CAP_BATCH, "ZeroLinOp.vapply")
         return _batched_zeros(self.codomain, _leading_shape(self.domain, xs))
 
-    @checked_method(in_space="domain", in_batched=True)
-    def vapply(self, xs: Any) -> Any:
-        """Return the batched zero element of the codomain."""
-        self._require(_CAP_BATCH, "ZeroLinOp.vapply")
-        return self._vapply_core(xs)
-
-    @checked_method(in_space="codomain", in_batched=True)
-    def rvapply(self, ys: Any) -> Any:
-        """Return the batched zero element of the domain."""
+    def _rvapply_core(self, ys: Any) -> Any:
         self._require(_CAP_BATCH, "ZeroLinOp.rvapply")
         return _batched_zeros(self.domain, _leading_shape(self.codomain, ys))
 

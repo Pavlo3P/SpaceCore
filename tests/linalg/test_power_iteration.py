@@ -208,13 +208,13 @@ class TestQuadraticForm:
                 self.diagonal = ctx.asarray([2.0, 5.0])
                 self.calls = {"hess_apply": 0, "hess_quad": 0, "hess_residual_norm": 0}
 
-            def value(self, x):
+            def _value_core(self, x):
                 return 0.5 * self.domain.inner(x, self.hess_apply(x))
 
-            def grad(self, x):
+            def _grad_core(self, x):
                 return self.hess_apply(x)
 
-            def hess_apply(self, x):
+            def _hess_apply_core(self, x):
                 self.calls["hess_apply"] += 1
                 return self.diagonal * x
 
@@ -270,13 +270,13 @@ class TestQuadraticForm:
                 self.diagonal = ctx.asarray([2.0, 5.0])
                 self.hess_apply_calls = 0
 
-            def value(self, x):
+            def _value_core(self, x):
                 return 0.5 * self.domain.inner(x, self.hess_apply(x))
 
-            def grad(self, x):
+            def _grad_core(self, x):
                 return self.hess_apply(x)
 
-            def hess_apply(self, x):
+            def _hess_apply_core(self, x):
                 self.hess_apply_calls += 1
                 return self.diagonal * x
 

@@ -8,7 +8,7 @@ class PSDCone(sc.Set):
     _fields = ("ambient", "check_level")
     is_convex = True
 
-    def project(self, x):
+    def _project_core(self, x):
         return self.ambient.psd_proj(x)
 
 

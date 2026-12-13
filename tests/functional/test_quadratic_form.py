@@ -23,7 +23,7 @@ from tests._helpers import to_numpy
 class _BareQuadratic(sc.QuadraticForm):
     """Quadratic form that defines only ``value`` (no grad/hess)."""
 
-    def value(self, x):
+    def _value_core(self, x):
         return 0.5 * self.ops.sum(x * x)
 
     def tree_flatten(self):
@@ -45,13 +45,13 @@ class _DiagQuadratic(sc.QuadraticForm):
         super().__init__(dom, ctx)
         self._diag = self.ctx.asarray(diag)
 
-    def value(self, x):
+    def _value_core(self, x):
         return 0.5 * self.ops.sum(x * (self._diag * x))
 
-    def grad(self, x):
+    def _grad_core(self, x):
         return self._diag * x
 
-    def hess_apply(self, x):
+    def _hess_apply_core(self, x):
         return self._diag * x
 
     def tree_flatten(self):

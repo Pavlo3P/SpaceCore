@@ -43,7 +43,7 @@ class _PublicInnerSpace(sc.DenseCoordinateSpace):
         super().__init__(tuple(w.shape), ctx)
         self.weights = w
 
-    def inner(self, x, y):
+    def _inner_core(self, x, y):
         return self.ops.vdot(x, self.weights * y)
 
     def _convert(self, new_ctx):
@@ -68,7 +68,7 @@ def test_a_public_inner_override_is_the_core_the_solvers_use():
     np.testing.assert_allclose(float(np.asarray(result.eigenvalue)), expected, rtol=1e-6, atol=1e-6)
 
 
-def test_a_public_apply_override_is_what_cg_applies():
+def test_cg_applies_the_user_core():
     ctx = make_ctx()
     X = sc.DenseCoordinateSpace((2,), ctx)
     calls = []
@@ -76,12 +76,12 @@ def test_a_public_apply_override_is_what_cg_applies():
     class _Diagonal(sc.LinOp):
         _fields = ("dom", "cod", "ctx")
 
-        def apply(self, x):  # undecorated public override
+        def _apply_core(self, x):
             calls.append(1)
             return ctx.asarray([2.0, 4.0]) * x
 
-        def rapply(self, y):
-            return self.apply(y)
+        def _rapply_core(self, y):
+            return self._apply_core(y)
 
         def is_hermitian(self):
             return True
