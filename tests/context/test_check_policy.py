@@ -183,20 +183,20 @@ def test_linalg_keeps_square_invariant_and_adds_strict_cg_probe():
     codomain = sc.DenseCoordinateSpace((3,), ctx, check_level="none")
     rectangular = sc.ZeroLinOp(domain, codomain, ctx, check_level="none")
     with pytest.raises(ValueError, match="square LinOp"):
-        sc.cg(rectangular, ctx.asarray([1.0, 1.0, 1.0]), maxiter=0)
+        sc.cg(rectangular, codomain.element(ctx.asarray([1.0, 1.0, 1.0])), maxiter=0)
 
     standard_space = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
     standard_negative = sc.DiagonalLinOp(
         ctx.asarray([-1.0, -1.0]), standard_space, ctx, check_level="standard"
     )
-    sc.cg(standard_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+    sc.cg(standard_negative, standard_space.element(ctx.asarray([1.0, 1.0])), maxiter=0)
 
     strict_space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
     strict_negative = sc.DiagonalLinOp(
         ctx.asarray([-1.0, -1.0]), strict_space, ctx, check_level="strict"
     )
     with pytest.raises(ValueError, match="positive curvature"):
-        sc.cg(strict_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+        sc.cg(strict_negative, strict_space.element(ctx.asarray([1.0, 1.0])), maxiter=0)
 
 @pytest.mark.covers("get_traced_check_level", "set_traced_check_level")
 def test_validation_cap_restores_the_previous_policy():

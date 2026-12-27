@@ -70,7 +70,7 @@ class RealField(InnerProductSpace):
         super().__init__(ctx, check_level=check_level)
         self._ctx = Context(self.ops, self.ops.real_dtype(self.dtype))
 
-    def zeros(self):
+    def _zeros_core(self):
         """Return scalar zero in the field's context."""
         return self.ctx.asarray(0.)
 

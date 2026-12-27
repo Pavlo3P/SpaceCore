@@ -276,7 +276,7 @@ class _CoordinateOnlySpace(sc.CoordinateSpace):
     def _local_checks(self) -> tuple[Any, ...]:
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
 
-    def zeros(self) -> Any:
+    def _zeros_core(self) -> Any:
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
     def _add_core(self, x: Any, y: Any) -> Any:

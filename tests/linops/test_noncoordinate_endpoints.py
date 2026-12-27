@@ -22,7 +22,7 @@ from spacecore.space._capabilities import (
 class ArraySpace(VectorSpace):
     """Array-backed vectors with no public coordinate or geometry surface."""
 
-    def zeros(self):
+    def _zeros_core(self):
         return self.ctx.asarray([0., 0.])
 
     def _add_core(self, x, y):

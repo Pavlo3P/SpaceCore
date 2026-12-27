@@ -52,7 +52,7 @@ class PairSpace(sc.InnerProductSpace):
     def _convert(self, ctx):
         return PairSpace(ctx)
 
-    def zeros(self):
+    def _zeros_core(self):
         return Pair(self.ops.zeros((), dtype=self.dtype), self.ops.zeros((2,), dtype=self.dtype))
 
     def _add_core(self, x, y):

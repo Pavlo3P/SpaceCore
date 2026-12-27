@@ -47,8 +47,8 @@ def test_solver_self_adjointness_probe_follows_check_level(ctx):
     X = sc.DenseCoordinateSpace((2,), ctx)
     upper = ctx.asarray([[2.0, 1.0], [0.0, 3.0]])
     with pytest.raises(ValueError, match="Hermitian"):
-        sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="standard"), ctx.asarray([1.0, 1.0]))
-    sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="none"), ctx.asarray([1.0, 1.0]), maxiter=2)
+        sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="standard"), X.element(ctx.asarray([1.0, 1.0])))
+    sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="none"), X.element(ctx.asarray([1.0, 1.0])), maxiter=2)
 
 
 def test_structural_self_adjointness(ctx):

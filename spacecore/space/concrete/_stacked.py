@@ -162,7 +162,7 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
         """Return membership checks local to stacked dense coordinate spaces."""
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck(), _StackedMembership("copies")
 
-    def zeros(self) -> DenseArray:
+    def _zeros_core(self) -> DenseArray:
         """Return the stacked zero element."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
@@ -394,7 +394,7 @@ class _ElementStack(VectorSpace):
         for i in range(self.count):
             self.base.check_member(_copy(x, i))
 
-    def zeros(self) -> Any:
+    def _zeros_core(self) -> Any:
         from ..._batching import _broadcast_space_element
 
         return _broadcast_space_element(self.base, self.base.zeros(), self.count)

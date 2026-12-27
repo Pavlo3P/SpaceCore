@@ -35,7 +35,10 @@ def require_strict_cg_preconditions(A: LinOp) -> None:
         raise ValueError("cg strict checks require A to be Hermitian/self-adjoint.")
 
     x = default_initial_vector(A)
-    curvature = A.domain.real_inner(x, A.apply(x))
+    # Keep the probe on payloads, including the strict check on the operator's output.
+    y = A._apply_core(x)
+    A.codomain._check_member(y)
+    curvature = A.domain._real_inner_core(x, y)
     try:
         positive = bool(curvature > 0)
     except Exception as exc:
@@ -93,15 +96,27 @@ def check_tol(ops: Any, **tols: Any) -> None:
             raise ValueError(f"{name} must be finite and nonnegative, got {tol!r}.")
 
 
+def unwrap_input(space: Any, x: Any) -> Any:
+    """Check ownership and finiteness once, then return the solver payload."""
+    payload = space._unwrap(x)
+    _check_finite(space, payload)
+    return payload
+
+
 def check_input(space: Any, x: Any) -> None:
-    """Check a solver input: membership, then finite coordinates at ``standard`` (eager only).
+    """Check membership and finiteness of a raw solver input."""
+    space.check_member(x)
+    _check_finite(space, x)
+
+
+def _check_finite(space: Any, x: Any) -> None:
+    """Check finite coordinates at ``standard`` (eager only).
 
     The finiteness check is one reduction per solve. Under tracing, and on spaces without
     coordinates, finite data is the caller's responsibility.
     """
     from ..space.base._coordinate import CoordinateSpace
 
-    space.check_member(x)
     if (isinstance(space, CoordinateSpace) and space._checks_at_least("standard")
             and not space.ops._concrete_bool(space.ops.isfinite(space._flatten_core(x)).all(), True)):
         raise ValueError("Solver input contains NaN or infinite entries.")
@@ -195,7 +210,7 @@ def default_initial_vector(A: LinOp) -> Any:
         # Laplacian and difference operator, where power iteration then returned 0.
         size = prod(map(int, A.domain.shape))
         generic = 1.0 + 0.5 * np.cos(0.6180339887498949 * np.arange(size))
-        return normalize(A.domain, A.domain.unflatten(A.ops.asarray(generic, dtype=A.dtype)))[0]
+        return normalize(A.domain, A.domain._unflatten_core(A.ops.asarray(generic, dtype=A.dtype)))[0]
     v = probe_element(A.domain, A.ops, A.dtype)
     if v is None:
         raise CapabilityError(

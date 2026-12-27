@@ -3,8 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from ..linop import LinOp
+from ..space import Element
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval, check_maxiter
-from ._utils import check_input, check_tol
+from ._utils import check_tol, unwrap_input
 from ._utils import LinalgResult
 from ._utils import require_hermitian_square
 from ._utils import is_converged
@@ -18,9 +19,9 @@ from ._utils import (
 
 def cg(
     A: LinOp,
-    b: Any,
+    b: Element,
     *,
-    x0: Any | None = None,
+    x0: Element | None = None,
     tol: float = 1e-6,
     atol: float = 0.0,
     maxiter: int | None = None,
@@ -43,10 +44,10 @@ def cg(
     A : LinOp
         Hermitian positive-definite operator. Standard checks reject an operator
         known to be non-Hermitian. Strict checks also probe one direction.
-    b : array-like
-        Right-hand side in ``A.codomain``.
-    x0 : array-like or None, optional
-        Initial guess; zero by default.
+    b : Element
+        Right-hand side owned by ``A.codomain``.
+    x0 : Element or None, optional
+        Initial guess in ``A.domain``, zero by default.
     tol : float, optional
         Converged when the residual norm is below ``atol + tol * norm(b)``.
     atol : float, optional
@@ -63,7 +64,8 @@ def cg(
     Returns
     -------
     LinalgResult
-        ``(x, converged, num_iters, residual_norm)``.
+        ``x`` belongs to ``A.domain``. The convergence flag, iteration count and
+        residual norm remain scalars.
 
     Raises
     ------
@@ -93,11 +95,11 @@ def cg(
     >>> X = sc.DenseCoordinateSpace((3,), ctx)
     >>> M = ctx.asarray([[4.0, 1.0, 0.0], [1.0, 3.0, 1.0], [0.0, 1.0, 2.0]])
     >>> A = sc.DenseLinOp(M, X, X, ctx)
-    >>> b = ctx.asarray([1.0, 2.0, 3.0])
+    >>> b = X.element(ctx.asarray([1.0, 2.0, 3.0]))
     >>> result = sc.cg(A, b, tol=1e-10)
     >>> bool(result.converged)
     True
-    >>> np.allclose(A.apply(result.x), b)
+    >>> np.allclose(M @ result.x.array, b.array)
     True
     """
     # Validate once, up front: square, not provably non-Hermitian, valid b and parameters.
@@ -115,7 +117,7 @@ def cg(
         "self-adjoint."
     )
     require_strict_cg_preconditions(A)
-    check_input(A.codomain, b)
+    b = unwrap_input(A.codomain, b)
     check_tol(A.ops, tol=tol, atol=atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
@@ -138,8 +140,8 @@ def cg(
         precond = preconditioner._apply_core
 
     # Initial residual r = b - A x; the first search direction is z = K r.
-    x = A.domain.zeros() if x0 is None else x0
-    check_input(A.domain, x)
+    zero = dom._zeros_core()
+    x = zero if x0 is None else unwrap_input(dom, x0)
     r = cod._add_core(b, cod._scale_core(-1.0, apply(x)))
     # Solve A d = r0 / s for a correction, x = x0 + s d, with s the largest coordinate of r0
     # (at least the smallest normal number): squared norms of representable residuals neither
@@ -158,7 +160,7 @@ def cg(
         r = cod._scale_core(1.0 / s, r)
     else:
         tol_norm_b = threshold(cod._norm_core(b), tol, 0.0)
-    x = dom.zeros()
+    x = zero
     p = precond(r)
     rs = dom._real_inner_core(r, p)
     residual_norm = dom._norm_core(r)
@@ -210,4 +212,5 @@ def cg(
         (x, r, p, rs, residual_norm, 0, A.ops.asarray(True)),
     )
     converged = is_converged(residual_norm, threshold_value)
-    return LinalgResult(dom._axpy_core(s, x, x_start), converged, num_iters, s * residual_norm)
+    solution = dom._wrap(dom._axpy_core(s, x, x_start))
+    return LinalgResult(solution, converged, num_iters, s * residual_norm)

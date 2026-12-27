@@ -40,7 +40,7 @@ class _PairCoordinateSpace(sc.CoordinateSpace):
     def __init__(self, ctx=None):
         super().__init__((2,), ctx)
 
-    def zeros(self):
+    def _zeros_core(self):
         return (0.0, 0.0)
 
     def _add_core(self, x, y):

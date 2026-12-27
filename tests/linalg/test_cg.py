@@ -50,15 +50,16 @@ class TestSPDSolves:
         A = sc.DenseLinOp(ctx.asarray([[4.0, 1.0], [1.0, 3.0]]), space, space, ctx)
         b = ctx.asarray([1.0, 2.0])
 
-        result = sc.cg(A, b, tol=1e-7, maxiter=10)
+        result = sc.cg(A, space.element(b), tol=1e-7, maxiter=10)
 
+        assert result.x.space == A.domain
         np.testing.assert_allclose(
-            to_numpy(result.x),
+            to_numpy(result.x.array),
             np.linalg.solve([[4.0, 1.0], [1.0, 3.0]], [1.0, 2.0]),
             rtol=1e-5,
             atol=1e-5,
         )
-        np.testing.assert_allclose(to_numpy(A.apply(result.x)), to_numpy(b), rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(to_numpy(A.A @ result.x.array), to_numpy(b), rtol=1e-5, atol=1e-5)
         assert bool(to_numpy(result.converged))
 
     def test_solves_complex_hermitian_positive_definite(self):
@@ -68,9 +69,9 @@ class TestSPDSolves:
         A = sc.DenseLinOp(ctx.asarray(matrix), space, space, ctx)
         b = ctx.asarray([1.0 + 2.0j, 3.0 - 1.0j])
 
-        result = sc.cg(A, b, tol=1e-10, maxiter=10)
+        result = sc.cg(A, space.element(b), tol=1e-10, maxiter=10)
 
-        np.testing.assert_allclose(to_numpy(result.x), np.linalg.solve(matrix, to_numpy(b)), rtol=1e-8)
+        np.testing.assert_allclose(to_numpy(result.x.array), np.linalg.solve(matrix, to_numpy(b)), rtol=1e-8)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.parametrize("operator_kind", ["dense", "diagonal", "matrix-free"])
@@ -90,11 +91,11 @@ class TestSPDSolves:
             operator = sc.DenseLinOp(ctx.asarray(matrix), space, space, ctx)
         b = ctx.asarray([1.0, -2.0, 3.0])
 
-        result = sc.cg(operator, b, tol=1e-12, maxiter=8, check_every=1)
+        result = sc.cg(operator, space.element(b), tol=1e-12, maxiter=8, check_every=1)
         expected = np.linalg.solve(matrix, to_numpy(b))
 
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-10, atol=1e-10)
-        np.testing.assert_allclose(to_numpy(operator.apply(result.x) - b), 0.0, atol=1e-10)
+        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(to_numpy(matrix @ result.x.array - b), 0.0, atol=1e-10)
         assert bool(to_numpy(result.converged))
         assert 0 < int(to_numpy(result.num_iters)) <= 3
 
@@ -107,7 +108,7 @@ class TestDiagnostics:
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
         operator = sc.DiagonalLinOp(ctx.asarray([2.0, 5.0]), space, ctx)
-        b = ctx.asarray([1.0, 1.0])
+        b = space.element(ctx.asarray([1.0, 1.0]))
 
         stopped = sc.cg(operator, b, tol=0.0, atol=0.0, maxiter=0)
         converged = sc.cg(operator, b, tol=1e-12, maxiter=2, check_every=1)
@@ -128,10 +129,10 @@ class TestDiagnostics:
         A = sc.DenseLinOp(ctx.asarray(matrix), space, space, ctx)
         b = ctx.asarray([1.0, -2.0, 0.5, 3.0])
 
-        result = sc.cg(A, b, tol=1e-13, maxiter=20, check_every=1)
+        result = sc.cg(A, space.element(b), tol=1e-13, maxiter=20, check_every=1)
 
         assert bool(to_numpy(result.converged))
-        assert float(to_numpy(space.norm(A.apply(result.x) - b))) < 1e-10
+        assert np.linalg.norm(A.A @ result.x.array - b) < 1e-10
 
     def test_regression_removes_sqrt_epsilon_residual_floor(self):
         ctx = make_ctx(dtype=np.float64)
@@ -139,10 +140,10 @@ class TestDiagnostics:
         A = sc.DiagonalLinOp(ctx.asarray([1.0, 1.0e4]), space, ctx)
         b = ctx.asarray([1.0, 1.0e-12])
 
-        result = sc.cg(A, b, tol=1e-13, maxiter=4, check_every=1)
+        result = sc.cg(A, space.element(b), tol=1e-13, maxiter=4, check_every=1)
 
         assert bool(to_numpy(result.converged))
-        assert float(to_numpy(space.norm(A.apply(result.x) - b))) < 1e-10
+        assert np.linalg.norm(A.A @ result.x.array - b) < 1e-10
 
     @pytest.mark.parametrize("operator_scale,rhs_scale,preconditioner_scale", [
         (1., 1e-20, 1.), (1e-20, 1., 1.), (1., 1., 1e-20),
@@ -154,10 +155,10 @@ class TestDiagnostics:
         X = sc.DenseCoordinateSpace((1,), ctx)
         identity = sc.IdentityLinOp(X)
         b = ctx.asarray([rhs_scale])
-        result = sc.cg(operator_scale * identity, b,
+        result = sc.cg(operator_scale * identity, X.element(b),
                        preconditioner=preconditioner_scale * identity, maxiter=2)
         assert bool(result.converged)
-        np.testing.assert_allclose(result.x, b / operator_scale, atol=0.)
+        np.testing.assert_allclose(result.x.array, b / operator_scale, atol=0.)
 
     def test_final_iteration_refreshes_residual_with_sparse_checks(self):
         ctx = make_ctx(dtype=np.float64)
@@ -165,9 +166,9 @@ class TestDiagnostics:
         A = sc.DenseLinOp(ctx.asarray([[4.0, 1.0], [1.0, 3.0]]), space, space, ctx)
         b = ctx.asarray([1.0, 2.0])
 
-        result = sc.cg(A, b, tol=1e-12, maxiter=2, check_every=10)
+        result = sc.cg(A, space.element(b), tol=1e-12, maxiter=2, check_every=10)
 
-        actual_residual = space.norm(A.apply(result.x) - b)
+        actual_residual = np.linalg.norm(A.A @ result.x.array - b)
         assert bool(to_numpy(result.converged))
         np.testing.assert_allclose(to_numpy(result.residual_norm), to_numpy(actual_residual), atol=1e-14)
 
@@ -182,15 +183,15 @@ class TestInitialGuess:
         A = sc.DenseLinOp(ctx.asarray([[4.0, 1.0], [1.0, 3.0]]), space, space, ctx)
         b = ctx.asarray([1.0, 2.0])
         # No x0 supplied -> defaults to zeros and still converges.
-        result = sc.cg(A, b, tol=1e-12, maxiter=10, check_every=1)
+        result = sc.cg(A, space.element(b), tol=1e-12, maxiter=10, check_every=1)
         assert bool(to_numpy(result.converged))
 
     def test_exact_x0_converges_immediately(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DiagonalLinOp(ctx.asarray([2.0, 5.0]), space, ctx)
-        b = ctx.asarray([2.0, 5.0])
-        x_star = ctx.asarray([1.0, 1.0])
+        b = space.element(ctx.asarray([2.0, 5.0]))
+        x_star = space.element(ctx.asarray([1.0, 1.0]))
 
         result = sc.cg(A, b, x0=x_star, tol=1e-12, maxiter=5, check_every=1)
 
@@ -207,13 +208,13 @@ class TestWeightedGeometry:
         space = _weighted_space(ctx)
         A = sc.DenseLinOp(_metric_spd_matrix(ctx), space, space, ctx)
         x_true = ctx.asarray([1.0, -2.0, 0.5])
-        b = A.apply(x_true)
+        b = A.A @ x_true
 
-        result = sc.cg(A, b, tol=1e-12, maxiter=8, check_every=2)
-        residual = space.add(A.apply(result.x), space.scale(-1.0, b))
+        result = sc.cg(A, space.element(b), tol=1e-12, maxiter=8, check_every=2)
+        residual = A.A @ result.x.array - b
 
-        np.testing.assert_allclose(to_numpy(result.x), to_numpy(x_true), rtol=1e-9, atol=1e-9)
-        np.testing.assert_allclose(to_numpy(result.residual_norm), to_numpy(space.norm(residual)), atol=1e-12)
+        np.testing.assert_allclose(to_numpy(result.x.array), to_numpy(x_true), rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(to_numpy(result.residual_norm), space._norm_core(residual), atol=1e-12)
         assert bool(result.converged)
 
 
@@ -221,20 +222,36 @@ class TestWeightedGeometry:
 # Rejections
 # ===========================================================================
 class TestRejections:
+    @pytest.mark.parametrize("argument", ["b", "x0"])
+    def test_requires_an_element_of_the_right_space(self, argument):
+        ctx = make_ctx(check_level="standard")
+        space = sc.DenseCoordinateSpace((3,), ctx)
+        A = sc.IdentityLinOp(space)
+        data = ctx.asarray([1.0, 2.0, 3.0])
+        inputs = {"b": space.element(data)}
+        # A foreign metric can have the same shape and dtype.
+        for invalid in (data, _weighted_space(ctx).element(data)):
+            inputs[argument] = invalid
+            with pytest.raises(sc.SpaceValidationError):
+                sc.cg(A, **inputs)
+        inputs[argument] = space.element(data * np.nan)
+        with pytest.raises(ValueError, match="NaN or infinite"):
+            sc.cg(A, **inputs)
+
     def test_rejects_rectangular_operator(self):
         ctx = make_ctx()
         domain = sc.DenseCoordinateSpace((2,), ctx)
         codomain = sc.DenseCoordinateSpace((3,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), domain, codomain, ctx)
         with pytest.raises(ValueError, match="square LinOp"):
-            sc.cg(A, ctx.asarray([1.0, 2.0, 3.0]))
+            sc.cg(A, codomain.element(ctx.asarray([1.0, 2.0, 3.0])))
 
     def test_strict_checks_reject_non_hermitian(self):
         ctx = make_ctx(check_level="strict")
         space = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[1.0, 2.0], [0.0, 3.0]]), space, space, ctx)
         with pytest.raises(ValueError, match="Hermitian"):
-            sc.cg(A, ctx.asarray([1.0, 2.0]))
+            sc.cg(A, space.element(ctx.asarray([1.0, 2.0])))
 
     def test_rejects_provably_non_hermitian_on_weighted_space(self):
         """A symmetric matrix on a weighted space is provably non-self-adjoint.
@@ -252,7 +269,7 @@ class TestRejections:
         A = sc.DenseLinOp(symmetric, space, space, ctx)
         assert A.is_hermitian() is False
         with pytest.raises(ValueError, match="Hermitian"):
-            sc.cg(A, ctx.asarray([1.0, 2.0, 3.0]))
+            sc.cg(A, space.element(ctx.asarray([1.0, 2.0, 3.0])))
 
     def test_normal_operator_on_weighted_space_runs_and_converges(self):
         """B = A.H @ A + lam * Identity is provably Hermitian and cg solves it."""
@@ -263,10 +280,10 @@ class TestRejections:
         B = A.H @ A + 0.5 * sc.IdentityLinOp(space, ctx)
         assert B.is_hermitian() is True
         b = ctx.asarray([1.0, 2.0, 3.0])
-        result = sc.cg(B, b, tol=1e-12, maxiter=50)
+        result = sc.cg(B, space.element(b), tol=1e-12, maxiter=50)
         assert bool(result.converged)
-        residual = space.add(B.apply(result.x), space.scale(-1.0, b))
-        np.testing.assert_allclose(to_numpy(space.norm(residual)), 0.0, atol=1e-8)
+        residual = B._apply_core(result.x.array) - b
+        np.testing.assert_allclose(space._norm_core(residual), 0.0, atol=1e-8)
 
     def test_accepts_matrix_free_with_unknown_hermiticity(self):
         """A matrix-free operator has is_hermitian() == None and is not rejected."""
@@ -276,7 +293,7 @@ class TestRejections:
         A = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda y: matrix.T @ y, space, space, ctx)
         assert A.is_hermitian() is None
         b = ctx.asarray([1.0, 2.0, 3.0])
-        result = sc.cg(A, b, tol=1e-12, maxiter=50)
+        result = sc.cg(A, space.element(b), tol=1e-12, maxiter=50)
         assert bool(result.converged)
 
 
@@ -292,9 +309,10 @@ def test_cg_jit_compiles_with_operator_argument():
     op = sc.DenseLinOp(ctx.asarray([[4.0, 1.0], [1.0, 3.0]]), space, space, ctx)
 
     solve = jax.jit(lambda A, b: sc.cg(A, b, maxiter=10).x)
-    x = solve(op, ctx.asarray([1.0, 2.0]))
+    x = solve(op, space.element(ctx.asarray([1.0, 2.0])))
+    assert x.space == space
 
-    np.testing.assert_allclose(to_numpy(x), [0.09090909, 0.63636364], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(to_numpy(x.array), [0.09090909, 0.63636364], rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -304,9 +322,9 @@ def test_cg_solves_identity_at_extreme_scale(scale):
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx)
     b = ctx.asarray([scale, -0.5 * scale])
-    r = sc.cg(sc.IdentityLinOp(X), b, maxiter=2)
+    r = sc.cg(sc.IdentityLinOp(X), X.element(b), maxiter=2)
     assert bool(r.converged)
-    np.testing.assert_allclose(r.x, b, rtol=1e-12)
+    np.testing.assert_allclose(r.x.array, b, rtol=1e-12)
     assert r.residual_norm <= 1e-6 * np.linalg.norm(np.asarray(b) / scale) * scale
 
 
@@ -315,7 +333,7 @@ def test_cg_absolute_tolerance_is_in_original_units():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((1,), ctx)
     A = sc.DenseLinOp(ctx.asarray([[2.0]]), X, X, ctx)
-    r = sc.cg(A, ctx.asarray([1e3]), tol=0.0, atol=1e-9, maxiter=0)
+    r = sc.cg(A, X.element(ctx.asarray([1e3])), tol=0.0, atol=1e-9, maxiter=0)
     assert not bool(r.converged)
     np.testing.assert_allclose(r.residual_norm, 1e3)
 
@@ -324,9 +342,10 @@ def test_cg_absolute_tolerance_is_in_original_units():
 def test_cg_subnormal_right_hand_side_stays_finite():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((1,), ctx)
-    r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([1e-320]), x0=ctx.asarray([0.0]), maxiter=2)
-    assert bool(r.converged) and np.isfinite(r.x).all()
-    np.testing.assert_allclose(r.x, [1e-320], rtol=1e-3)  # subnormal: few significant bits
+    b = X.element(ctx.asarray([1e-320]))
+    r = sc.cg(sc.IdentityLinOp(X), b, x0=X.element(ctx.asarray([0.0])), maxiter=2)
+    assert bool(r.converged) and np.isfinite(r.x.array).all()
+    np.testing.assert_allclose(r.x.array, [1e-320], rtol=1e-3)  # subnormal: few significant bits
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -334,11 +353,12 @@ def test_cg_scale_accounts_for_the_initial_residual():
     """b = 0 with a tiny nonzero x0: the initial residual is not zero, so x0 is not a solution."""
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((1,), ctx)
-    r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([0.0]), x0=ctx.asarray([1e-200]), maxiter=0)
+    b, x0 = X.element(ctx.asarray([0.0])), X.element(ctx.asarray([1e-200]))
+    r = sc.cg(sc.IdentityLinOp(X), b, x0=x0, maxiter=0)
     assert not bool(r.converged)
     np.testing.assert_allclose(r.residual_norm, 1e-200)
-    r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([0.0]), x0=ctx.asarray([1e-200]), maxiter=2)
-    assert bool(r.converged) and r.x[0] == 0.0
+    r = sc.cg(sc.IdentityLinOp(X), b, x0=x0, maxiter=2)
+    assert bool(r.converged) and r.x.array[0] == 0.0
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -347,8 +367,8 @@ def test_exact_warm_start_with_subnormal_rhs_is_returned_unchanged():
     X = sc.DenseCoordinateSpace((1,), ctx)
     A = sc.DiagonalLinOp(ctx.asarray([1e-310]), X)
     x0 = ctx.asarray([10.])
-    result = sc.cg(A, A.apply(x0), x0=x0, maxiter=0, tol=0., atol=0.)
-    np.testing.assert_array_equal(result.x, x0)
+    result = sc.cg(A, X.element(A.A @ x0), x0=X.element(x0), maxiter=0, tol=0., atol=0.)
+    np.testing.assert_array_equal(result.x.array, x0)
     assert bool(result.converged) and result.residual_norm == 0
 
 
@@ -357,8 +377,8 @@ def test_small_warm_start_residual_is_measured_independently_of_rhs():
     ctx = make_ctx("numpy", np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx)
     x0, b = ctx.asarray([1., 0.]), ctx.asarray([1., 1e-200])
-    result = sc.cg(sc.IdentityLinOp(X), b, x0=x0, maxiter=0, tol=0., atol=0.)
-    np.testing.assert_array_equal(result.x, x0)
+    result = sc.cg(sc.IdentityLinOp(X), X.element(b), x0=X.element(x0), maxiter=0, tol=0., atol=0.)
+    np.testing.assert_array_equal(result.x.array, x0)
     assert not bool(result.converged)
     np.testing.assert_allclose(result.residual_norm / 1e-200, 1.)
 
@@ -369,8 +389,8 @@ def test_relative_stopping_does_not_restore_unrepresentable_rhs_norm():
     X = sc.DenseCoordinateSpace((4,), ctx)
     b = ctx.asarray(np.full(4, np.ldexp(1., 1023)))
     with np.errstate(over="ignore"):
-        result = sc.cg(sc.IdentityLinOp(X), b, maxiter=2, check_every=1, tol=1e-8)
-    np.testing.assert_array_equal(result.x, b)
+        result = sc.cg(sc.IdentityLinOp(X), X.element(b), maxiter=2, check_every=1, tol=1e-8)
+    np.testing.assert_array_equal(result.x.array, b)
     assert bool(result.converged) and result.num_iters == 1
 
 
@@ -381,7 +401,9 @@ def test_zero_tolerance_with_overflowing_scale_ratio_is_not_nan(offset, expected
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
     with np.errstate(all="ignore"):
-        r = sc.cg(sc.IdentityLinOp(X), ctx.asarray([1e200, offset]), x0=ctx.asarray([1e200, 0.0]),
+        b = X.element(ctx.asarray([1e200, offset]))
+        x0 = X.element(ctx.asarray([1e200, 0.0]))
+        r = sc.cg(sc.IdentityLinOp(X), b, x0=x0,
                   tol=0.0, atol=0.0, maxiter=2, check_every=1)
     assert bool(r.converged) and int(r.num_iters) == expected_iters
-    assert r.x[1] == offset and float(r.residual_norm) == 0.0
+    assert r.x.array[1] == offset and float(r.residual_norm) == 0.0

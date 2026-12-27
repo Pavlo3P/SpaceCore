@@ -75,7 +75,7 @@ class DenseCoordinateSpace(CoordinateSpace, InnerProductSpace):
         """Return membership checks local to dense coordinate spaces."""
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
 
-    def zeros(self) -> DenseArray:
+    def _zeros_core(self) -> DenseArray:
         """Return the zero vector in this space."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
 

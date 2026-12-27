@@ -44,7 +44,7 @@ class _OtherState(NamedTuple):
 class _CoordinateOnlySpace(sc.CoordinateSpace):
     """Minimal coordinate space without inner-product capability."""
 
-    def zeros(self):
+    def _zeros_core(self):
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
     def _add_core(self, x, y):

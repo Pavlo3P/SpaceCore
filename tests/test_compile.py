@@ -42,7 +42,7 @@ CASES = {
     "lazy functional algebra, value and gradient": lambda H, A, F: lambda a: ((F + 2.0 * F)(a), F.grad(a)),
     "operator applied to an element": lambda H, A, F: lambda a: (A @ sc.DenseElement(H, a)).array,
     "cg solve with rescaled right-hand side": lambda H, A, F: lambda a: sc.cg(
-        2.0 * sc.IdentityLinOp(H), a, maxiter=3).x,
+        2.0 * sc.IdentityLinOp(H), H.element(a), maxiter=3).x.array,
     "exponential action with time-scaled Lanczos": lambda H, A, F: lambda a: sc.expm_multiply(
         2.0 * sc.IdentityLinOp(H), a, t=0.25, max_iter=3).x,
 }

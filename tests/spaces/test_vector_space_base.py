@@ -19,7 +19,7 @@ import spacecore as sc
 class _PairVectorSpace(sc.VectorSpace):
     """Non-coordinate concrete subclass: elements are Python ``(a, b)`` tuples."""
 
-    def zeros(self):
+    def _zeros_core(self):
         return (0.0, 0.0)
 
     def _add_core(self, x, y):

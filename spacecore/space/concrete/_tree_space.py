@@ -473,7 +473,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         """Return the additive identity."""
         return self.zeros()
 
-    def zeros(self) -> Any:
+    def _zeros_core(self) -> Any:
         """Return the leafwise additive identity."""
         return self._from_components(tuple(space.zeros() for space in self.leaf_spaces))
 

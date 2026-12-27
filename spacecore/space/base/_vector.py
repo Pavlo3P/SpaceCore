@@ -22,9 +22,13 @@ class VectorSpace(Space):
         Validation level; the ambient default when omitted.
     """
 
-    @abstractmethod
     def zeros(self) -> Any:
         """Return the additive identity."""
+        return self._zeros_core()
+
+    @abstractmethod
+    def _zeros_core(self) -> Any:
+        """Return the additive identity as the cores take it."""
 
     @abstractmethod
     def _add_core(self, x: Any, y: Any) -> Any:
