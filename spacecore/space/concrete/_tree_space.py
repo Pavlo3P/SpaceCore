@@ -17,8 +17,9 @@ from ...types import DenseArray
 from ..base import (
     CoordinateSpace,
     Space,
+    SpaceTree,
 )
-from ..checks import SpaceCheck, _run_checks
+from ..checks import SpaceCheck, SpaceValidationError, _run_checks
 
 from .._capabilities import (
     CapabilitySet, registry_key,
@@ -426,9 +427,22 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             raise ValueError(f"TreeSpace expected {self.arity} leaves, got {len(leaves_tuple)}.")
         return self._layout.unflatten(leaves_tuple)
 
-    def element(self, value: Any) -> TreeElement:
-        """Bind a matching Python tree value to this space."""
+    def _space_tree(self) -> SpaceTree:
+        # Already flattened at construction: no optree call, so this also runs inside a trace.
+        return SpaceTree(self.leaf_spaces, self._layout.spec)
+
+    def _element(self, value: Any) -> TreeElement:
+        """Bind a matching Python tree value to this space, checking each leaf."""
+        self.check_member(value)
         return TreeElement(self, self.flatten_tree(value))
+
+    def _wrap(self, payload: Any) -> TreeElement:
+        return TreeElement._make(self, self.flatten_tree(payload))
+
+    def _unwrap(self, x: Any) -> Any:
+        if self.check_level != "none" and not (isinstance(x, TreeElement) and x.space == self):
+            raise SpaceValidationError(f"Expected an element of {self!r}, got {x!r}.")
+        return x.value
 
     def _components(self, x: TreeElement) -> tuple[Any, ...]:
         return self.flatten_tree(x)

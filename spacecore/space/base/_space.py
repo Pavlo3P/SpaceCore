@@ -8,6 +8,8 @@ from ...contextual import ContextBound
 from ..._repr import field_symbol
 from ...contextual import Context
 from ..checks import SpaceCheck, SpaceValidationError, _run_checks
+from ._element import DenseElement, Element
+from ._tree import SpaceTree
 
 
 class Space(ContextBound):
@@ -42,6 +44,31 @@ class Space(ContextBound):
         # is safe.
         self._cached_member_checks: tuple[SpaceCheck, ...] | None = None
         self._cached_checks_by_level: dict[CheckLevel, tuple[SpaceCheck, ...]] = {}
+        self._tree = self._space_tree()
+
+    def _space_tree(self) -> SpaceTree:
+        """Return this space's structure: one leaf, itself, unless it is a product."""
+        return SpaceTree(self)
+
+    def element(self, data: Any) -> Element:
+        """Return ``data`` as an element of this space, checked at this space's level."""
+        return self._element(data)
+
+    def _element(self, data: Any) -> Element:
+        """Build a checked element from ``data``; a family with several representations picks one here."""
+        return DenseElement(self, data)
+
+    def _wrap(self, payload: Any) -> Element:
+        """Return a core's result as an element, without checks."""
+        return DenseElement._make(self, payload)
+
+    def _unwrap(self, x: Element) -> Any:
+        """Return what the cores take for ``x``; with checks on, ``x`` must be an element of this space."""
+        if self.check_level != "none" and not (
+            isinstance(x, Element) and (x.space is self or x.space == self)
+        ):
+            raise SpaceValidationError(f"Expected an element of {self!r}, got {x!r}.")
+        return x.densify()
 
     #: Scalar field this space is closed under, when that is *narrower* than the
     #: field implied by the dtype. ``None`` (the default) means "same as

@@ -131,6 +131,12 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     # Frobenius geometry is fixed, so the factored formulas are exact; d may be indefinite and
     # U non-orthogonal. Other operations take dense members (call ``densify()``).
 
+    def _element(self, data: Any) -> Any:
+        from .._element import LowRankElement  # lazy: _element imports this module
+
+        # A pair of factors (U, d) asks for the low-rank representation.
+        return LowRankElement(self, *data) if isinstance(data, tuple) else super()._element(data)
+
     def _check_member(self, x: Any) -> None:
         from .._element import LowRankElement  # lazy: _element imports this module
 

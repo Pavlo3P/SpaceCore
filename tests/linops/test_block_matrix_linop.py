@@ -252,10 +252,13 @@ def test_checked_tree_block_rejects_mismatched_copy_axes(numpy_ctx):
         mixed_stack = sc.TreeSpace.from_leaf_spaces((leaf.stacked(3), leaf.stacked(1)))
 
     mixed = (np.ones((3, 2)), np.ones((1, 2)))
-    for block in (mixed, mixed_stack.element(mixed), stack.element((mixed[1], mixed[1]))):
+    for block in (mixed, mixed_stack.element(mixed)):
         for action in (A.vapply, A.rvapply):
             with pytest.raises(sc.SpaceValidationError):
                 action(block)
+    # The factory checks membership, so a block with the wrong copy count is never built.
+    with pytest.raises(sc.SpaceValidationError):
+        stack.element((mixed[1], mixed[1]))
 
     valid = (np.ones((3, 2)), np.zeros((3, 2)))
     stack.check_member(A.vapply(stack.element(valid)))
