@@ -119,7 +119,7 @@ def test_rule_specificity_and_missing_native_initialization():
     with pytest.raises(sc.CapabilityError, match="x0"):
         sc.power_iteration(K.H @ K, maxiter=4)
     with pytest.raises(sc.CapabilityError, match="maxiter"):
-        sc.cg(K.H @ K, N.zeros())
+        sc.cg(K.H @ K, N.element(N._zeros_core()))
 
 
 @pytest.mark.parametrize("level", ["none", pytest.param("standard", marks=pytest.mark.regression("jax-prox-step"))])

@@ -18,21 +18,21 @@ def _identity():
 def test_invalid_tolerances_are_rejected(tol, error):
     A, b = _identity()
     with pytest.raises(error, match="tol"):
-        sc.cg(A, b, tol=tol)
+        sc.cg(A, A.codomain.element(b), tol=tol)
     with pytest.raises(error, match="tol"):
         sc.power_iteration(A, x0=b, tol=tol)
 
 
 def test_valid_array_tolerance_is_accepted():
     A, b = _identity()
-    assert sc.cg(A, b, tol=np.array(1e-8)).converged
+    assert sc.cg(A, A.codomain.element(b), tol=np.array(1e-8)).converged
 
 
 @pytest.mark.regression("cg-preconditioner-type")
 def test_cg_names_an_invalid_preconditioner():
     A, b = _identity()
     with pytest.raises(TypeError, match="preconditioner"):
-        sc.cg(A, b, preconditioner=4)
+        sc.cg(A, A.codomain.element(b), preconditioner=4)
 
 
 @pytest.mark.regression("numpy-complex-sign-zero")

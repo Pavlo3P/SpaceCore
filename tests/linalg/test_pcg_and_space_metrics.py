@@ -33,12 +33,12 @@ def test_exact_preconditioner_converges_at_once(ctx, metric):
     A_np = np.linalg.solve(W, S) if metric else S
     A = sc.DenseLinOp(ctx.asarray(A_np), X, X, ctx)
     K = sc.DenseLinOp(ctx.asarray(np.linalg.inv(A_np)), X, X, ctx)
-    b = np.arange(1.0, N + 1)
+    b = X.element(np.arange(1.0, N + 1))
     pre = sc.cg(A, b, preconditioner=K, tol=1e-10, maxiter=50, check_every=1)
     plain = sc.cg(A, b, tol=1e-10, maxiter=50, check_every=1)
-    np.testing.assert_allclose(pre.x, np.linalg.solve(A_np, b), rtol=1e-8)
+    np.testing.assert_allclose(pre.x.array, np.linalg.solve(A_np, b.array), rtol=1e-8)
     assert bool(pre.converged) and int(pre.num_iters) <= 2 < int(plain.num_iters)
-    np.testing.assert_allclose(pre.residual_norm, X.norm(b - A_np @ pre.x), atol=1e-8)
+    np.testing.assert_allclose(pre.residual_norm, X._norm_core(b.array - A_np @ pre.x.array), atol=1e-8)
 
 
 def test_preconditioner_must_live_on_the_domain(ctx):
@@ -46,7 +46,7 @@ def test_preconditioner_must_live_on_the_domain(ctx):
     A = sc.DenseLinOp(ctx.asarray(_spd(1)), X, X, ctx)
     other = _metric_space(ctx, _spd(2))
     with pytest.raises(ValueError, match="preconditioner"):
-        sc.cg(A, np.ones(N), preconditioner=sc.DenseLinOp(ctx.asarray(np.eye(N)), other, other, ctx))
+        sc.cg(A, X.element(np.ones(N)), preconditioner=sc.DenseLinOp(ctx.asarray(np.eye(N)), other, other, ctx))
 
 
 def test_generalized_eigenproblem_is_an_operator_on_a_metric_space(ctx):

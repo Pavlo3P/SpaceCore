@@ -37,7 +37,7 @@ def test_non_coordinate_space_carries_its_own_geometry():
     ctx, X, A, b, diag = _setup()
     assert X.is_euclidean is False
     np.testing.assert_allclose(as_numpy(X.riesz_inverse(X.riesz(b))), as_numpy(b))
-    x = sc.cg(A, b, maxiter=10, tol=1e-12).x
+    x = sc.cg(A, X.element(b), maxiter=10, tol=1e-12).x.array
     np.testing.assert_allclose(as_numpy(x), as_numpy(b) / diag)
 
 

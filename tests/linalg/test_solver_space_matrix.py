@@ -91,8 +91,13 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
         torch.compiler.reset()
         solve = torch.compile(solve, fullgraph=True)
 
-    result = solve(rhs)
-    actual = coords(result.x)
+    if solver == "cg":
+        result = solve(A.codomain.element(rhs))
+        assert result.x.space == A.domain
+        actual = coords(A.domain._unwrap(result.x))
+    else:
+        result = solve(rhs)
+        actual = coords(result.x)
     assert actual.shape == u.shape and actual.dtype == u.dtype
     assert bool(to_numpy(result.converged))
     assert float(to_numpy(result.residual_norm)) < 3e-5
@@ -112,6 +117,8 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
 
 
 def _run(solver, A, x, **kwargs):
+    if solver == "cg" and isinstance(A, sc.LinOp):
+        x = A.domain.element(x)
     if solver == "power_iteration":
         return sc.power_iteration(A, x0=x, **kwargs)
     return getattr(sc, solver)(A, x, **kwargs)
@@ -173,4 +180,4 @@ def test_lsqr_mode_and_cg_preconditioner_errors():
         sc.lsqr(A, x, residual_mode="unrecognized")
     wrong = sc.IdentityLinOp(sc.DenseCoordinateSpace((3,), ctx))
     with pytest.raises(ValueError, match="preconditioner"):
-        sc.cg(A, x, preconditioner=wrong)
+        sc.cg(A, X.element(x), preconditioner=wrong)

@@ -43,11 +43,11 @@ def test_spacecore_weighted_solve_matches_dense_reference():
 
     normal = A.H @ A + lam * sc.IdentityLinOp(X)
     res = sc.cg(
-        normal, A.H.apply(ctx.asarray(b)), tol=1e-12, atol=0.0,
+        normal, X.element(A.H._apply_core(ctx.asarray(b))), tol=1e-12, atol=0.0,
         maxiter=8 * M.shape[1], check_every=1,
     )
     assert res.converged
-    np.testing.assert_allclose(np.asarray(res.x), x_ref, rtol=1e-7, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(res.x.array), x_ref, rtol=1e-7, atol=1e-9)
 
 
 def test_metric_adjoint_holds_and_coordinate_transpose_fails():

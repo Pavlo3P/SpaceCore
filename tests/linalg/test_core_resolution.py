@@ -86,8 +86,8 @@ def test_cg_applies_the_user_core():
         def is_hermitian(self):
             return True
 
-    result = sc.cg(_Diagonal(X, X, ctx), ctx.asarray([2.0, 4.0]), tol=1e-12)
-    np.testing.assert_allclose(np.asarray(result.x), [1.0, 1.0])
+    result = sc.cg(_Diagonal(X, X, ctx), X.element(ctx.asarray([2.0, 4.0])), tol=1e-12)
+    np.testing.assert_allclose(np.asarray(result.x.array), [1.0, 1.0])
     assert len(calls) > 1
 
 
@@ -116,12 +116,11 @@ def test_cg_membership_checks_are_constant_in_iterations():
     rng = np.random.default_rng(0)
     M = rng.standard_normal((5, 5))
     A = sc.DenseLinOp(ctx.asarray(M @ M.T + 5 * np.eye(5)), X, X, ctx)
-    b = ctx.asarray(rng.standard_normal(5))
+    b = X.element(ctx.asarray(rng.standard_normal(5)))
 
     n_short = _count_member_checks(X, lambda: sc.cg(A, b, tol=1e-15, maxiter=3))
     n_long = _count_member_checks(X, lambda: sc.cg(A, b, tol=1e-15, maxiter=50))
-    # Entry validates b and x0 once; the loop adds nothing, so the count does not
-    # grow with the iteration budget.
+    # The solver checks ownership at entry, independent of the iteration budget.
     assert n_short == n_long, f"CG re-validates per iteration: {n_short} vs {n_long}"
     assert n_long <= 4
 

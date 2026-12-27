@@ -55,13 +55,13 @@ class TestCGCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_SPD), space, space, ctx)
         b = ctx.asarray([1.0, -2.0, 3.0])
 
-        result = sc.cg(operator, b, tol=1e-12, maxiter=20, check_every=1)
+        result = sc.cg(operator, space.element(b), tol=1e-12, maxiter=20, check_every=1)
 
         expected = np.linalg.solve(_SPD, np.array([1.0, -2.0, 3.0]))
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(
-            to_numpy(operator.apply(result.x) - b), 0.0, atol=1e-9
+            to_numpy(_SPD @ result.x.array - b), 0.0, atol=1e-9
         )
 
 
