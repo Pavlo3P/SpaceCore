@@ -78,6 +78,10 @@ class DenseCoordinateSpace(CoordinateSpace, InnerProductSpace):
         """Return the zero vector in this space."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
+    def _ones_core(self) -> DenseArray:
+        """Return the member with every entry one."""
+        return self.ops.ones(self.shape, dtype=self.dtype)
+
     def _add_core(self, x: Any, y: Any) -> DenseArray:
         """Return ``x + y`` without membership checks."""
         result = x + y
