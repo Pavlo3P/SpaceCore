@@ -24,6 +24,14 @@ def test_real_domain_real_codomain(real_valued):
     assert 'ℝ' in repr(f)
 
 
+def test_real_field_domain_keeps_scalar_batches_raw(numpy_ctx):
+    R = sc.RealField(numpy_ctx, check_level="standard")
+    f = sc.InnerProductFunctional(R.element(numpy_ctx.asarray(3.)), R, check_level="standard")
+    xs = numpy_ctx.asarray([1., 2.])
+    np.testing.assert_array_equal(f.vvalue(xs), [3., 6.])
+    np.testing.assert_array_equal(f.vgrad(xs), [3., 3.])
+
+
 @pytest.mark.parametrize('build', [lambda f: f, lambda f: 2 * f, lambda f: f + f,
                                   lambda f: f + 1, lambda f: f * f,
                                   lambda f: 0 * f,
