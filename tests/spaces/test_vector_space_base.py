@@ -54,15 +54,15 @@ class TestAbstract:
 class TestLinearOperations:
     def test_zeros_returns_neutral_element(self):
         space = _PairVectorSpace()
-        assert space.zeros() == (0.0, 0.0)
+        assert space.zeros().value == (0.0, 0.0)
 
     def test_add_is_componentwise(self):
         space = _PairVectorSpace()
-        assert space.add((1.0, 2.0), (3.0, 4.0)) == (4.0, 6.0)
+        assert space.add(space.element((1.0, 2.0)), space.element((3.0, 4.0))).value == (4.0, 6.0)
 
     def test_scale_is_componentwise(self):
         space = _PairVectorSpace()
-        assert space.scale(3.0, (1.0, 2.0)) == (3.0, 6.0)
+        assert space.scale(3.0, space.element((1.0, 2.0))).value == (3.0, 6.0)
 
 
 # ===========================================================================
@@ -72,14 +72,14 @@ class TestAxpy:
     def test_axpy_identity_on_pair_space(self):
         """``axpy(a, x, y) = a*x + y``."""
         space = _PairVectorSpace()
-        assert space.axpy(2.0, (1.0, 3.0), (-1.0, 4.0)) == (1.0, 10.0)
+        assert space.axpy(2.0, space.element((1.0, 3.0)), space.element((-1.0, 4.0))).value == (1.0, 10.0)
 
     def test_axpy_identity_on_dense_coordinate_space(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        y = numpy_ctx.asarray([10.0, 20.0, 30.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = space.element(numpy_ctx.asarray([10.0, 20.0, 30.0]))
         out = space.axpy(2.0, x, y)
-        np.testing.assert_allclose(out, [12.0, 24.0, 36.0])
+        np.testing.assert_allclose(out.value, [12.0, 24.0, 36.0])
 
 
 @pytest.mark.regression("native-stack-python-scalars")
@@ -98,9 +98,9 @@ def test_stacked_zero_broadcasts_native_scalar_leaves(backend, count):
     def add_zero(x):
         return space.add(x, space.zeros())
 
-    for leaf in space.zeros():
+    for leaf in space.zeros().value:
         assert leaf.shape == (count,) and leaf.dtype == ctx.dtype
         np.testing.assert_array_equal(np.asarray(leaf), np.zeros(count))
     for run in (add_zero,) if compile_ is None else (add_zero, compile_(add_zero)):
-        for actual, expected in zip(run(block), block):
+        for actual, expected in zip(run(space.element(block)).value, block):
             np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))

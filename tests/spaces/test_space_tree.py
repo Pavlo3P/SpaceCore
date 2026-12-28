@@ -32,7 +32,7 @@ def test_element_factory_checks_and_picks_the_representation(spaces):
     X, H, T = spaces
     a = np.ones(3)
     assert X.element(a).space is X
-    assert isinstance(H.element((np.eye(2)[:, :1], np.ones(1))), sc.LowRankElement)
+    assert isinstance(H.element((np.eye(2)[:, :1], np.ones(1))).payload, sc.Factors)
     assert T.element({"m": np.eye(2), "v": a}).value["v"] is a
     for space, bad in ((X, np.ones(4)), (H, np.array([[0.0, 1.0], [0.0, 0.0]])), (T, {"m": np.eye(2), "v": np.ones(4)})):
         with pytest.raises(sc.SpaceValidationError):

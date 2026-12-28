@@ -1,4 +1,4 @@
-"""Tests for :class:`spacecore.TreeSpace`, :class:`spacecore.TreeElement`,
+"""Tests for :class:`spacecore.TreeSpace`, its :class:`spacecore.Element`,
 and the tree-mixin capability dispatch.
 
 Checklist items 17, 18, 21:
@@ -8,7 +8,7 @@ Checklist items 17, 18, 21:
   - ``from_leaf_spaces`` (tuple-style) and ``from_template`` (named-tuple/pytree)
   - ``treedef`` / ``leaf_paths`` / ``arity`` properties
   - ``flatten_tree`` ↔ ``unflatten_tree`` (pytree-shape round-trip)
-  - ``element(value)`` returns a ``TreeElement`` bound to the space
+  - ``element(value)`` returns an ``Element`` of the space whose payload is the user's tree
   - ``zero`` / ``zeros`` / ``ones`` / leafwise ``add`` / ``scale``
   - Batched ``add_batch`` / ``flatten_batch`` / ``unflatten_batch``
   - ``flatten`` / ``unflatten`` to a dense 1-D vector
@@ -16,7 +16,7 @@ Checklist items 17, 18, 21:
   - ``tree_flatten`` / ``tree_unflatten`` JAX pytree round-trip
   - Constructor validates leaf types and leaf count
   - Componentwise capability is the intersection of the leaves
-* :class:`TreeElement` — ``value`` property, ``tree_flatten`` / ``tree_unflatten``
+* tree :class:`Element` — ``value`` property, ``tree_flatten`` / ``tree_unflatten``
 * Tree mixin spaces — InnerProduct / Star / Jordan dispatch from the leaves
 """
 from __future__ import annotations
@@ -165,7 +165,7 @@ class TestFlattenTreeRoundTrip:
 
 
 # ===========================================================================
-# TreeElement: value property, JAX pytree round-trip
+# Tree elements: value property, JAX pytree round-trip
 # ===========================================================================
 class TestTreeElement:
     def test_value_property_reconstructs_input(self, numpy_ctx):
@@ -177,17 +177,18 @@ class TestTreeElement:
         rebuilt = element.value
         np.testing.assert_allclose(rebuilt["bias"], value["bias"])
 
-    @pytest.mark.covers("TreeSpace.element", "TreeElement")
-    def test_element_leaves_match_flatten_tree(self, numpy_ctx):
+    @pytest.mark.covers("TreeSpace.element", "Element")
+    def test_element_payload_is_the_users_tree(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
         value = _nested_value(numpy_ctx)
         element = tree.element(value)
-        assert element.leaves == tree.flatten_tree(value)
+        assert isinstance(element, sc.Element)
+        assert element.payload is value and element["bias"] is value["bias"]
 
-    def test_element_with_wrong_leaf_count_raises(self, numpy_ctx):
+    def test_element_with_wrong_structure_raises(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
-        with pytest.raises(ValueError, match="TreeElement expected 3 leaves, got 2"):
-            sc.TreeElement(tree, (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0])))
+        with pytest.raises(sc.SpaceValidationError, match="structure mismatch"):
+            tree.element((numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0])))
 
 
 # ===========================================================================
@@ -198,7 +199,7 @@ class TestLeafwiseOperations:
     def test_zero_returns_leafwise_zeros(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
         zero = tree.zero()
-        for leaf in tree.flatten_tree(zero):
+        for leaf in tree.flatten_tree(zero.value):
             np.testing.assert_allclose(leaf, 0.0)
 
     def test_add_is_leafwise(self, numpy_ctx):
@@ -206,7 +207,7 @@ class TestLeafwiseOperations:
         x = tree.element(_nested_value(numpy_ctx))
         doubled = tree.add(x, x)
         scaled = tree.scale(0.5, doubled)
-        for actual, expected in zip(tree.flatten_tree(scaled), x.leaves):
+        for actual, expected in zip(tree.flatten_tree(scaled.value), tree.flatten_tree(x.value)):
             np.testing.assert_allclose(actual, expected)
 
 
@@ -226,7 +227,7 @@ class TestFlattenDense:
         x = tree.element(_nested_value(numpy_ctx))
         flat = tree.flatten(x)
         rebuilt = tree.unflatten(flat)
-        for actual, expected in zip(tree.flatten_tree(rebuilt), x.leaves):
+        for actual, expected in zip(tree.flatten_tree(rebuilt.value), tree.flatten_tree(x.value)):
             np.testing.assert_allclose(actual, expected)
 
 
@@ -236,12 +237,13 @@ class TestFlattenDense:
 class TestBatched:
     def test_flatten_batch_round_trip(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
-        x = tree.element(_nested_value(numpy_ctx))
-        batch = sc.TreeElement(tree, tuple(np.stack([leaf, leaf]) for leaf in x.leaves))
+        leaves = tree.flatten_tree(_nested_value(numpy_ctx))
+        batch = tree.stacked(2).element(tree.unflatten_tree(tuple(np.stack([leaf, leaf]) for leaf in leaves)))
         flat_batch = tree.flatten_batch(batch)
         assert flat_batch.shape == (2, 7)
         rebuilt = tree.unflatten_batch(flat_batch)
-        for actual, expected in zip(tree.flatten_tree(rebuilt), batch.leaves):
+        assert rebuilt.space == tree.stacked(2)
+        for actual, expected in zip(tree.flatten_tree(rebuilt.value), tree.flatten_tree(batch.value)):
             np.testing.assert_allclose(actual, expected)
 
     def test_named_tuple_batch_add_is_leafwise(self, numpy_ctx):
@@ -249,11 +251,11 @@ class TestBatched:
         leaves = (sc.DenseCoordinateSpace((2,), numpy_ctx),
                   sc.DenseCoordinateSpace((3,), numpy_ctx))
         tree = sc.TreeSpace.from_template(template, leaves, ctx=numpy_ctx)
-        batch = _State(
+        batch = tree.stacked(2).element(_State(
             numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]),
             numpy_ctx.asarray([[5.0, 6.0, 7.0], [8.0, 9.0, 10.0]]),
-        )
-        doubled = tree.add_batch(batch, batch)
+        ))
+        doubled = tree.add_batch(batch, batch).value
         assert isinstance(doubled, _State)
         np.testing.assert_allclose(to_numpy(doubled.a), [[2, 4], [6, 8]])
         np.testing.assert_allclose(to_numpy(doubled.b), [[10, 12, 14], [16, 18, 20]])
@@ -266,9 +268,9 @@ class TestCheck:
     @pytest.mark.covers("TreeSpace.check")
     def test_check_reports_leaf_path(self, numpy_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
-        leaves = list(tree.element(_nested_value(numpy_ctx)).leaves)
+        leaves = list(tree.flatten_tree(_nested_value(numpy_ctx)))
         leaves[2] = numpy_ctx.asarray([1.0, 2.0])
-        invalid = sc.TreeElement(tree, leaves)
+        invalid = tree.unflatten_tree(leaves)
         with pytest.raises(sc.SpaceValidationError,
                            match=r"\$\.model\[1\]\.weight.*Expected shape"):
             tree.check(invalid)
@@ -278,10 +280,11 @@ class TestCheck:
         with sc.use_check_level("none"):
             tree = sc.TreeSpace(_nested_template(), _three_spaces(none_ctx), ctx=none_ctx)
         assert tree.check_level == "none"
-        leaves = list(tree.element(_nested_value(none_ctx)).leaves)
+        leaves = list(tree.flatten_tree(_nested_value(none_ctx)))
         leaves[2] = none_ctx.asarray([1.0, 2.0])  # wrong shape
         # No raise — checks are disabled.
-        tree.check(sc.TreeElement(tree, leaves))
+        tree.check(tree.unflatten_tree(leaves))
+        assert tree.element(tree.unflatten_tree(leaves)).space is tree
 
 
 # ===========================================================================
@@ -297,10 +300,10 @@ class TestConvert:
 
     def test_convert_element_changes_dtype(self, numpy_ctx, numpy_f32_ctx):
         tree = sc.TreeSpace(_nested_template(), _three_spaces(numpy_ctx), ctx=numpy_ctx)
-        x = tree.element(_nested_value(numpy_ctx))
-        converted = tree.convert_element(x, numpy_f32_ctx)
-        assert all(leaf.dtype == numpy_f32_ctx.dtype
-                   for leaf in tree.convert(numpy_f32_ctx).flatten_tree(converted))
+        converted = tree.convert_element(tree.element(_nested_value(numpy_ctx)), numpy_f32_ctx)
+        target = tree.convert(numpy_f32_ctx)
+        assert converted.space == target
+        assert all(leaf.dtype == numpy_f32_ctx.dtype for leaf in target.flatten_tree(converted.value))
 
 
 # ===========================================================================
@@ -314,8 +317,9 @@ class TestTupleStyle:
         )
         product = sc.TreeSpace.from_leaf_spaces(leaves, numpy_ctx)
         x = (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0, 4.0, 5.0]))
-        assert isinstance(product.zeros(), tuple)
-        assert isinstance(product.add(x, x), tuple)
+        x = product.element(x)
+        assert isinstance(product.zeros().value, tuple)
+        assert isinstance(product.add(x, x).value, tuple)
         np.testing.assert_allclose(product.flatten(x), [1.0, 2.0, 3.0, 4.0, 5.0])
 
     def test_check_member_rejects_wrong_arity(self, numpy_ctx):
@@ -349,11 +353,11 @@ class TestNamedTupleStructure:
     def test_add_scale_inner_preserve_named_tuple(self, numpy_ctx):
         tree, x = self._tree(numpy_ctx)
         y = _State(numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([30.0, 40.0, 50.0]))
-        out = tree.add(x, y)
+        out = tree.add(tree.element(x), tree.element(y)).value
         assert isinstance(out, _State)
         np.testing.assert_allclose(to_numpy(out.a), [11, 22])
         np.testing.assert_allclose(to_numpy(out.b), [33, 44, 55])
-        assert np.allclose(tree.inner(x, x), 55.0)
+        assert np.allclose(tree.inner(tree.element(x), tree.element(x)), 55.0)
 
     def test_structure_mismatch_clear_message(self, numpy_ctx):
         tree, x = self._tree(numpy_ctx)
@@ -449,7 +453,7 @@ class TestInnerProduct:
             (sc.DenseCoordinateSpace((2,), numpy_ctx), weighted), numpy_ctx,
         )
         x = (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0, 4.0]))
-        dual = product.riesz(x)
+        dual = product.riesz(product.element(x))
         np.testing.assert_allclose(dual[0], x[0])
         np.testing.assert_allclose(dual[1], [6.0, 12.0])
         roundtrip = product.riesz_inverse(dual)
@@ -473,7 +477,7 @@ class TestJaxPytree:
         assert rebuilt == tree
         assert rebuilt.treedef == tree.treedef
 
-    @pytest.mark.covers("TreeElement.tree_flatten", "TreeElement.tree_unflatten")
+    @pytest.mark.covers("Element.tree_flatten", "Element.tree_unflatten")
     def test_tree_element_round_trip(self):
         import jax
         ctx = sc.Context(sc.JaxOps(), dtype=jax_real_dtype())
@@ -483,7 +487,7 @@ class TestJaxPytree:
         leaves, treedef = jax.tree_util.tree_flatten(element)
         rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
         assert rebuilt.space == tree
-        for actual, expected in zip(rebuilt.leaves, element.leaves):
+        for actual, expected in zip(tree.flatten_tree(rebuilt.value), tree.flatten_tree(element.value)):
             np.testing.assert_allclose(to_numpy(actual), to_numpy(expected))
 
     def test_named_tuple_structure_preserved_through_jax(self):

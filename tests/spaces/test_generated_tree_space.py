@@ -43,12 +43,13 @@ def test_generated_tree_conversion_preserves_structure_and_capabilities(case):
     space = case.obj
     ref = case.reference
     converted = space.convert(ref["target_ctx"])
-    value = space.convert_element(ref["x"], ref["target_ctx"])
+    value = space.convert_element(space.element(ref["x"]), ref["target_ctx"])
 
     assert converted.treedef == space.treedef
     assert converted.leaf_paths == space.leaf_paths
     assert converted.field == space.field
-    converted.check_member(value)
+    assert value.space == converted
+    converted.check_member(value.payload)
     if ref["profile"] == "inner":
         assert isinstance(space, sc.InnerProductSpace)
         assert isinstance(converted, sc.InnerProductSpace)

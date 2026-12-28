@@ -1,4 +1,4 @@
-"""HermitianSpace takes a LowRankElement through its factors, matching the dense matrix."""
+"""HermitianSpace takes a factored member through its factors, matching the dense matrix."""
 import numpy as np
 import pytest
 
@@ -14,22 +14,22 @@ def _setup(ctx, complex_field):
     def weights(a):
         return ctx.ops.asarray(np.array(a), dtype=ctx.ops.real_dtype(ctx.dtype))
     H = sc.HermitianSpace(6, ctx=ctx)
-    L1 = sc.LowRankElement(H, ctx.asarray(mk(3)), weights([2.0, -1.5, 0.3]))
-    L2 = sc.LowRankElement(H, ctx.asarray(mk(2)), weights([-0.7, 1.1]))
+    L1 = H.element((ctx.asarray(mk(3)), weights([2.0, -1.5, 0.3])))
+    L2 = H.element((ctx.asarray(mk(2)), weights([-0.7, 1.1])))
     B = mk(6)
-    return H, L1, L2, ctx.asarray(B + B.conj().T)
+    return H, L1, L2, H.element(ctx.asarray(B + B.conj().T))
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_factored_operations_match_dense(dtype):
     ctx = sc.Context(sc.NumpyOps(), dtype)
     H, L1, L2, B = _setup(ctx, dtype is np.complex128)
-    D1, D2 = np.asarray(L1.densify()), np.asarray(L2.densify())
+    D1, D2 = np.asarray(H.densify(L1).value), np.asarray(H.densify(L2).value)
     def fro(a, b):
         return np.real(np.vdot(a, b))
     np.testing.assert_allclose(H.inner(L1, L2), fro(D1, D2), rtol=1e-12)
-    np.testing.assert_allclose(H.inner(L1, B), fro(D1, B), rtol=1e-12)
-    np.testing.assert_allclose(H.inner(B, L1), fro(B, D1), rtol=1e-12)
+    np.testing.assert_allclose(H.inner(L1, B), fro(D1, B.value), rtol=1e-12)
+    np.testing.assert_allclose(H.inner(B, L1), fro(B.value, D1), rtol=1e-12)
     np.testing.assert_allclose(H.norm(L1), np.linalg.norm(D1), rtol=1e-12)
     np.testing.assert_allclose(H.trace(L1), np.real(np.trace(D1)), rtol=1e-12)
     np.testing.assert_allclose(sc.SquaredL2NormFunctional(H).value(L1), np.linalg.norm(D1) ** 2 / 2, rtol=1e-12)
@@ -38,9 +38,12 @@ def test_factored_operations_match_dense(dtype):
 def test_membership_accepts_own_and_rejects_foreign_space():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     H, L1, _, _ = _setup(ctx, False)
-    H.check_member(L1)
+    H.check_member(L1.payload)
+    other = sc.HermitianSpace(5, ctx=ctx)
     with pytest.raises(sc.SpaceValidationError):
-        sc.HermitianSpace(5, ctx=ctx).check_member(L1)
+        other.check_member(L1.payload)
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+        other.norm(L1)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -63,8 +66,8 @@ def test_signed_factor_norm_does_not_cancel_in_float32(n):
     H = sc.HermitianSpace(n, ctx=ctx)
     U = np.zeros((n, 2))
     U[0], U[1, 1] = 1, 1e-4
-    L = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1, -1]))
-    np.testing.assert_allclose(H.norm(L), H.norm(L.densify()), rtol=1e-3)
+    L = H.element((ctx.asarray(U), ctx.asarray([1, -1])))
+    np.testing.assert_allclose(H.norm(L), H.norm(H.densify(L)), rtol=1e-3)
     np.testing.assert_allclose(sc.SquaredL2NormFunctional(H)(L), 1e-8, rtol=1e-3)  # ||L||^2 / 2 = 2 (1e-4)^2 / 2
 
 
@@ -83,7 +86,7 @@ def test_factor_gradient_with_dependent_columns(backend, compiled):
     D = (U0 * [1.0, 2.0]) @ U0.T
     expected = 2 * (D @ U0) * [1.0, 2.0]  # d/dU of ||U diag(d) U^T||^2 / 2
     def loss(U):
-        return f(sc.LowRankElement(H, U, d))
+        return f(H.element((U, d)))
     if backend == "jax":
         import jax
         grad = jax.grad(loss)
@@ -108,15 +111,15 @@ def test_forward_value_survives_scaling_and_adjacent_columns(backend):
     ops = _backend(backend)[0].ops if backend != "numpy" else sc.NumpyOps()
     ctx = sc.Context(ops, ops.xp.float32)
     H = sc.HermitianSpace(3, ctx=ctx)
-    big = sc.LowRankElement(H, ctx.asarray([[1e10], [0.0], [0.0]]), ctx.asarray([1e-20]))
+    big = H.element((ctx.asarray([[1e10], [0.0], [0.0]]), ctx.asarray([1e-20])))
     assert abs(float(H.inner(big, big)) - 1.0) < 1e-5
     # Finite value 1e20 whose unweighted Gram entry 1e40 overflows float32: was NaN on JAX/Torch.
-    huge = sc.LowRankElement(H, ctx.asarray([[1e20], [0.0], [0.0]]), ctx.asarray([1e-30]))
+    huge = H.element((ctx.asarray([[1e20], [0.0], [0.0]]), ctx.asarray([1e-30])))
     np.testing.assert_allclose(float(H.inner(huge, huge)), 1e20, rtol=1e-5)
-    eye = ctx.asarray(np.eye(3, dtype=np.float32))  # mixed low-rank/dense pairing and trace: 1e-30 * 1e40
+    eye = H.element(ctx.asarray(np.eye(3, dtype=np.float32)))  # mixed low-rank/dense pairing and trace: 1e-30 * 1e40
     np.testing.assert_allclose(float(H.inner(huge, eye)), 1e10, rtol=1e-5)
     np.testing.assert_allclose(float(H.trace(huge)), 1e10, rtol=1e-5)
     a = np.float32(0.4452)
     U = np.array([[a, np.nextafter(a, np.float32(np.inf))], [0, 0], [0, 0]], dtype=np.float32)
-    near = sc.LowRankElement(H, ctx.asarray(U), ctx.asarray([1.0, -1.0]))
+    near = H.element((ctx.asarray(U), ctx.asarray([1.0, -1.0])))
     assert float(H.inner(near, near)) > 0

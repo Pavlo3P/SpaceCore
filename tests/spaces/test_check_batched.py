@@ -150,6 +150,19 @@ class TestTreeLeafBatched:
 
 
 # ===========================================================================
+# Batched arguments share one stack
+# ===========================================================================
+def test_batched_arguments_from_different_stacks_are_rejected(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    a = X.stacked(3).element(numpy_ctx.asarray(np.ones((3, 2))))
+    b = X.stacked(1).element(numpy_ctx.asarray(np.ones((1, 2))))
+    for first, second in ((a, b), (b, a)):  # a one-row stack must not broadcast against three rows
+        with pytest.raises(ValueError, match="Batched arguments belong to different stacks"):
+            X.add_batch(first, second)
+    np.testing.assert_allclose(X.add_batch(a, a).value, 2 * np.ones((3, 2)))
+
+
+# ===========================================================================
 # JAX vectorized checks
 # ===========================================================================
 @pytest.mark.skipif(not has_jax(), reason="jax is not installed")
@@ -169,9 +182,9 @@ class TestJaxVectorized:
         def add_batch(xs):
             return jit_space.add_batch(xs, xs)
 
-        xs = jit_ctx.asarray(
+        xs = jit_space.stacked(2).element(jit_ctx.asarray(
             np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=jax_real_dtype())
-        )
+        ))
         np.testing.assert_allclose(
-            to_numpy(add_batch(xs)), [[2.0, 4.0], [6.0, 8.0]]
+            to_numpy(add_batch(xs).value), [[2.0, 4.0], [6.0, 8.0]]
         )

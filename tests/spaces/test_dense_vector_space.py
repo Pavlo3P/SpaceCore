@@ -51,12 +51,12 @@ class TestStar:
     def test_star_real_is_identity(self, numpy_ctx):
         space = sc.DenseVectorSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, -2.0, 3.0])
-        np.testing.assert_allclose(space.star(x), x)
+        np.testing.assert_allclose(space.star(space.element(x)).value, x)
 
     def test_star_complex_is_conjugate(self, numpy_complex_ctx):
         space = sc.DenseVectorSpace((3,), numpy_complex_ctx)
         x = numpy_complex_ctx.asarray([1 + 2j, -3 + 0.5j, 4 + 0j])
-        np.testing.assert_allclose(space.star(x), np.conj(to_numpy(x)))
+        np.testing.assert_allclose(space.star(space.element(x)).value, np.conj(to_numpy(x)))
 
 
 # ===========================================================================

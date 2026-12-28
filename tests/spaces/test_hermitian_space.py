@@ -70,9 +70,9 @@ class TestScalarField:
     def test_real_scaling_stays_in_the_space(self, numpy_complex_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         x = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
-        out = H.scale(2.0, x)
-        H.check_member(out)
-        assert np.allclose(to_numpy(out), 2.0 * to_numpy(x))
+        out = H.scale(2.0, H.element(x))
+        H.check_member(out.value)
+        assert np.allclose(to_numpy(out.value), 2.0 * to_numpy(x))
 
     @pytest.mark.parametrize("bad", [1j, 2 + 3j, np.complex128(1j)])
     def test_non_real_scaling_is_rejected(self, numpy_complex_ctx, bad):
@@ -80,13 +80,13 @@ class TestScalarField:
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         x = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
         with pytest.raises(sc.SpaceValidationError, match="over ℝ"):
-            H.scale(bad, x)
+            H.scale(bad, H.element(x))
 
     def test_non_real_batch_scaling_is_rejected(self, numpy_complex_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         x = numpy_complex_ctx.asarray([[[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]]])
         with pytest.raises(sc.SpaceValidationError, match="over ℝ"):
-            H.scale_batch(1j, x)
+            H.scale_batch(1j, H.stacked(1).element(x))
 
     def test_complex_scalar_really_would_have_left_the_space(self, numpy_complex_ctx):
         """Pins the reason for the guard: the unchecked product is not Hermitian."""
@@ -98,7 +98,7 @@ class TestScalarField:
         """Consistent with every other membership check: ``"none"`` disables it."""
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx, check_level="none")
         x = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
-        assert np.allclose(to_numpy(H.scale(1j, x)), 1j * to_numpy(x))
+        assert np.allclose(to_numpy(H.scale(1j, H.element(x)).value), 1j * to_numpy(x))
 
 
 # ===========================================================================
@@ -136,7 +136,7 @@ class TestStar:
     def test_star_is_conj_transpose(self, numpy_complex_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
         A = numpy_complex_ctx.asarray([[1 + 0j, 2 - 1j], [2 + 1j, 3 + 0j]])
-        np.testing.assert_allclose(H.star(A), np.conj(to_numpy(A).T))
+        np.testing.assert_allclose(H.star(H.element(A)).value, np.conj(to_numpy(A).T))
 
 
 # ===========================================================================
@@ -148,7 +148,7 @@ class TestJordan:
         A = H.symmetrize(numpy_ctx.asarray([[1.0, 0.5], [0.5, 2.0]]))
         B = H.symmetrize(numpy_ctx.asarray([[3.0, -1.0], [-1.0, 4.0]]))
         expected = (to_numpy(A) @ to_numpy(B) + to_numpy(B) @ to_numpy(A)) / 2.0
-        np.testing.assert_allclose(H.jordan(A, B), expected)
+        np.testing.assert_allclose(H.jordan(H.element(A), H.element(B)).value, expected)
 
 
 # ===========================================================================
@@ -158,7 +158,7 @@ class TestSpectrum:
     def test_spectral_decompose_eigenvalues_match_eigvalsh(self, numpy_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_ctx)
         x = numpy_ctx.asarray([[1.0, 0.0], [0.0, -2.0]])
-        evals, _ = H.spectral_decompose(x)
+        evals, _ = H.spectral_decompose(H.element(x))
         np.testing.assert_allclose(np.sort(to_numpy(evals)), [-2.0, 1.0])
 
     def test_spectral_decompose_reconstruction(self):
@@ -169,9 +169,9 @@ class TestSpectrum:
         H = sc.HermitianSpace(3, ctx=ctx, check_level="none")
         rng = np.random.default_rng(0)
         A = H.symmetrize(ctx.asarray(rng.standard_normal((3, 3))))
-        evals, evecs = H.spectral_decompose(A)
+        evals, evecs = H.spectral_decompose(H.element(A))
         recon = H.from_spectrum(evals, evecs)
-        np.testing.assert_allclose(recon, A, atol=1e-10)
+        np.testing.assert_allclose(recon.value, A, atol=1e-10)
 
     @pytest.mark.covers("HermitianSpace.eig_to_dense")
     def test_eig_to_dense_reconstructs_via_independent_formula(self):
@@ -186,7 +186,7 @@ class TestSpectrum:
         H = sc.HermitianSpace(3, ctx=ctx, check_level="none")
         rng = np.random.default_rng(1)
         A = H.symmetrize(ctx.asarray(rng.standard_normal((3, 3))))
-        evals, evecs = H.spectral_decompose(A)
+        evals, evecs = H.spectral_decompose(H.element(A))
         via_eig = to_numpy(H.eig_to_dense(evals, evecs))
         V = to_numpy(evecs)
         independent = V @ np.diag(to_numpy(evals)) @ V.conj().T
@@ -202,8 +202,8 @@ class TestPsdProj:
     def test_psd_proj_yields_nonneg_spectrum(self, numpy_ctx):
         H = sc.HermitianSpace(2, ctx=numpy_ctx)
         x = H.symmetrize(numpy_ctx.asarray([[1.0, 0.0], [0.0, -2.0]]))
-        y = H.psd_proj(x)
-        evals = np.linalg.eigvalsh(to_numpy(y))
+        y = H.psd_proj(H.element(x))
+        evals = np.linalg.eigvalsh(to_numpy(y.value))
         assert evals.min() >= -1e-8
 
     def test_psd_proj_is_idempotent_on_psd_input(self):
@@ -213,9 +213,9 @@ class TestPsdProj:
         # SPD input
         M = ctx.asarray([[2.0, 0.5], [0.5, 3.0]])
         A = H.symmetrize(M)
-        once = H.psd_proj(A)
+        once = H.psd_proj(H.element(A))
         twice = H.psd_proj(once)
-        np.testing.assert_allclose(to_numpy(twice), to_numpy(once), atol=1e-10)
+        np.testing.assert_allclose(to_numpy(twice.value), to_numpy(once.value), atol=1e-10)
 
 
 # ===========================================================================
@@ -226,7 +226,7 @@ class TestUnflatten:
         H = sc.HermitianSpace(3, ctx=numpy_ctx)
         v = numpy_ctx.asarray(np.arange(9.0))
         M = H.unflatten(v)
-        assert to_numpy(M).shape == (3, 3)
+        assert to_numpy(M.value).shape == (3, 3)
 
 
 # ===========================================================================
@@ -260,8 +260,8 @@ def test_torch_complex_psd_projection():
     torch = pytest.importorskip("torch")
     H = sc.HermitianSpace(2, ctx=sc.Context(sc.TorchOps(), torch.complex128))
     matrix = H.ctx.asarray([[0, 1j], [-1j, 0]])
-    projected = H.psd_proj(matrix)
-    torch.testing.assert_close(projected, (H.unit() + matrix) / 2)
+    projected = H.psd_proj(H.element(matrix))
+    torch.testing.assert_close(projected.value, (H.unit().value + matrix) / 2)
 
 
 @pytest.mark.regression("hermitian-batching")
@@ -273,8 +273,8 @@ def test_dense_coordinate_batch_projects_each_hermitian_member(numpy_complex_ctx
     P = sc.DenseLinOp(ctx.asarray(np.eye(4).reshape((2, 2) * 2)), X, H)
     x = ctx.asarray([[[0, 1], [0, 0]], [[2j, -3j], [1, 4]]])
     expected = (x + x.conj().swapaxes(-1, -2)) / 2
-    np.testing.assert_allclose(P.vapply(x), expected)
-    np.testing.assert_allclose(H.unflatten_batch(x.reshape(2, 4)), expected)
+    np.testing.assert_allclose(P.vapply(X.stacked(2).element(x)).value, expected)
+    np.testing.assert_allclose(H.unflatten_batch(x.reshape(2, 4)).value, expected)
 
 
 @pytest.mark.regression("hermitian-default-tolerance-rejects-rounding")

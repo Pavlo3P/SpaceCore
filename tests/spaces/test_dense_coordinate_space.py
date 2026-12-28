@@ -105,26 +105,27 @@ class TestVectorOperations:
     def test_zeros_is_zero_array(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         z = space.zeros()
-        np.testing.assert_allclose(to_numpy(z), np.zeros((2, 3)))
+        assert z.space is space
+        np.testing.assert_allclose(to_numpy(z.value), np.zeros((2, 3)))
 
     @pytest.mark.covers("DenseCoordinateSpace.add")
     def test_add_is_elementwise(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        y = numpy_ctx.asarray([4.0, 5.0, 6.0])
-        np.testing.assert_allclose(space.add(x, y), [5.0, 7.0, 9.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = space.element(numpy_ctx.asarray([4.0, 5.0, 6.0]))
+        np.testing.assert_allclose(space.add(x, y).value, [5.0, 7.0, 9.0])
 
     @pytest.mark.covers("DenseCoordinateSpace.scale")
     def test_scale_is_elementwise(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(space.scale(2.0, x), [2.0, 4.0, 6.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(space.scale(2.0, x).value, [2.0, 4.0, 6.0])
 
     @pytest.mark.covers("DenseCoordinateSpace.inner")
     def test_inner_euclidean_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        y = numpy_ctx.asarray([4.0, 5.0, 6.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = space.element(numpy_ctx.asarray([4.0, 5.0, 6.0]))
         np.testing.assert_allclose(space.inner(x, y), 1*4 + 2*5 + 3*6)
 
 
@@ -135,24 +136,26 @@ class TestBatched:
     @pytest.mark.covers("DenseCoordinateSpace.add_batch")
     def test_add_batch(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        xs = numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
-        ys = numpy_ctx.asarray(np.asarray([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]))
+        stack = space.stacked(2)
+        xs = stack.element(numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])))
+        ys = stack.element(numpy_ctx.asarray(np.asarray([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]])))
         out = space.add_batch(xs, ys)
-        np.testing.assert_allclose(out, np.asarray([[11, 22, 33], [44, 55, 66]]))
+        assert out.space == stack
+        np.testing.assert_allclose(out.value, np.asarray([[11, 22, 33], [44, 55, 66]]))
 
     @pytest.mark.covers("DenseCoordinateSpace.scale_batch")
     def test_scale_batch(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        xs = numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
+        xs = space.stacked(2).element(numpy_ctx.asarray(np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])))
         out = space.scale_batch(2.0, xs)
-        np.testing.assert_allclose(out, np.asarray([[2, 4, 6], [8, 10, 12]]))
+        np.testing.assert_allclose(out.value, np.asarray([[2, 4, 6], [8, 10, 12]]))
 
     def test_flatten_batch_round_trip(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         xs = numpy_ctx.asarray(np.arange(12.0).reshape(2, 2, 3))
-        flat = space.flatten_batch(xs)
+        flat = space.flatten_batch(space.stacked(2).element(xs))
         assert flat.shape == (2, 6)
-        np.testing.assert_allclose(space.unflatten_batch(flat), xs)
+        np.testing.assert_allclose(space.unflatten_batch(flat).value, xs)
 
 
 # ===========================================================================
@@ -204,5 +207,5 @@ def test_empty_matrix_batch_preserves_coordinate_width(numpy_ctx):
     for n in (0, 3):
         matrices = np.arange(n * 4, dtype=float).reshape(n, 2, 2)
         rows = np.arange(n * 4, dtype=float).reshape(n, 4)
-        np.testing.assert_array_equal(X.flatten_batch(matrices), rows)
-        np.testing.assert_array_equal(X.unflatten_batch(rows), matrices)
+        np.testing.assert_array_equal(X.flatten_batch(X.stacked(n).element(matrices)), rows)
+        np.testing.assert_array_equal(X.unflatten_batch(rows).value, matrices)
