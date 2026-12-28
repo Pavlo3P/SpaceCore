@@ -23,6 +23,6 @@ def test_cg_and_power_iteration_on_a_complex_hermitian_operator(backend):
     b = ctx.asarray(np.array([1.0 + 0.5j, -2.0]))
     x = np.asarray(sc.cg(A, X.element(b), tol=1e-6).x.array)
     np.testing.assert_allclose(M @ x, np.asarray(b), atol=1e-4)
-    result = sc.power_iteration(A, x0=ctx.asarray(np.array([1.0, 1.0j])), tol=1e-6, maxiter=200)
+    result = sc.power_iteration(A, x0=X.element(ctx.asarray([1.0, 1.0j])), tol=1e-6, maxiter=200)
     assert not np.iscomplexobj(np.asarray(result.eigenvalue))
     np.testing.assert_allclose(float(result.eigenvalue), np.linalg.eigvalsh(M).max(), rtol=1e-4)

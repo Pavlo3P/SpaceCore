@@ -91,13 +91,9 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
         torch.compiler.reset()
         solve = torch.compile(solve, fullgraph=True)
 
-    if solver in ("cg", "lsqr"):
-        result = solve(A.codomain.element(rhs))
-        assert result.x.space == A.domain
-        actual = coords(A.domain._unwrap(result.x))
-    else:
-        result = solve(rhs)
-        actual = coords(result.x)
+    result = solve(A.domain.element(rhs))
+    assert result.x.space == A.domain
+    actual = coords(A.domain._unwrap(result.x))
     assert actual.shape == u.shape and actual.dtype == u.dtype
     assert bool(to_numpy(result.converged))
     assert float(to_numpy(result.residual_norm)) < 3e-5
@@ -117,19 +113,17 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
 
 
 def _run(solver, A, x, **kwargs):
-    if solver in ("cg", "lsqr") and isinstance(A, sc.LinOp):
-        x = (A.codomain if solver == "lsqr" else A.domain).element(x)
     if solver == "power_iteration":
         return sc.power_iteration(A, x0=x, **kwargs)
     return getattr(sc, solver)(A, x, **kwargs)
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-@pytest.mark.parametrize("invalid", ("shape", "dtype", "backend", "operator", "count", "noninteger"))
+@pytest.mark.parametrize("invalid", ("ownership", "operator", "count", "noninteger"))
 def test_rejects_invalid_solver_input(solver, invalid):
     ctx = make_ctx(check_level="standard")
     space = sc.DenseCoordinateSpace((2,), ctx)
-    A, x = sc.IdentityLinOp(space), ctx.asarray([1., 2.])
+    A, x = sc.IdentityLinOp(space), space.element(ctx.asarray([1., 2.]))
     if invalid == "operator":
         with pytest.raises(TypeError, match="LinOp"):
             _run(solver, object(), x)
@@ -139,15 +133,27 @@ def test_rejects_invalid_solver_input(solver, invalid):
         with pytest.raises(error, match=name if invalid == "count" else "integer"):
             _run(solver, A, x, **{name: value})
     else:
-        if invalid == "shape":
-            x = np.ones(3)
-        elif invalid == "dtype":
-            x = np.ones(2, dtype=np.int32)
-        else:
-            torch = pytest.importorskip("torch")
-            x = torch.ones(2, dtype=torch.float64)
-        with pytest.raises((TypeError, ValueError), match="(?i)" + ("backend|numpy" if invalid == "backend" else invalid)):
-            _run(solver, A, x)
+        # Keep shape/dtype/backend checks at construction and reject raw solver inputs independently.
+        with pytest.raises(sc.SpaceValidationError):
+            _run(solver, A, x.array)
+        other = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2., 3.])))
+        with pytest.raises(sc.SpaceValidationError):
+            _run(solver, A, other.element(x.array))
+
+
+@pytest.mark.parametrize("invalid", ("shape", "dtype", "backend"))
+def test_invalid_solver_data_rejected_at_construction(invalid):
+    ctx = make_ctx(check_level="standard")
+    space = sc.DenseCoordinateSpace((2,), ctx)
+    if invalid == "shape":
+        x = np.ones(3)
+    elif invalid == "dtype":
+        x = np.ones(2, dtype=np.int32)
+    else:
+        torch = pytest.importorskip("torch")
+        x = torch.ones(2, dtype=torch.float64)
+    with pytest.raises(sc.SpaceValidationError, match="(?i)" + ("backend|numpy" if invalid == "backend" else invalid)):
+        space.element(x)
 
 
 @pytest.mark.parametrize("solver", ("cg", "lanczos_smallest", "power_iteration", "expm_multiply"))
@@ -160,7 +166,7 @@ def test_solver_rejects_incompatible_operator(solver, invalid):
         entries.append([0., 0.])
     A = sc.DenseLinOp(ctx.asarray(entries), X)
     with pytest.raises(ValueError, match="square|Hermitian"):
-        _run(solver, A, ctx.asarray([1., 2.]))
+        _run(solver, A, X.element(ctx.asarray([1., 2.])))
 
 
 @pytest.mark.parametrize("solver", ("cg", "lsqr", "lanczos_smallest"))
@@ -169,7 +175,7 @@ def test_rejects_invalid_check_interval(solver, interval, error):
     ctx = make_ctx(check_level="standard")
     X = sc.DenseCoordinateSpace((2,), ctx)
     with pytest.raises(error, match="positive|integer"):
-        _run(solver, sc.IdentityLinOp(X), ctx.asarray([1., 2.]), check_every=interval)
+        _run(solver, sc.IdentityLinOp(X), X.element(ctx.asarray([1., 2.])), check_every=interval)
 
 
 def test_lsqr_mode_and_cg_preconditioner_errors():

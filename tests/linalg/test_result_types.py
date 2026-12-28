@@ -37,16 +37,17 @@ def test_every_solver_returns_linalg_result():
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     V = sc.DenseVectorSpace((3,), ctx=ctx)
     A = sc.DenseLinOp(ctx.asarray(np.diag([1.0, 2.0, 3.0])), V, V, ctx)
-    b = ctx.asarray([1.0, 1.0, 1.0])
+    b = V.element(ctx.asarray([1.0, 1.0, 1.0]))
     results = {
-        "cg": sc.cg(A, V.element(b)),
-        "lsqr": sc.lsqr(A, V.element(b)),
+        "cg": sc.cg(A, b),
+        "lsqr": sc.lsqr(A, b),
         "power_iteration": sc.power_iteration(A),
         "lanczos_smallest": sc.lanczos_smallest(A, b, max_iter=3),
         "expm_multiply": sc.expm_multiply(A, b, max_iter=3),
     }
     for name, r in results.items():
         assert type(r) is sc.LinalgResult, name
+        assert r.x.space == V, name
     assert results["lsqr"].normal_residual_norm is not None
     assert results["power_iteration"].eigenvalue is not None
     assert results["lanczos_smallest"].eigenvalue is not None

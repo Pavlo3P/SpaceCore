@@ -44,7 +44,7 @@ CASES = {
     "cg solve with rescaled right-hand side": lambda H, A, F: lambda a: sc.cg(
         2.0 * sc.IdentityLinOp(H), H.element(a), maxiter=3).x.array,
     "exponential action with time-scaled Lanczos": lambda H, A, F: lambda a: sc.expm_multiply(
-        2.0 * sc.IdentityLinOp(H), a, t=0.25, max_iter=3).x,
+        2.0 * sc.IdentityLinOp(H), H.element(a), t=0.25, max_iter=3).x.array,
 }
 
 def _torch_version() -> tuple[int, int]:

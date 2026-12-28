@@ -103,7 +103,7 @@ class TestLanczosCheckLevels:
         initial_vector = ctx.asarray([1.0, 1.0, 1.0])
 
         result = sc.lanczos_smallest(
-            operator, initial_vector, max_iter=20, tol=1e-10, check_every=1
+            operator, space.element(initial_vector), max_iter=20, tol=1e-10, check_every=1
         )
 
         expected = float(np.linalg.eigvalsh(_SPD).min())
@@ -125,7 +125,7 @@ class TestPowerIterationCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_SPD), space, space, ctx)
         x0 = ctx.asarray([1.0, 1.0, 1.0])
 
-        result = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=500)
+        result = sc.power_iteration(operator, x0=space.element(x0), tol=1e-10, maxiter=500)
 
         expected = float(np.linalg.eigvalsh(_SPD).max())
         assert bool(to_numpy(result.converged))

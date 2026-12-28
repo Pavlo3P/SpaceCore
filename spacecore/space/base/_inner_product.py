@@ -258,8 +258,9 @@ class OperatorInnerProduct(InnerProduct):
         from ...linalg import lanczos_smallest, power_iteration
 
         iters = min(space.size, 100)
-        smallest = float(space.ops.real(lanczos_smallest(self.M, probe, max_iter=iters).eigenvalue))
-        largest = float(space.ops.real(power_iteration(self.M, x0=probe, maxiter=iters).eigenvalue))
+        start = self.M.domain._wrap(probe)  # the eigensolvers take an element; the checks below take the array
+        smallest = float(space.ops.real(lanczos_smallest(self.M, start, max_iter=iters).eigenvalue))
+        largest = float(space.ops.real(power_iteration(self.M, x0=start, maxiter=iters).eigenvalue))
         if not smallest > _STRICT_RTOL * largest:
             raise ValueError("OperatorInnerProduct M must be positive definite; its eigenvalue estimates "
                              f"are {smallest:.3g} (smallest) and {largest:.3g} (largest).")

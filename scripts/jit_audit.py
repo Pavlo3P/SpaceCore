@@ -43,7 +43,7 @@ def _same_shape_inputs(A: Any) -> tuple[Any, Any]:
     ctx = A.ctx
     x0 = ctx.asarray(np.linspace(1.0, 2.0, A.domain.shape[0]))
     x1 = ctx.asarray(np.linspace(2.0, 3.0, A.domain.shape[0]))
-    return x0, x1
+    return A.domain.element(x0), A.domain.element(x1)
 
 
 def _audit_solver(
@@ -142,9 +142,9 @@ def main() -> None:
         sc.DenseCoordinateSpace((4,), _ctx()),
         _ctx(),
     )
-    b2a = R2.codomain.ctx.asarray([1.0, 2.0, 3.0])
-    b2b = R2.codomain.ctx.asarray([3.0, 2.0, 1.0])
-    b4 = R3.codomain.ctx.asarray([1.0, 2.0, 3.0, 4.0])
+    b2a = R2.codomain.element(R2.codomain.ctx.asarray([1.0, 2.0, 3.0]))
+    b2b = R2.codomain.element(R2.codomain.ctx.asarray([3.0, 2.0, 1.0]))
+    b4 = R3.codomain.element(R3.codomain.ctx.asarray([1.0, 2.0, 3.0, 4.0]))
 
     audits = [
         _audit_solver(

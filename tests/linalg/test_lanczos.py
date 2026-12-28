@@ -33,10 +33,11 @@ class TestSmallestEigenpair:
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
 
-        result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-8)
+        result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-8)
 
+        assert result.x.space == op.domain
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 2.0, rtol=1e-5, atol=1e-5)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
         assert bool(to_numpy(result.converged))
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-5)
         assert int(to_numpy(result.num_iters)) == 2
@@ -45,7 +46,7 @@ class TestSmallestEigenpair:
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
-        result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-8)
+        result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-8)
         assert isinstance(result, sc.LinalgResult)
         np.testing.assert_allclose(result.eigenvalue, 2.0)
 
@@ -55,13 +56,13 @@ class TestSmallestEigenpair:
         matrix = np.array([[2.0, 1.0 + 2.0j], [1.0 - 2.0j, 5.0]], dtype=np.complex128)
         op = sc.DenseLinOp(ctx.asarray(matrix), space, space, ctx)
 
-        result = sc.lanczos_smallest(op, ctx.asarray([1.0 + 0.0j, 1.0j]), max_iter=2, tol=1e-10)
+        result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0 + 0.0j, 1.0j])), max_iter=2, tol=1e-10)
 
         expected = np.linalg.eigvalsh(matrix)[0]
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-7, atol=1e-7)
         np.testing.assert_allclose(
-            to_numpy(op.apply(result.x)),
-            to_numpy(result.eigenvalue) * to_numpy(result.x),
+            to_numpy(matrix @ result.x.array),
+            to_numpy(result.eigenvalue) * to_numpy(result.x.array),
             rtol=1e-6,
             atol=1e-6,
         )
@@ -71,10 +72,10 @@ class TestSmallestEigenpair:
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray(np.diag([2.0e12, 3.0e12])), space, space, ctx)
 
-        result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=4, tol=1e-8)
+        result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=4, tol=1e-8)
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 2.0e12, rtol=1e-6)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x)), [1.0, 0.0], atol=1e-5)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [1.0, 0.0], atol=1e-5)
 
     def test_matrix_free_reference_has_normalized_ritz_vector(self):
         ctx = make_ctx(check_level="standard")
@@ -84,15 +85,15 @@ class TestSmallestEigenpair:
         operator = sc.MatrixFreeLinOp(lambda x: backend @ x, lambda y: backend.T @ y, space, space, ctx)
 
         result = sc.lanczos_smallest(
-            operator, ctx.asarray([1.0, -0.5, 0.75]), max_iter=3, tol=1e-12, check_every=1
+            operator, space.element(ctx.asarray([1.0, -0.5, 0.75])), max_iter=3, tol=1e-12, check_every=1
         )
         expected = np.linalg.eigvalsh(matrix)[0]
-        residual = operator.apply(result.x) - result.eigenvalue * result.x
+        residual = matrix @ result.x.array - result.eigenvalue * result.x.array
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-10, atol=1e-10)
-        np.testing.assert_allclose(to_numpy(space.norm(result.x)), 1.0, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(space.norm(residual)), 0.0, atol=1e-10)
-        assert tuple(result.x.shape) == space.shape
+        np.testing.assert_allclose(np.linalg.norm(result.x.array), 1.0, atol=1e-12)
+        np.testing.assert_allclose(np.linalg.norm(residual), 0.0, atol=1e-10)
+        assert tuple(result.x.array.shape) == space.shape
         assert int(to_numpy(result.num_iters)) == 3
 
 
@@ -123,13 +124,13 @@ class TestGeometryAndFallback:
         matrix = ctx.asarray([[2.0, 1.0], [0.25, 0.75]])
         op = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda x: matrix @ x, space, space, ctx)
 
-        result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-12)
+        result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-12)
 
         expected = np.min(np.linalg.eigvals(to_numpy(matrix)).real)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-7, atol=1e-7)
         np.testing.assert_allclose(
-            to_numpy(op.apply(result.x)),
-            to_numpy(result.eigenvalue) * to_numpy(result.x),
+            to_numpy(matrix @ result.x.array),
+            to_numpy(result.eigenvalue) * to_numpy(result.x.array),
             rtol=1e-6,
             atol=1e-6,
         )
@@ -140,7 +141,7 @@ class TestGeometryAndFallback:
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
 
         with pytest.raises(ValueError, match="nonzero"):
-            sc.lanczos_smallest(op, ctx.asarray([0.0, 0.0]), max_iter=2, tol=1e-8)
+            sc.lanczos_smallest(op, space.element(ctx.asarray([0.0, 0.0])), max_iter=2, tol=1e-8)
 
 
 # ===========================================================================
@@ -152,14 +153,14 @@ class TestRejections:
         space = sc.DenseCoordinateSpace((1,), ctx)
         op = sc.IdentityLinOp(space, ctx)
         with pytest.raises(ValueError, match="max_iter"):
-            sc.lanczos_smallest(op, ctx.asarray([1.0]), max_iter=0)
+            sc.lanczos_smallest(op, space.element(ctx.asarray([1.0])), max_iter=0)
 
     def test_rejects_structurally_non_hermitian_operator(self):
         ctx = make_ctx(check_level="standard")
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[1.0, 2.0], [0.0, 3.0]]), space, space, ctx)
         with pytest.raises(ValueError, match="Hermitian"):
-            sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2)
+            sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2)
 
     def test_rejects_rectangular_operator(self):
         ctx = make_ctx()
@@ -167,7 +168,7 @@ class TestRejections:
         codomain = sc.DenseCoordinateSpace((3,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), domain, codomain, ctx)
         with pytest.raises(ValueError, match="square LinOp"):
-            sc.lanczos_smallest(A, ctx.asarray([1.0, 2.0]))
+            sc.lanczos_smallest(A, domain.element(ctx.asarray([1.0, 2.0])))
 
 
 # ===========================================================================
@@ -181,7 +182,7 @@ class TestKrylovDimension:
         op = sc.DiagonalLinOp(ctx.asarray([1.5, 2.0, 3.0]), space, ctx)
 
         result = sc.lanczos_smallest(
-            op, ctx.asarray([1.0, 1.0, 1.0]), max_iter=20, tol=1e-5, check_every=10
+            op, space.element(ctx.asarray([1.0, 1.0, 1.0])), max_iter=20, tol=1e-5, check_every=10
         )
 
         assert int(to_numpy(result.num_iters)) <= 3
@@ -252,10 +253,11 @@ def test_lanczos_smallest_jit_compiles_with_operator_argument():
         result = sc.lanczos_smallest(A, initial, max_iter=2, tol=1e-8)
         return result.eigenvalue, result.x
 
-    eigenvalue, eigenvector = jax.jit(run)(op, ctx.asarray([1.0, 1.0]))
+    eigenvalue, eigenvector = jax.jit(run)(op, space.element(ctx.asarray([1.0, 1.0])))
+    assert eigenvector.space == space
 
     np.testing.assert_allclose(to_numpy(eigenvalue), 2.0, rtol=1e-5, atol=1e-5)
-    np.testing.assert_allclose(np.abs(to_numpy(eigenvector)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(np.abs(to_numpy(eigenvector.array)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.regression("torch-lanczos-ritz")
@@ -264,11 +266,11 @@ def test_torch_complex_ritz_vector():
     ctx = sc.Context(sc.TorchOps(), torch.complex128)
     X = sc.DenseCoordinateSpace((2,), ctx)
     A = sc.DenseLinOp(ctx.asarray([[2, 1j], [-1j, 2]]), X, X, ctx)
-    result = sc.lanczos_smallest(A, ctx.asarray([1, 0]), max_iter=2)
+    result = sc.lanczos_smallest(A, X.element(ctx.asarray([1, 0])), max_iter=2)
     assert bool(result.converged)
     np.testing.assert_allclose(to_numpy(result.eigenvalue), 1.)
-    np.testing.assert_allclose(np.linalg.norm(to_numpy(result.x)), 1., atol=1e-12)
-    np.testing.assert_allclose(to_numpy(A.apply(result.x)), to_numpy(result.x))
+    np.testing.assert_allclose(np.linalg.norm(to_numpy(result.x.array)), 1., atol=1e-12)
+    np.testing.assert_allclose(to_numpy(A.A @ result.x.array), to_numpy(result.x.array))
 
 
 @pytest.mark.regression("krylov-exact-breakdown")
@@ -276,14 +278,14 @@ def test_exact_breakdown_at_zero_tolerance():
     ctx = make_ctx()
     X = sc.DenseCoordinateSpace((2,), ctx)
     A = sc.DiagonalLinOp(ctx.asarray([2., 3.]), X)
-    v = ctx.asarray([1., 0.])
+    v = X.element(ctx.asarray([1., 0.]))
     result = sc.lanczos_smallest(A, v, max_iter=4, tol=0)
     assert result.num_iters == 1
     assert result.converged
     assert result.eigenvalue == 2
     exp_result = sc.expm_multiply(A, v, max_iter=4, tol=0)
     assert exp_result.num_iters == 1 and exp_result.converged
-    np.testing.assert_allclose(exp_result.x, [np.exp(2.), 0.])
+    np.testing.assert_allclose(exp_result.x.array, [np.exp(2.), 0.])
 
 
 @pytest.mark.regression("lanczos-hermitian-space")
@@ -298,8 +300,8 @@ def test_lanczos_stays_in_real_hermitian_space():
 
     A = sc.MatrixFreeLinOp(action, action, H, H)
     start = H.symmetrize(ctx.asarray(rng.normal(size=(3, 3)) + 1j * rng.normal(size=(3, 3))))
-    result = sc.lanczos_smallest(A, start, max_iter=9, tol=1e-10)
+    result = sc.lanczos_smallest(A, H.element(start), max_iter=9, tol=1e-10)
     eigs = np.linalg.eigvals(U)
     expected = 2 * np.min(np.real(eigs[:, None] * eigs.conj()))
     np.testing.assert_allclose(result.eigenvalue, expected)
-    np.testing.assert_allclose(action(result.x), expected * result.x, atol=1e-10)
+    np.testing.assert_allclose(action(result.x.array), expected * result.x.array, atol=1e-10)

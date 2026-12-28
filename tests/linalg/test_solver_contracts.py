@@ -2,8 +2,7 @@
 
 Checklist section 8, Solvers (shared rows):
 
-* Batched inputs are explicitly rejected with a clear shape error (0.4.0
-  contract; to be replaced by batched support in a later release).
+* A stacked owner is rejected by a single-vector solver.
 * Convergence is polled on the check interval, not only at the end.
 * Vector outputs keep ``ctx.dtype`` and scalar diagnostics use the real dtype
   (ADR-015 Stage 1 workspace policy).
@@ -24,25 +23,21 @@ def _ctx(dtype=np.float64, check_level="standard"):
 
 
 # ===========================================================================
-# Batched inputs are rejected (0.4.0 contract)
+# Stacked inputs are rejected by single-vector solvers
 # ===========================================================================
-@pytest.mark.parametrize("solver", ["cg", "lsqr", "lanczos", "power"])
+@pytest.mark.parametrize("solver", ["cg", "lsqr", "lanczos_smallest", "power_iteration", "expm_multiply"])
 def test_iterative_solvers_explicitly_reject_batched_inputs(solver):
     ctx = _ctx(check_level="standard")
     space = sc.DenseCoordinateSpace((2,), ctx)
     operator = sc.DiagonalLinOp(ctx.asarray([2.0, 5.0]), space, ctx)
     batch = ctx.asarray([[1.0, 2.0], [3.0, 4.0]])
 
-    if solver in ("cg", "lsqr"):
-        xs = space.stacked(2).element(batch)
-        with pytest.raises(sc.SpaceValidationError):
-            getattr(sc, solver)(operator, xs)
-        return
-    with pytest.raises(TypeError, match="Expected shape"):
-        if solver == "lanczos":
-            sc.lanczos_smallest(operator, batch, max_iter=2)
+    xs = space.stacked(2).element(batch)
+    with pytest.raises(sc.SpaceValidationError):
+        if solver == "power_iteration":
+            sc.power_iteration(operator, x0=xs)
         else:
-            sc.power_iteration(operator, x0=batch)
+            getattr(sc, solver)(operator, xs)
 
 
 # ===========================================================================
@@ -63,7 +58,7 @@ def test_iterative_solvers_poll_convergence_on_check_interval():
     cg_result = sc.cg(spd, space.element(ctx.asarray([1.0, 2.0])), maxiter=65)
     rhs = rectangular.codomain.element(ctx.asarray([1.0, 2.0, 3.0]))
     lsqr_result = sc.lsqr(rectangular, rhs, maxiter=65)
-    power_result = sc.power_iteration(diagonal, x0=ctx.asarray([1.0, 1.0]), maxiter=65)
+    power_result = sc.power_iteration(diagonal, x0=space.element(ctx.asarray([1.0, 1.0])), maxiter=65)
 
     assert cg_result.num_iters < 64
     assert lsqr_result.num_iters == 64
@@ -90,16 +85,17 @@ def test_solver_vector_and_scalar_workspace_dtypes_follow_stage_one_policy(dtype
         b = ctx.asarray(np.asarray([1.0, -0.5], dtype=dtype))
         x0 = ctx.asarray(np.asarray([1.0, 1.0], dtype=dtype))
 
-    cg_result = sc.cg(operator, space.element(b), tol=1e-6, maxiter=4, check_every=1)
-    lsqr_result = sc.lsqr(operator, space.element(b), tol=1e-6, maxiter=4, check_every=1)
+    b, x0 = space.element(b), space.element(x0)
+    cg_result = sc.cg(operator, b, tol=1e-6, maxiter=4, check_every=1)
+    lsqr_result = sc.lsqr(operator, b, tol=1e-6, maxiter=4, check_every=1)
     power_result = sc.power_iteration(operator, x0=x0, tol=1e-5, maxiter=40)
     lanczos_result = sc.lanczos_smallest(operator, x0, max_iter=2, tol=1e-6, check_every=1)
 
     vector_results = (
         cg_result.x.array,
         lsqr_result.x.array,
-        power_result.x,
-        lanczos_result.x,
+        power_result.x.array,
+        lanczos_result.x.array,
     )
     scalar_results = (
         cg_result.residual_norm,

@@ -5,9 +5,10 @@ from typing import Any, NamedTuple
 
 from ..linop import LinOp
 from ..linop._metric import _VECTOR_SPACES
+from ..space import Element
 from ..types import DenseArray
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval
-from ._utils import check_input, check_tol
+from ._utils import check_tol, unwrap_input
 from ._utils import LinalgResult
 from ._utils import require_hermitian_square
 from ._utils import safe_inverse_nonneg
@@ -52,11 +53,11 @@ class _KrylovBasis:
     def allocate(self) -> Any:
         if self.dense:
             return self.ops.zeros((self.capacity, *self.shape), dtype=self.space.dtype)
-        zero = self.space.zeros()
+        zero = self.space._zeros_core()
         if self.tree is not None:
             leaves, structure = self.tree.tree_flatten(zero)
             if structure != self.structure:
-                raise TypeError("Krylov elements and space.zeros() must have the same pytree structure.")
+                raise TypeError("Krylov payloads and space._zeros_core() must have the same pytree structure.")
             return tuple(self.ops.stack([leaf] * self.capacity) for leaf in leaves)
         # ponytail: native lists cover eager custom objects; specialize only if profiling warrants it.
         return [zero] * self.capacity
@@ -108,7 +109,7 @@ class _KrylovBasis:
         def body(j: Any, x: Any) -> Any:
             return self.dom._axpy_core(self.ops.take(coeffs, j, axis=0), self.get(storage, j), x)
 
-        return self.ops.fori_loop(0, count, body, self.space.zeros())
+        return self.ops.fori_loop(0, count, body, self.space._zeros_core())
 
 
 def _build_tridiagonal(
@@ -224,7 +225,7 @@ def _lanczos_basis_and_tridiag(
 
 def lanczos_smallest(
     A: LinOp,
-    initial_vector: Any,
+    initial_vector: Element,
     *,
     max_iter: int = 100,
     tol: float = 1e-6,
@@ -245,7 +246,7 @@ def lanczos_smallest(
     A : LinOp
         Square operator, Hermitian in the domain's inner product. Known non-Hermitian
         operators are rejected; unknown ones are trusted.
-    initial_vector : array-like
+    initial_vector : Element
         Nonzero starting element in ``A.domain``.
     max_iter : int, optional
         Maximum Krylov dimension; a static argument under ``jax.jit``.
@@ -257,8 +258,8 @@ def lanczos_smallest(
     Returns
     -------
     LinalgResult
-        ``x`` is the Ritz vector, ``eigenvalue`` the Ritz value, ``num_iters`` the
-        Krylov dimension reached.
+        ``x`` is the Ritz vector in ``A.domain``, ``eigenvalue`` the Ritz value,
+        and ``num_iters`` the Krylov dimension reached.
 
     Raises
     ------
@@ -293,7 +294,8 @@ def lanczos_smallest(
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((3,), ctx)
     >>> A = sc.DiagonalLinOp(ctx.asarray([1.0, 2.0, 4.0]), X, ctx)
-    >>> result = sc.lanczos_smallest(A, ctx.asarray([1.0, 1.0, 1.0]), max_iter=3)
+    >>> start = X.element(ctx.asarray([1.0, 1.0, 1.0]))
+    >>> result = sc.lanczos_smallest(A, start, max_iter=3)
     >>> np.allclose(result.eigenvalue, 1.0)
     True
     """
@@ -301,13 +303,14 @@ def lanczos_smallest(
     A = require_hermitian_square(A, "lanczos_smallest")
     max_iter = check_interval(max_iter, "max_iter")
     check_every = check_interval(check_every)
-    check_input(A.domain, initial_vector)
+    dom = A.domain
+    initial_vector = unwrap_input(dom, initial_vector)
     check_tol(A.ops, tol=tol)
     ops = A.ops
     ctx = A.ctx
     real_dtype = ops.real_dtype(ctx.dtype)
     idx = ops.arange(max_iter)
-    initial_norm = A.domain.norm(initial_vector)
+    initial_norm = dom._norm_core(initial_vector)
     # A traced norm has no value: there, a zero start is reported as converged=False below.
     if ops._concrete_bool(initial_norm == 0, False):
         raise ValueError("lanczos_smallest requires a nonzero initial_vector.")
@@ -324,21 +327,24 @@ def lanczos_smallest(
     # Ritz vector x = V y, using only the m active basis vectors.
     y_valid = ops.where(idx < m, y_full, ops.zeros_like(y_full))
 
-    vectors = _KrylovBasis(A.domain, initial_vector, max_iter + 1)
+    vectors = _KrylovBasis(dom, initial_vector, max_iter + 1)
     x = vectors.lincomb(basis.V, y_valid, m)
-    x_norm = A.domain.norm(x)
+    x_norm = dom._norm_core(x)
     x = ops.cond(
         x_norm > 0,
-        lambda _: A.domain.scale(safe_inverse_nonneg(ops, x_norm), x),
+        lambda _: dom._scale_core(safe_inverse_nonneg(ops, x_norm), x),
         lambda _: basis.initial_unit,
         ops.asarray(0.0, dtype=real_dtype),
     )
 
     # Report the Rayleigh quotient in the original space.
-    Ax = A.apply(x)
-
-    num = A.domain.real_inner(x, Ax)
-    den = A.domain.real_inner(x, x)
+    Ax = A._apply_core(x)
+    # Check the final Ritz pair outside the recurrence.
+    if dom._checks_at_least("cheap"):
+        dom._check_member(x)
+        dom._check_member(Ax)
+    num = dom._real_inner_core(x, Ax)
+    den = dom._real_inner_core(x, x)
     lam = ops.where(den > 0, num * safe_inverse_nonneg(ops, den), ops.asarray(float("nan"), dtype=real_dtype))
 
-    return LinalgResult(x, converged, m, residual_norm, eigenvalue=lam)
+    return LinalgResult(dom._wrap(x), converged, m, residual_norm, eigenvalue=lam)

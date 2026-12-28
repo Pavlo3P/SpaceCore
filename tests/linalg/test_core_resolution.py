@@ -63,7 +63,7 @@ def test_a_public_inner_override_is_the_core_the_solvers_use():
     assert type(space)._inner_core is vars(_PublicInnerSpace)["_inner_core"]
     matrix = ctx.asarray([[2.0, 1.0], [0.25, 0.75]])
     op = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda x: matrix @ x, space, space, ctx)
-    result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-12)
+    result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-12)
     expected = float(np.min(np.linalg.eigvals(np.asarray(matrix)).real))
     np.testing.assert_allclose(float(np.asarray(result.eigenvalue)), expected, rtol=1e-6, atol=1e-6)
 
@@ -131,6 +131,6 @@ def test_lanczos_weighted_geometry_still_honored():
     space = _WeightedSpace([1.0, 4.0], ctx)
     matrix = ctx.asarray([[2.0, 1.0], [0.25, 0.75]])
     op = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda x: matrix @ x, space, space, ctx)
-    result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-12)
+    result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-12)
     expected = float(np.min(np.linalg.eigvals(np.asarray(matrix)).real))
     np.testing.assert_allclose(float(np.asarray(result.eigenvalue)), expected, rtol=1e-6, atol=1e-6)

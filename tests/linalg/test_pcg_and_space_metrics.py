@@ -54,7 +54,7 @@ def test_generalized_eigenproblem_is_an_operator_on_a_metric_space(ctx):
     XM = _metric_space(ctx, M)
     A = sc.DenseLinOp(ctx.asarray(np.linalg.solve(M, K)), XM, XM, ctx, check_level="standard")
     eigenvalues = np.sort(np.linalg.eigvals(np.linalg.solve(M, K)).real)
-    small = sc.lanczos_smallest(A, np.ones(N), max_iter=N, tol=1e-10)
+    small = sc.lanczos_smallest(A, XM.element(np.ones(N)), max_iter=N, tol=1e-10)
     np.testing.assert_allclose(small.eigenvalue, eigenvalues[0], rtol=1e-8)
     large = sc.power_iteration(A, maxiter=3000, tol=1e-9)
     np.testing.assert_allclose(large.eigenvalue, eigenvalues[-1], rtol=1e-6)
