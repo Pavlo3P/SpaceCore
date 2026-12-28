@@ -9,6 +9,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Migration
 
+- Public methods take and return elements. `X.add(x, y)`, `A.apply(x)`, `F.grad(x)`,
+  `F.prox(x, step)` and every solver take `Element` arguments and return `Element`
+  results. Build an element with `X.element(data)`, read the data with `x.value`. A raw
+  array passed to a public method raises `SpaceValidationError` when checks are on.
+  Scalars (`inner`, `norm`, `value`), coordinates (`flatten`) and covectors (`riesz`)
+  stay backend values, and so do members of `RealField`.
+- A public method tests that each input belongs to the right space. Membership is tested
+  once, by `X.element(data)`, and on the results a method returns.
+- `DenseElement`, `LowRankElement` and `TreeElement` are removed. `Element(space, payload)`
+  is the only element class. A plain tree is no longer accepted where a `TreeElement` was.
+- A factored Hermitian member is `H.element((U, d))`, stored as `Factors(U, d)`. Read the
+  factors from `x.payload`. `x.densify()` is now `H.densify(x)`, and nothing else forms
+  the matrix: an operator applied to a factored element receives the factors, and
+  `H.flatten` of one raises `CapabilityError`.
+- A batch belongs to a stack. `A.vapply`, `F.vvalue`, `F.vgrad`, `X.add_batch` and the
+  other batched methods take an element of `X.stacked(N)`, with one leading axis.
+  `riesz` and `riesz_inverse` no longer take batches; call them on the stack.
+- A space subclass implements `_zeros_core`; `zeros()` returns an element.
+- Solver results hold elements: `sc.cg(A, b).x` is an element of `A.domain`.
+
+### Added
+
+- `Space.element(data)`, the checked element factory, on every space.
+- `SpaceTree`: every space holds the tree of its leaf spaces, and an atomic space is a
+  tree with one leaf.
+- `HermitianSpace.densify` and `Factors`.
+
 - Subclasses implement cores, never public methods. A class that defines a public
   checked method such as `value`, `grad`, `apply`, `flatten` or `project` raises
   `TypeError` at class creation, naming the core to implement (`_value_core`, ...).

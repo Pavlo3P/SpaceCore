@@ -21,6 +21,35 @@ Coordinate and vector spaces
 its type and adds that axis to every array leaf. A tree stacks each component
 in place. The inner product on a stack sums the component inner products.
 
+Elements
+--------
+
+.. autosummary::
+   :nosignatures:
+
+   spacecore.space.Element
+   spacecore.space.SpaceTree
+
+Every member of a space is an :class:`~spacecore.space.Element`: the space and
+the data that space works on. ``X.element(data)`` checks membership and returns
+one. Public methods of spaces, operators, functionals and solvers take elements
+and return elements, and a method tests only that each input belongs to the
+right space. Scalars, coordinates from ``flatten`` and covectors from ``riesz``
+are plain backend values. The cores a subclass implements receive the data
+itself, never the element.
+
+A member of a ``HermitianSpace`` may be stored as its
+:class:`~spacecore.space.Factors`. Sums, scalings, inner products, norms, traces
+and the membership test work on the factors. Only ``densify`` forms the matrix,
+and a sum with a dense member, whose result is dense. An operator applied to a
+factored element receives the factors.
+
+.. autoclass:: spacecore.space.Element
+   :members:
+
+.. autoclass:: spacecore.space.SpaceTree
+   :members:
+
 Structured spaces
 -----------------
 
@@ -28,8 +57,8 @@ Structured spaces
    :nosignatures:
 
    spacecore.space.HermitianSpace
+   spacecore.space.Factors
    spacecore.space.TreeSpace
-   spacecore.space.TreeElement
    spacecore.space.TreeSpectralDecomposition
    spacecore.space.StackedSpace
 
@@ -144,9 +173,7 @@ Autodoc
    :inherited-members:
    :exclude-members: treedef, leaf_paths, shape
 
-.. autoclass:: spacecore.space.TreeElement
-   :members:
-   :exclude-members: space, leaves
+.. autoclass:: spacecore.space.Factors
 
 .. autoclass:: spacecore.space.TreeSpectralDecomposition
    :members:
