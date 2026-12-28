@@ -166,7 +166,7 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
         """Return the stacked zero element."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
-    def ones(self) -> DenseArray:
+    def _ones_core(self) -> DenseArray:
         """Return the stacked all-ones element."""
         return self.ops.ones(self.shape, dtype=self.dtype)
 
@@ -308,10 +308,10 @@ class _StackedJordanMixin(_StackedHostMixin):
         # Reduce only the copy axis; leading batch axes are preserved.
         return self.ops.prod(dets, axis=-1)
 
-    def unit(self) -> Any:
+    def _unit_core(self) -> Any:
         """Return the stacked identity: ``base.unit()`` replicated across every copy."""
         base = cast(JordanAlgebraSpace, self.base)
-        return self.ops.broadcast_to(base.unit(), self.shape)
+        return self.ops.broadcast_to(base._unit_core(), self.shape)
 
 
 def _guarded_init(self, base, count, ctx=None, check_level=None):

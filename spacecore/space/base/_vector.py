@@ -26,6 +26,10 @@ class VectorSpace(Space):
         """Return the additive identity."""
         return self._wrap(self._zeros_core())
 
+    def ones(self) -> Any:
+        """Return the all-ones element, on a space that implements ``_ones_core``."""
+        return self._wrap(self._ones_core())
+
     @abstractmethod
     def _zeros_core(self) -> Any:
         """Return the additive identity as the cores take it."""

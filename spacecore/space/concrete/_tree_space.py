@@ -356,12 +356,12 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         """Return the leafwise additive identity."""
         return self._from_components(tuple(space._zeros_core() for space in self.leaf_spaces))
 
-    def ones(self) -> Any:
+    def _ones_core(self) -> Any:
         """Return a leafwise all-ones element when leaf spaces support it."""
         # Each leaf's own ones if it has them, else an array of ones.
         parts = []
         for space in self.leaf_spaces:
-            ones = getattr(space, "ones", None)
+            ones = getattr(space, "_ones_core", None)
             parts.append(ones() if callable(ones) else self.ops.ones(space.shape, dtype=self.dtype))
         return self._from_components(tuple(parts))
 
@@ -441,19 +441,10 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         """Validate an element according to this space's check level."""
         self.check_member(x)
 
-    def convert_element(
-        self, x: Any, new_ctx: Context | str | None = None
-    ) -> Any:
-        """Convert each leaf and preserve the configured tree structure."""
-        # Move each leaf through its flat coordinates onto the target context.
-        target = self.convert(new_ctx)
-        converted = []
-        for source_space, target_space, leaf in zip(
-            self.leaf_spaces, target.leaf_spaces, self._components(x)
-        ):
-            coordinates = source_space._flatten_core(leaf)
-            converted.append(target_space._unflatten_core(target.ctx.asarray(coordinates)))
-        return target._from_components(tuple(converted))
+    def _convert_payload(self, payload: Any, target: Any) -> Any:
+        """Convert leaf by leaf; each leaf keeps the representation it is stored in."""
+        rows = zip(self.leaf_spaces, target.leaf_spaces, self._components(payload), strict=True)
+        return target._from_components(tuple(s._convert_payload(leaf, t) for s, t, leaf in rows))
 
 
 # Imported last: the capability subclasses derive from TreeSpace and fill _TREE_REGISTRY.

@@ -88,7 +88,7 @@ class RealField(InnerProductSpace):
         """Return scalar zero in the field's context."""
         return self.ctx.asarray(0.)
 
-    def ones(self):
+    def _ones_core(self):
         """Return scalar one for deterministic probes."""
         return self.ctx.asarray(1.)
 

@@ -180,7 +180,7 @@ class ElementwiseJordanSpace(PyTreeNode, JordanAlgebraSpace, DenseCoordinateSpac
         self._check_unbatched_member(x)
         return self.ops.prod(x, axis=tuple(range(-len(self.shape), 0)))
 
-    def unit(self) -> DenseArray:
+    def _unit_core(self) -> DenseArray:
         """Return the Jordan identity: the all-ones element in the space dtype."""
         return self.ops.ones(self.shape, dtype=self.dtype)
 

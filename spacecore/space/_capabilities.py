@@ -39,14 +39,15 @@ class SupportsOnes(Protocol):
     """A space that can build a deterministic all-ones element.
 
     A declared capability type rather than an ad-hoc ``hasattr`` probe (ADR-005).
-    It is structural because ``ones`` is optional on spaces that are otherwise
+    It is structural because ``_ones_core`` is optional on spaces that are otherwise
     unrelated -- ``TreeSpace`` and ``StackedSpace`` define it, and so may a
     user's non-coordinate space, which is the case that matters: without it,
     such a space can build no non-zero element at all and cannot be probed.
+    A space that implements ``_ones_core`` gets the public ``ones()`` from ``VectorSpace``.
     """
 
-    def ones(self) -> Any:
-        """Return the all-ones element of this space."""
+    def _ones_core(self) -> Any:
+        """Return the all-ones member as the cores take it."""
 
 
 def probe_element(space: Space, ops: Any, dtype: Any) -> Any | None:
@@ -59,7 +60,7 @@ def probe_element(space: Space, ops: Any, dtype: Any) -> Any | None:
     """
     # Prefer the space's own ones; a coordinate space unflattens a ones vector.
     if isinstance(space, SupportsOnes):
-        return space.ones()
+        return space._ones_core()
     if isinstance(space, CoordinateSpace):
         size = math.prod(map(int, space.shape))
         return space._unflatten_core(ops.ones((size,), dtype=dtype))

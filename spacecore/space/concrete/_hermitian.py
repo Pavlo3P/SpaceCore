@@ -158,6 +158,12 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         # A pair of factors (U, d) asks for the low-rank representation.
         return Factors(*data) if isinstance(data, tuple) else data
 
+    def _convert_payload(self, payload: Any, target: Any) -> Any:
+        if isinstance(payload, Factors):  # the weights stay real
+            d = target.ops.asarray(payload.d, dtype=target.ops.real_dtype(target.dtype))
+            return Factors(target.ctx.asarray(payload.U), d)
+        return super()._convert_payload(payload, target)
+
     @checked_method(in_space="self", out_space="self", check_out=False)
     def densify(self, x: Any) -> Any:
         """Return the member as a dense matrix; a factored one is formed as ``U diag(d) U*``."""
@@ -242,7 +248,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         self._check_unbatched_member(x)
         return self.ops.real(self.ops.einsum("...ii->...", x))
 
-    def unit(self) -> DenseArray:
+    def _unit_core(self) -> DenseArray:
         """Return the Jordan identity: the ``n x n`` identity in the space dtype."""
         return self.ops.eye(self.n, dtype=self.dtype)
 

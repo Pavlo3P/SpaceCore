@@ -50,7 +50,7 @@ class DiagonalGeometry(InnerProduct):
 
 
 class MetricArraySpace(ArraySpace, InnerProductSpace):
-    def ones(self):
+    def _ones_core(self):
         """Deterministic non-zero probe element; no coordinate surface needed."""
         return self.ctx.asarray([1., 1.])
 
@@ -271,7 +271,7 @@ def test_strict_probe_skipped_when_no_element_can_be_built():
     ctx = Context(NumpyOps(), dtype=np.float64)
 
     class NoOnes(MetricArraySpace):
-        ones = None   # withdraw the capability
+        _ones_core = None   # withdraw the capability
 
     dom = NoOnes(ctx, (2., 5.))
     assert probe_element(dom, dom.ctx.ops, dom.dtype) is None

@@ -279,10 +279,10 @@ class _LeafwiseJordanMixin(_LeafwiseHostMixin):
         # The determinant of a direct product is the product of the leaves' determinants.
         return reduce(operator.mul, self._leafwise(lambda s, leaf: s._determinant_core(leaf), x))
 
-    def unit(self) -> Any:
+    def _unit_core(self) -> Any:
         """Return the leafwise Jordan identity assembled into a tree element."""
         leaf_spaces = cast("Sequence[JordanAlgebraSpace]", self.leaf_spaces)
-        return self._from_components(tuple(space.unit() for space in leaf_spaces))
+        return self._from_components(tuple(space._unit_core() for space in leaf_spaces))
 
 
 _TREE_REGISTRY.update(build_dispatch_classes(

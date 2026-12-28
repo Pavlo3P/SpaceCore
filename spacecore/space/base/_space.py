@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Literal
 
-from ..._checks import CheckLevel, check_level_at_least
+import optree
+
+from ..._checks import CheckLevel, check_level_at_least, checked_method
 from ...mapping._lazy_algebra import is_recognizably_nonreal
 from ...contextual import ContextBound
 from ..._repr import field_symbol
@@ -64,6 +66,17 @@ class Space(ContextBound):
     def _value(self, payload: Any) -> Any:
         """Inverse of :meth:`_payload`: the data as the user passes it."""
         return payload
+
+    @checked_method(in_space="self")
+    def convert_element(self, x: Any, new_ctx: Any = None) -> Any:
+        """Return the element in ``self.convert(new_ctx)``; a factored or tree member keeps its form."""
+        target = self.convert(new_ctx)
+        return target._wrap(self._convert_payload(x, target))
+
+    def _convert_payload(self, payload: Any, target: "Space") -> Any:
+        """Return ``payload`` as stored data of ``target``, this space on another context."""
+        # A native member may be a registered container of arrays.
+        return optree.tree_map(target.ctx.asarray, payload, namespace="spacecore")
 
     def _wrap(self, payload: Any) -> Element:
         """Return a core's result as an element, without checks."""

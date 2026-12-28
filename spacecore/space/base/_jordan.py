@@ -58,9 +58,13 @@ class JordanAlgebraSpace(VectorSpace):
         """Return the Jordan determinant ``prod_i lambda_i(x)`` of the spectrum."""
         return self._determinant_core(x)
 
-    @abstractmethod
     def unit(self) -> Any:
         """Return the Jordan-algebraic identity element ``e`` (all-ones spectrum)."""
+        return self._wrap(self._unit_core())
+
+    @abstractmethod
+    def _unit_core(self) -> Any:
+        """Return the Jordan identity as the cores take it."""
 
     @abstractmethod
     def _jordan_core(self, x: Any, y: Any) -> Any: ...
