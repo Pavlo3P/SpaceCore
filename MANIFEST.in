@@ -4,6 +4,9 @@ include CONTRIBUTING.md
 recursive-include docs/source *.rst *.py *.css
 recursive-include docs/dev *.md
 recursive-include tests *.py
+include tests/api_coverage_backlog.txt
+include scripts/setup_labels.sh
+include .github/ISSUE_TEMPLATE/*.md
 
 global-exclude *.py[cod]
 global-exclude __pycache__
