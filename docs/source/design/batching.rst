@@ -14,9 +14,11 @@ the arrays have shapes ``(k,) + X.shape`` and ``(k,) + Y.shape``.
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx)
    A = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0]), X, ctx)
-   xs = ctx.asarray([[1.0, 1.0], [2.0, 4.0]])
-   X.stacked(2).check_member(xs)
-   print(A.vapply(xs))
+   batch = X.stacked(2)
+   xs = batch.element(ctx.asarray([[1.0, 1.0], [2.0, 4.0]]))
+   ys = A.vapply(xs)
+   assert ys.space == batch
+   print(ys.value)
 
 .. code-block:: text
 
@@ -36,7 +38,7 @@ Method                      Batched form of
 ==========================  ================================================
 
 * Implement ``_vapply_core`` and ``_rvapply_core`` to vectorize an
-  operator. By default the base class maps ``apply`` over the batch using
+  operator. By default the base class maps ``_apply_core`` over the batch using
   the backend's ``vmap``. JAX and Torch provide native implementations. NumPy
   uses a Python loop and emits a ``RuntimeWarning`` once per class for
   batches larger than 32.
@@ -52,8 +54,9 @@ Method                      Batched form of
   ``(4, 2, 3)``. Use ``base.stacked(8)`` for one axis of eight copies.
 * Call ``cg``, ``lsqr``, ``lanczos_smallest``, ``power_iteration`` and
   ``expm_multiply`` separately for each right-hand side. A batched right-hand
-  side fails the solver's membership check.
+  side belongs to a different space from a single right-hand side.
 * ``lobpcg(A, X0)`` uses one block of starting vectors in
-  ``A.domain.stacked(k)``. Its returned ``result.x`` has the same structure.
+  ``A.domain.stacked(k)``. Build it with ``X0 = A.domain.stacked(k).element(rows)``.
+  The returned ``result.x`` belongs to the same stack.
   For dense vectors, stack the starts as rows. For a native element,
   stack the matching array leaves and keep the element's outer type.

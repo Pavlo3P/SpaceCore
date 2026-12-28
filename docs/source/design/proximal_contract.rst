@@ -2,7 +2,9 @@ Metric proximal operations
 ==========================
 
 ``f.prox(x, step)`` evaluates the closed-form proximal map in the domain's
-metric. If a rule is unavailable, it raises ``CapabilityError``. Evaluating a
+metric. For ``X = f.domain``, pass an element ``x = X.element(data)``.
+The result is an element of ``X``. Read its data through ``.value``.
+If a rule is unavailable, the call raises ``CapabilityError``. Evaluating a
 prox never calls an iterative solver or converts the input to dense form.
 
 .. math::
@@ -27,7 +29,8 @@ Functional                               Prox
 The other sums and products have no registered prox. Neither does a general
 composition ``f @ A``.
 
-Steps and scaling coefficients must be finite real scalars ``> 0``.
+Steps and scaling coefficients must be finite real scalars. Steps must be
+positive and scaling coefficients nonnegative.
 SpaceCore always checks Python scalars. With ``check_level="none"``, the
 caller supplies a valid backend scalar. During tracing SpaceCore can inspect
 its shape and dtype, and leaves its value to the caller.
@@ -39,7 +42,8 @@ Conjugate prox
 --------------
 
 ``f.conjugate_prox(p, step)`` satisfies the Moreau identity in the domain's
-metric. The argument ``p`` represents the dual element through the Riesz map.
+metric. Pass ``p`` as an element of ``f.domain``. For a raw covector ``xi``,
+use the Riesz representer ``p = f.domain.riesz_inverse(xi)``.
 The scaled identity is Beck, *First-Order Methods in Optimization* (2017),
 Theorem 6.45, p. 160, applied to the real Hilbert space of the objective.
 
@@ -66,9 +70,10 @@ A ``Set`` belongs to an ``ambient`` space and exposes ``contains(x)`` for
 membership and ``project(x)`` for projection.
 
 * A custom set supplies ``_project_core`` and optionally ``_contains_core``.
-  The public methods check ambient membership according to the set's check level.
-  Existing public overrides receive the same checks. With the default cores,
-  ``contains`` returns ``None`` and ``project`` raises ``CapabilityError``.
+  The public methods take elements of the ambient space and pass their
+  payloads to the cores. ``project`` wraps its result in the ambient space.
+  With the default cores, ``contains`` returns ``None`` and ``project`` raises
+  ``CapabilityError``.
 * Set ``is_convex = True`` to allow ``IndicatorFunctional(C)``; otherwise its
   constructor raises ``CapabilityError``.
 * ``IndicatorFunctional(C)`` is ``0`` on ``C`` and ``inf`` outside. Its value raises
@@ -90,11 +95,12 @@ interface.
    ctx = sc.Context(sc.NumpyOps(), np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx,
        geometry=sc.WeightedInnerProduct(ctx.asarray([2., 5.])))
-   x = ctx.asarray([-1., 2.])
+   x = X.element(ctx.asarray([-1., 2.]))
 
    f = 0.3 * sc.L1NormFunctional(X)
-   f.prox(x, 0.5)                                                  # [-0.925, 1.97]
-   sc.IndicatorFunctional(sc.NonnegativeOrthant(X)).prox(x, 0.5)   # [0., 2.]
+   np.testing.assert_allclose(f.prox(x, 0.5).value, [-0.925, 1.97])
+   indicator = sc.IndicatorFunctional(sc.NonnegativeOrthant(X))
+   np.testing.assert_allclose(indicator.prox(x, 0.5).value, [0., 2.])
 
 
    class UnitBall(sc.Set):
@@ -104,20 +110,25 @@ interface.
        is_convex = True
 
        def _contains_core(self, x):
-           return self.ambient.norm(x) <= 1
+           return self.ambient._norm_core(x) <= 1
 
        def _project_core(self, x):
-           radius = self.ambient.norm(x)
-           return self.ambient.scale(1 / self.ops.maximum(radius, self.ops.ones_like(radius)), x)
+           radius = self.ambient._norm_core(x)
+           factor = 1 / self.ops.maximum(radius, self.ops.ones_like(radius))
+           return self.ambient._scale_core(factor, x)
 
 
-   sc.IndicatorFunctional(UnitBall(X)).prox(x, 0.5)
+   ball = UnitBall(X)
+   assert not ball.contains(x)
+   z = sc.IndicatorFunctional(ball).prox(x, 0.5)
+   np.testing.assert_allclose(X.norm(z), 1.)
 
 Adding a prox rule
 ------------------
 
 Use ``spacecore.mapping.register`` to register
-``rule(functional, geometry, x, step)``. Return a native element of the domain.
+``rule(functional, geometry, x, step)``. The rule receives the input payload
+as ``x`` and returns the output payload. The public ``prox`` method wraps it.
 
 .. code-block:: python
 
@@ -132,18 +143,19 @@ Use ``spacecore.mapping.register`` to register
            super().__init__(dom, ctx, check_level=check_level)
 
        def _value_core(self, x):
-           return 0.5 * self.domain.real_inner(x, x)
+           return 0.5 * self.domain._real_inner_core(x, x)
 
        def _grad_core(self, x):
            return x
 
    # The prox of ||x||_X^2 / 2 is x / (1 + step) in every geometry, so key on object.
    register("prox", HalfSquaredNorm, object,
-            lambda f, geometry, x, step: f.domain.scale(1 / (1 + step), x))
+            lambda f, geometry, x, step: f.domain._scale_core(1 / (1 + step), x))
 
    ctx = sc.Context(sc.NumpyOps(), np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx)
-   HalfSquaredNorm(X).prox(ctx.asarray([2., 4.]), 1.0)     # [1., 2.]
+   x = X.element(ctx.asarray([2., 4.]))
+   np.testing.assert_allclose(HalfSquaredNorm(X).prox(x, 1.0).value, [1., 2.])
 
 * Lookup selects the unique most-specific registration across both the functional
   and geometry types. Incomparable matches raise an ambiguity error. A rule

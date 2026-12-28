@@ -52,6 +52,6 @@ Capability                       Adds
        print(exc)  # EuclideanElementwiseJordanSpace requires EuclideanInnerProduct.
 
    try:
-       D.star(ctx.asarray([1.0, 2.0]))
+       D.star(D.zeros())
    except AttributeError as exc:
        print(exc)  # 'DenseCoordinateSpace' object has no attribute 'star'

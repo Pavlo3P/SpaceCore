@@ -6,11 +6,17 @@ functional or space. Write hooks for any state those fields cannot rebuild.
 A ``Set`` implements ``_project_core`` and optionally ``_contains_core``
 (:doc:`proximal_contract`).
 
-Cores, not public methods
--------------------------
+Public methods and cores
+------------------------
 
-The public method checks its arguments at the object's ``check_level`` and
-passes them to the core you implement.
+Build an element with ``x = X.element(data)``. With checks enabled, a public
+method verifies that ``x.space`` matches the expected space. It passes
+``x.payload`` to the core and wraps a vector result in its output space.
+For a dense element the payload is an array. A tree keeps its structure,
+and a factored Hermitian element passes its ``Factors`` directly.
+
+Inside a core, call other cores on these payloads. Return a payload for a
+vector result. Scalar values and covectors pass through without a wrapper.
 
 ==========================  ==============================================  ===========================================
 Base class                  Public (checked, inherited)                     Core (you write)
@@ -27,17 +33,22 @@ Base class                  Public (checked, inherited)                     Core
                             ``riesz``, ``riesz_inverse``                    ``_riesz_core``, ``_riesz_inverse_core``
 ==========================  ==============================================  ===========================================
 
+A ``VectorSpace`` also implements ``_zeros_core``. The inherited ``zeros()``
+wraps its result as an element of the space.
+
 A functional implements ``_value_core`` and, when differentiable,
 ``_grad_core``. The default ``_value_and_grad_core`` calls both. The
 differential and derivative cores use ``_grad_core``. A ``LinOp`` implements
-``_apply_core`` and adds ``_rapply_core`` to supply an adjoint. Default batch
-cores call ``vmap`` on a single-element core and issue a one-time warning.
+``_apply_core`` and adds ``_rapply_core`` to supply an adjoint. For a batch of ``N``
+inputs use ``X.stacked(N).element(data)``. The default ``_vapply_core``
+and ``_vvalue_core`` map their single-input cores over the leading axis.
 Override them when you have a batched implementation. The default
 ``InnerProductSpace`` cores delegate to the space's geometry.
 
-``_grad_core`` returns the Riesz gradient in the domain's geometry. If your
-formula gives the coordinate derivative, apply ``self.domain.riesz_inverse(...)``.
-In a Euclidean space this last operation is the identity.
+``_grad_core`` returns the payload of the Riesz gradient in the domain's
+geometry. For a coordinate derivative ``xi``, return
+``self.domain._riesz_inverse_core(xi)``. In a Euclidean space this is
+the identity.
 
 Composites, tree operators and ``linalg`` solvers call the cores of their
 constituents directly. The outer method validates once. A core can assume
@@ -109,8 +120,9 @@ geometry separately with ``InnerProduct``.
 * **A check** subclasses the frozen dataclass ``sc.SpaceCheck``: ``is_valid(space, x)``
   returns a bool, ``error_message(space, x)`` the diagnostic, and the class attribute
   ``minimum_level`` (``"cheap"``, ``"standard"`` or ``"strict"``) picks the levels it
-  runs at. Every checked public method of the space (``add``, ``inner``, ``riesz``,
-  ...) and every operator or functional on it runs the check on its inputs.
+  runs at. ``X.element(data)`` runs the enabled membership checks on the payload.
+  Subsequent calls such as ``X.inner(x, y)`` check ownership without repeating
+  the membership checks on those inputs.
 * **A space** attaches checks with a class attribute ``checks = (...)`` or, when they
   depend on instance state, a ``_local_checks(self)`` method. Each class in the MRO
   contributes its own, so a subclass adds to its parent's checks rather than
@@ -118,8 +130,8 @@ geometry separately with ``InnerProduct``.
   ``_eq_algebra`` when a new field changes the space.
 * **A geometry** subclasses ``sc.InnerProduct`` and implements ``inner``, ``riesz``
   (vector to covector) and ``riesz_inverse``, all taking ``ops`` first and
-  broadcasting over leading batch axes. It is not a checked object: the space's
-  public methods check, then call it. Give it ``__eq__`` (spaces compare their
+  broadcasting over leading batch axes. The space passes raw payloads
+  and covectors to the geometry. Give it ``__eq__`` (spaces compare their
   geometries), ``convert`` when it stores arrays, and optionally
   ``validate_for(space)``. See :doc:`geometry`.
 
@@ -195,26 +207,27 @@ These zero-mean vectors in R^3 form a subspace with a weighted inner product.
    w = ctx.asarray([1.0, 2.0, 4.0])
    Z = ZeroMeanSpace((3,), ctx, geometry=Weighted(w), check_level="standard")
 
-   x = ctx.asarray([1.0, -2.0, 1.0])
-   Z.check_member(x)                                 # passes
+   x = Z.element(ctx.asarray([1.0, -2.0, 1.0]))
    try:
-       Z.add(x, ctx.asarray([1.0, 0.0, 0.0]))        # second argument is not zero-mean
+       Z.element(ctx.asarray([1.0, 0.0, 0.0]))       # the entries must sum to zero
    except sc.SpaceValidationError as err:
        print(err)
 
    cheap = ZeroMeanSpace((3,), ctx, check_level="cheap")
-   cheap.check_member(ctx.asarray([1.0, 0.0, 0.0]))  # "cheap" skips the standard-level check
+   cheap.element(ctx.asarray([1.0, 0.0, 0.0]))       # "cheap" skips the standard-level check
 
    print(Z.inner(x, x), Z.riesz(x))                  # 1 + 8 + 4 = 13, w * x
-   g = sc.SquaredL2NormFunctional(Z).grad(x)         # Riesz gradient in Z's geometry
+   g = sc.SquaredL2NormFunctional(Z).grad(x)
+   assert g.space == Z
+   np.testing.assert_allclose(g.value, x.value)
    Z2 = Z.convert(sc.Context(sc.NumpyOps(), dtype=np.float32))
    assert isinstance(Z2, ZeroMeanSpace) and Z2.atol == Z.atol
    assert Z == ZeroMeanSpace((3,), ctx, geometry=Weighted(w))
    assert Z != ZeroMeanSpace((3,), ctx, geometry=Weighted(w), atol=1e-6)
 
 From ``"standard"`` upward, ``DenseCoordinateSpace`` checks the backend, shape,
-field and dtype before testing the zero-mean condition. ``SquaredL2NormFunctional(Z).grad``
-and ``DenseLinOp`` adjoints on ``Z`` both use ``Weighted``.
+field and dtype before testing the zero-mean condition. The gradient of
+the half squared norm is ``x`` in the space's own geometry.
 
 Example: operator and functional
 --------------------------------
@@ -234,10 +247,10 @@ Example: operator and functional
            self.c = c
 
        def _apply_core(self, x):
-           return self.c * x
+           return self.domain._scale_core(self.c, x)
 
        def _rapply_core(self, y):
-           return self.c * y           # real c: the metric adjoint is c itself
+           return self.domain._scale_core(self.c, y)   # c is real
 
 
    class HalfSquaredNorm(sc.Functional):
@@ -249,7 +262,7 @@ Example: operator and functional
            super().__init__(dom, ctx, check_level=check_level)
 
        def _value_core(self, x):
-           return 0.5 * self.domain.inner(x, x)
+           return 0.5 * self.domain._real_inner_core(x, x)
 
        def _grad_core(self, x):
            return x                    # Riesz gradient of <x, x>/2 in any geometry
@@ -259,12 +272,13 @@ Example: operator and functional
    X = sc.DenseCoordinateSpace((3,), ctx)
    A = ScalarLinOp(2.0, X)
    f = HalfSquaredNorm(X)
-   x = ctx.asarray([1.0, -2.0, 0.5])
+   x = X.element(ctx.asarray([1.0, -2.0, 0.5]))
 
-   A(x), A.H(x)            # checked public methods, inherited
-   f.grad(x)               # checked public grad, calls _grad_core
-   (f @ A)(x), (f @ A).grad(x)   # composition calls the cores
-   A == ScalarLinOp(2.0, X)                    # True: equal fields
+   np.testing.assert_allclose(A(x).value, 2 * x.value)
+   np.testing.assert_allclose(A.H(x).value, A(x).value)
+   np.testing.assert_allclose(f.grad(x).value, x.value)
+   np.testing.assert_allclose((f @ A).grad(x).value, 4 * x.value)
+   assert A == ScalarLinOp(2.0, X)
    A.convert(sc.Context(sc.JaxOps(), dtype=np.float32))   # rebuilt from the fields
 
 ``jax.jit`` accepts both classes as pytrees with these declarations.

@@ -12,7 +12,8 @@ operations and dtype. Passing ``check_level=`` to it raises ``TypeError``.
 
    ctx = sc.Context(sc.NumpyOps(), dtype="float64")
    X = sc.DenseCoordinateSpace((3,), ctx=ctx, check_level="standard")
-   X.check_member(X.ctx.asarray([1.0, 2.0, 3.0]))
+   x = X.element(ctx.asarray([1.0, 2.0, 3.0]))
+   assert x.space == X
    assert X.check_level == "standard"
 
 Validation leaves inputs untouched and raises on failure.
@@ -27,9 +28,9 @@ Level         Adds
 ============  ==================================================================
 ``none``      Nothing optional. Constructor invariants that keep internal
               storage coherent (operator layout, squareness) still run.
-``cheap``     Backend representation, shape/rank, scalar field, exact dtype,
-              tree structure and arity, per-leaf checks.
-``standard``  Hermitian membership, stored-representer membership, scalar
+``cheap``     Element ownership, backend representation, shape, scalar
+              field, exact dtype, tree structure and per-leaf checks.
+``standard``  Dense Hermitian membership, scalar
               output shape, positive weights of ``WeightedInnerProduct``, the
               Hermitian requirement of ``cg``, ``lanczos_smallest`` and
               ``expm_multiply``. The default.
@@ -73,10 +74,15 @@ supply.
 Where checks run
 ----------------
 
-Implement the ``_<op>_core`` methods. The public wrapper, such as ``apply``,
-``value`` or ``inner``, checks the inputs and outputs around the core call.
-A composite calls its parts' cores directly. Its public boundary therefore
-performs the checks once.
+Build the input once with ``x = X.element(data)``. The factory checks its
+payload. A public call such as ``A.apply(x)`` checks the owner against
+``A.domain`` and passes the stored payload to ``_apply_core``. The wrapper
+checks the result and binds it to ``A.codomain``. A composite calls its
+parts' cores directly.
+
+For a factored Hermitian member ``H.element((U, d))``, the space checks the
+factors themselves, even at ``"strict"``. The columns of ``U`` may be
+nonorthogonal and the real weights in ``d`` may have either sign.
 
 Use the following hooks when adding a check.
 

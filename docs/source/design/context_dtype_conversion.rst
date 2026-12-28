@@ -77,9 +77,11 @@ Where conversion happens
 ------------------------
 
 Constructors and explicit conversions can change array representation.
-``space.add`` and ``A.apply`` take their arguments as supplied. The object's
-check level determines which properties they validate. At ``"none"`` a
-backend error may surface later.
+``space.add`` and ``A.apply`` expect elements of their declared spaces.
+For a dense vector, move the data and bind it to the target space with
+``Y.element(Y.ctx.asarray(x.value))``. A factored Hermitian member has two
+arrays, the columns and their real weights. Use ``H.densify(x)`` when a
+computation needs the full matrix.
 
 * ``ctx.asarray(x)`` builds a dense array in ``ctx``. ``ctx.assparse(x)``
   builds a sparse one.
