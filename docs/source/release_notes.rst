@@ -1,6 +1,36 @@
 Release notes
 =============
 
+Version 0.6.1
+-------------
+
+This patch release gives every operator one adjoint policy. A subclass
+implements ``_rapply_core``, the adjoint in the declared inner products, or
+``_euclidean_rapply_core``, the coordinate adjoint, and the operator applies
+the Riesz maps of its endpoints. A class that defines both raises
+``TypeError`` when it is created.
+
+``MatrixFreeLinOp`` follows the same rule through its callbacks. Pass ``None``
+in the ``rapply`` position to give the coordinate adjoint by name:
+
+.. code-block:: python
+
+    A = sc.MatrixFreeLinOp(apply, None, X, Y, euclidean_rapply=reverse)
+
+``MatrixFreeLinOp(apply, None, X, Y)`` is a forward-only operator. Calls with
+``euclidean_adjoint=True`` and ``from_coordinate_adjoint`` work unchanged.
+
+Fixed
+~~~~~
+
+* A matrix-free operator built from a coordinate adjoint keeps its callbacks
+  as supplied and uses the Riesz maps of its current endpoints. In 0.6.0 the
+  adjoint was wrapped around the spaces the operator was built with, so
+  ``rapply`` on a non-Euclidean space raised ``TypeError`` after ``convert`` to
+  another backend.
+* Rebuilding a matrix-free operator, by ``convert`` or a pytree round trip, no
+  longer repeats the construction warning.
+
 Version 0.6.0
 -------------
 

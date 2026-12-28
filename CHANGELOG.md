@@ -7,6 +7,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-28
+
+### Fixed
+
+- A `MatrixFreeLinOp` built from a coordinate adjoint, with `euclidean_adjoint=True` or
+  `from_coordinate_adjoint`, keeps the callbacks as supplied and applies the Riesz maps of its
+  current endpoints on every call. 0.6.0 wrapped the adjoint once, around the spaces the
+  operator was built with. After `convert` to another backend, `rapply` on a non-Euclidean
+  space then raised `TypeError`, because the weights of the old backend met an array of the
+  new one.
+- Rebuilding a `MatrixFreeLinOp`, by `convert` or a pytree round trip, no longer repeats the
+  construction warning about a metric adjoint on a non-Euclidean space.
+
+### Added
+
+- One adjoint policy for every `LinOp`. A subclass implements `_rapply_core`, the adjoint in
+  the declared inner products, or `_euclidean_rapply_core`, the coordinate adjoint, and the
+  operator applies the Riesz maps. Batches have the same choice between `_rvapply_core` and
+  `_euclidean_rvapply_core`; without a batch hook the scalar adjoint is vectorized. A class
+  that defines both forms of one action raises `TypeError` when it is created.
+- `MatrixFreeLinOp` takes `euclidean_rapply=` and `euclidean_rvapply=`. Pass `None` in the
+  `rapply` position: `MatrixFreeLinOp(apply, None, X, Y, euclidean_rapply=reverse)`. Giving
+  both `rapply` and `euclidean_rapply` raises `TypeError`. Existing calls with
+  `euclidean_adjoint=True` work unchanged.
+- A forward-only operator: `MatrixFreeLinOp(apply, None, X, Y)`. Its `rapply` raises
+  `NotImplementedError`.
+
 ## [0.6.0] — 2026-12-28
 
 ### Migration
