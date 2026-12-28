@@ -5,14 +5,15 @@ from typing import Any
 import optree
 
 from .._batching import _leading_batch_size
+from ..space import Element, SpaceValidationError
 from ..space.concrete._stacked import _copy
 from ..linop import LinOp
-from ._utils import LinalgResult, check_input, check_interval, check_tol, require_hermitian_square
+from ._utils import LinalgResult, _check_finite, check_interval, check_tol, require_hermitian_square
 
 
 def lobpcg(
     A: LinOp,
-    X0: Any,
+    X0: Element,
     *,
     largest: bool = False,
     preconditioner: LinOp | None = None,
@@ -25,7 +26,7 @@ def lobpcg(
     The starting block ``X0`` is one element of ``A.domain.stacked(k)``: ``k`` copies of
     a domain element along a leading axis. Each Rayleigh-Ritz step searches the span of
     the current block, its preconditioned residuals and the previous search directions.
-    The solver calls ``A.vapply`` on the three blocks afresh each iteration, so the
+    The solver applies ``A`` to the three blocks afresh each iteration, so the
     reported residuals hold for the returned vectors. Block arithmetic is the domain's
     own scale, axpy and inner product, mapped over the copies; elements need no
     coordinates.
@@ -44,7 +45,7 @@ def lobpcg(
     largest : bool, optional
         Select the largest eigenvalues when true. The default selects the smallest.
     preconditioner : LinOp or None, optional
-        Operator on ``A.domain``, applied to the residual block with ``vapply``. An approximate inverse of a
+        Operator on ``A.domain``, applied to the residual block. An approximate inverse of a
         positive definite shift of ``A`` is one choice. The default uses the identity.
     max_iter : int, optional
         Maximum number of block iterations, static under ``jax.jit``.
@@ -88,7 +89,8 @@ def lobpcg(
     >>> X = sc.DenseCoordinateSpace((6,), ctx)
     >>> A = sc.DiagonalLinOp(ctx.asarray([5.0, 1.0, 4.0, 2.0, 6.0, 3.0]), X, ctx)
     >>> rng = np.random.default_rng(0)
-    >>> result = sc.lobpcg(A, ctx.asarray(rng.standard_normal((2, 6))), tol=1e-10)
+    >>> X0 = X.stacked(2).element(ctx.asarray(rng.standard_normal((2, 6))))
+    >>> result = sc.lobpcg(A, X0, tol=1e-10)
     >>> np.allclose(result.eigenvalue, [1.0, 2.0])
     True
     """
@@ -96,11 +98,20 @@ def lobpcg(
     max_iter = check_interval(max_iter, "max_iter")
     check_tol(A.ops, tol=tol)
     ops, dom = A.ops, A.domain
-    k = _leading_batch_size(dom, X0, require_axis=True)
+    checked = dom._checks_at_least("cheap")
+    if checked and not hasattr(X0, "space"):
+        raise SpaceValidationError("lobpcg requires an element of A.domain.stacked(k).")
+    # Reuse the block owner so tracing never needs to construct a stack.
+    stack = X0.space
+    X0 = stack._unwrap(X0)
+    k = _leading_batch_size(stack, X0, require_axis=True)
     if k < 1:
         raise ValueError("lobpcg needs at least one starting element.")
-    if dom._checks_at_least("cheap"):  # build no stack when checks are off, as under tracing
-        check_input(dom.stacked(k), X0)
+    if checked:
+        expected = dom.stacked(k)
+        if stack != expected:
+            raise SpaceValidationError(f"lobpcg requires an element of {expected!r}, got {stack!r}.")
+        _check_finite(expected, X0)
     if preconditioner is not None:
         if not isinstance(preconditioner, LinOp):
             raise TypeError(f"lobpcg: preconditioner must be a LinOp, got {type(preconditioner).__name__}.")
@@ -192,6 +203,4 @@ def lobpcg(
         cond_fun, body_fun, (0, X, AX, optree.tree_map(ops.zeros_like, X, namespace="spacecore"), theta, residual_norms(residuals(X, AX, theta)), full)
     )
     # A zero Ritz vector has a zero residual; only a block that kept k directions certifies.
-    # Same representation as X0: mapped copies would label a bound block with the unstacked space.
-    X = optree.tree_unflatten(optree.tree_structure(X0, namespace="spacecore"), optree.tree_leaves(X, namespace="spacecore"))
-    return LinalgResult(X, (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)
+    return LinalgResult(stack._wrap(X), (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)

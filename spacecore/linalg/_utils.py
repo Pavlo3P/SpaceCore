@@ -103,12 +103,6 @@ def unwrap_input(space: Any, x: Any) -> Any:
     return payload
 
 
-def check_input(space: Any, x: Any) -> None:
-    """Check membership and finiteness of a raw solver input."""
-    space.check_member(x)
-    _check_finite(space, x)
-
-
 def _check_finite(space: Any, x: Any) -> None:
     """Check finite coordinates at ``standard`` (eager only).
 
@@ -234,10 +228,11 @@ class LinalgResult(NamedTuple):
 
     Parameters
     ----------
-    x : array-like
+    x : Element
         The computed element: the solution (:func:`cg`, :func:`lsqr`), the eigenvector
         estimate (:func:`power_iteration`, :func:`lanczos_smallest`), or the action
-        ``exp(t * A) @ v`` (:func:`expm_multiply`).
+        ``exp(t * A) @ v`` (:func:`expm_multiply`), or the block of Ritz vectors
+        (:func:`lobpcg`).
     converged : bool-like
         Whether the solver's stopping test was met.
     num_iters : int-like

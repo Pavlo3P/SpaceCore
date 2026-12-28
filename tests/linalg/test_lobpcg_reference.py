@@ -30,7 +30,7 @@ def test_preconditioned_weighted_tree_against_scipy(backend_name, dtype):
     A, P = sc.BlockDiagonalLinOp(blocks), sc.BlockDiagonalLinOp(preconds)
     K, w = la.block_diag(*stiffness), np.concatenate(weights)
     start = rng.normal(size=(len(w), 2))
-    starts = {"u": ctx.asarray(start.T[:, :9]), "v": ctx.asarray(start.T[:, 9:])}  # one element of T.stacked(k)
+    starts = A.domain.stacked(2).element({"u": ctx.asarray(start.T[:, :9]), "v": ctx.asarray(start.T[:, 9:])})
     reference, _ = scipy_lobpcg(K, start, B=np.diag(w), M=np.diag(1 / K.diagonal()),
                                 largest=False, tol=1e-10, maxiter=120)
     np.testing.assert_allclose(reference, la.eigh(K, np.diag(w), eigvals_only=True)[:2], atol=1e-10, rtol=0)
@@ -47,7 +47,9 @@ def test_preconditioned_weighted_tree_against_scipy(backend_name, dtype):
         runs.append(torch.compile(solve, fullgraph=True))
     for run in runs:
         result = run(starts)
-        V = np.concatenate([to_numpy(result.x["u"]), to_numpy(result.x["v"])], axis=1).T
+        assert result.x.space == starts.space
+        vectors = result.x.value
+        V = np.concatenate([to_numpy(vectors["u"]), to_numpy(vectors["v"])], axis=1).T
         theta = to_numpy(result.eigenvalue)
         assert bool(to_numpy(result.converged))
         np.testing.assert_allclose(theta, reference, atol=5e-6, rtol=0)
