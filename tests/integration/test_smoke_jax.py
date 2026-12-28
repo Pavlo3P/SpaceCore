@@ -24,6 +24,7 @@ def test_smoke_jax_conversion_workflow():
     )
 
     converted = op.convert(jx_ctx)
-    y = converted.apply(jx_ctx.asarray([7.0, 8.0]))
+    y = converted.apply(converted.domain.element(jx_ctx.asarray([7.0, 8.0])))
 
-    assert np.allclose(to_numpy(y), [23.0, 53.0, 83.0])
+    assert y.space == converted.codomain
+    assert np.allclose(to_numpy(y.value), [23.0, 53.0, 83.0])

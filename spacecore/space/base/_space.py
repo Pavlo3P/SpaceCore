@@ -55,7 +55,7 @@ class Space(ContextBound):
         """Return ``data`` as an element of this space, checked at this space's level."""
         payload = self._payload(data)
         self.check_member(payload)
-        return Element(self, payload)
+        return self._wrap(payload)  # a scalar field keeps its scalars raw
 
     def _payload(self, data: Any) -> Any:
         """Turn user data into what the cores take; a family with several representations picks one here."""

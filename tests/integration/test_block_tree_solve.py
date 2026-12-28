@@ -21,7 +21,7 @@ def test_product_block_solve_matches_dense_normal_equations():
     assert bool(solution.converged)
     assert solution.x.space == normal.domain
     assert isinstance(solution.x.value, tuple)
-    np.testing.assert_allclose(solution.x[0], expected[:2], atol=1e-12)
-    np.testing.assert_allclose(solution.x[1], expected[2:], atol=1e-12)
-    for actual, target in zip(normal._apply_core(solution.x.value), rhs, strict=True):
+    np.testing.assert_allclose(solution.x.value[0], expected[:2], atol=1e-12)
+    np.testing.assert_allclose(solution.x.value[1], expected[2:], atol=1e-12)
+    for actual, target in zip(normal.apply(solution.x).value, rhs, strict=True):
         np.testing.assert_allclose(actual, target, atol=1e-12)
