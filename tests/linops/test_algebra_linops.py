@@ -23,6 +23,7 @@ import pytest
 
 import spacecore as sc
 
+from tests.linalg._helpers import backend_params, make_ctx
 from tests._helpers import (
     has_jax,
     has_torch,
@@ -39,24 +40,25 @@ class TestIdentityLinOp:
     def test_apply_returns_input(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.IdentityLinOp(X, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(op.apply(x), x)
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(op.apply(x).value, x.value)
 
-    def test_apply_unchecked_returns_literal_input(self, numpy_ctx):
-        """With checks disabled, ``apply(x)`` and ``rapply(x)`` return the literal ``x``."""
+    def test_apply_unchecked_reuses_input_payload(self, numpy_ctx):
+        """With checks disabled both actions reuse the original array."""
         X = sc.DenseCoordinateSpace((3,), numpy_ctx, check_level="none")
         op = sc.IdentityLinOp(X, numpy_ctx, check_level="none")
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         assert op.check_level == "none"
-        assert op.apply(x) is x
-        # rapply is a distinct code branch; confirm it is also a literal pass-through.
-        assert op.rapply(x) is x
+        for action in (op.apply, op.rapply):
+            result = action(x)
+            assert result.space == X
+            assert result.value is x.value
 
     def test_rapply_returns_input(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.IdentityLinOp(X, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(op.rapply(x), x)
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(op.rapply(x).value, x.value)
 
     def test_to_dense_is_identity_matrix(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -90,23 +92,23 @@ class TestZeroLinOp:
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.ZeroLinOp(X, Y, numpy_ctx)
-        out = op.apply(numpy_ctx.asarray([1.0, 2.0]))
-        np.testing.assert_allclose(out, np.zeros(3))
+        out = op.apply(X.element(numpy_ctx.asarray([1.0, 2.0])))
+        np.testing.assert_allclose(out.value, np.zeros(3))
 
     def test_rapply_returns_domain_zero(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.ZeroLinOp(X, Y, numpy_ctx)
-        out = op.rapply(numpy_ctx.asarray([1.0, 2.0, 3.0]))
-        np.testing.assert_allclose(out, np.zeros(2))
+        out = op.rapply(Y.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))
+        np.testing.assert_allclose(out.value, np.zeros(2))
 
     def test_H_is_zero_with_swapped_spaces(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.ZeroLinOp(X, Y, numpy_ctx)
         # H.apply(y) returns op.rapply(y), which is domain.zeros() of shape (2,).
-        out = op.H.apply(numpy_ctx.asarray([1.0, 2.0, 3.0]))
-        np.testing.assert_allclose(out, np.zeros(2))
+        out = op.H.apply(Y.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))
+        np.testing.assert_allclose(out.value, np.zeros(2))
 
     def test_is_hermitian_true_when_square(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -141,7 +143,7 @@ class TestScaledLinOp:
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         identity = sc.IdentityLinOp(X, numpy_ctx)
         op = sc.ScaledLinOp(3.0, identity)
-        np.testing.assert_allclose(op.apply(numpy_ctx.asarray([1.0, 2.0, 3.0])),
+        np.testing.assert_allclose(op.apply(X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))).value,
                                    [3.0, 6.0, 9.0])
 
     def test_rapply_conjugates_scalar_on_complex(self, numpy_complex_ctx):
@@ -150,16 +152,16 @@ class TestScaledLinOp:
         identity = sc.IdentityLinOp(X, numpy_complex_ctx)
         alpha = 2.0 + 3.0j
         op = sc.ScaledLinOp(alpha, identity)
-        y = numpy_complex_ctx.asarray([1.0 + 0.0j, 0.0 + 1.0j])
-        np.testing.assert_allclose(op.rapply(y),
-                                   np.conj(alpha) * to_numpy(y))
+        y = X.element(numpy_complex_ctx.asarray([1.0 + 0.0j, 0.0 + 1.0j]))
+        np.testing.assert_allclose(op.rapply(y).value,
+                                   np.conj(alpha) * to_numpy(y.value))
 
     def test_rapply_real_scalar_is_unchanged(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         identity = sc.IdentityLinOp(X, numpy_ctx)
         op = sc.ScaledLinOp(2.5, identity)
-        y = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(op.rapply(y), [2.5, 5.0, 7.5])
+        y = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(op.rapply(y).value, [2.5, 5.0, 7.5])
 
     def test_scalar_property(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -176,16 +178,16 @@ class TestSumLinOp:
         a = sc.IdentityLinOp(X, numpy_ctx)
         b = sc.IdentityLinOp(X, numpy_ctx)
         op = sc.SumLinOp((a, b))
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(op.apply(x), 2.0 * to_numpy(x))
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(op.apply(x).value, 2.0 * to_numpy(x.value))
 
     def test_rapply_sums_part_adjoints(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         a = sc.IdentityLinOp(X, numpy_ctx)
         b = sc.IdentityLinOp(X, numpy_ctx)
         op = sc.SumLinOp((a, b))
-        y = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(op.rapply(y), 2.0 * to_numpy(y))
+        y = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(op.rapply(y).value, 2.0 * to_numpy(y.value))
 
     def test_parts_property(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -204,8 +206,8 @@ class TestComposedLinOp:
         A = sc.DenseLinOp(numpy_ctx.asarray([[2.0, 0.0], [0.0, 3.0]]), X, X, numpy_ctx)
         B = sc.DenseLinOp(numpy_ctx.asarray([[5.0, 0.0], [0.0, 7.0]]), X, X, numpy_ctx)
         op = sc.ComposedLinOp(A, B)  # A @ B
-        x = numpy_ctx.asarray([1.0, 1.0])
-        np.testing.assert_allclose(op.apply(x), [10.0, 21.0])
+        x = X.element(numpy_ctx.asarray([1.0, 1.0]))
+        np.testing.assert_allclose(op.apply(x).value, [10.0, 21.0])
 
     def test_rapply_is_right_H_of_left_H(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -213,8 +215,8 @@ class TestComposedLinOp:
         B = sc.DenseLinOp(numpy_ctx.asarray([[5.0, 0.0], [0.0, 7.0]]), X, X, numpy_ctx)
         op = sc.ComposedLinOp(A, B)
         # (A @ B).rapply(y) = B.rapply(A.rapply(y)) = B^T A^T y
-        y = numpy_ctx.asarray([1.0, 1.0])
-        np.testing.assert_allclose(op.rapply(y), [10.0, 21.0])
+        y = X.element(numpy_ctx.asarray([1.0, 1.0]))
+        np.testing.assert_allclose(op.rapply(y).value, [10.0, 21.0])
 
 
 # ===========================================================================
@@ -312,9 +314,33 @@ class TestMatrixFreeLinOp:
             return x * 2.0
 
         op = sc.MatrixFreeLinOp(fwd, lambda y: y, X, X, numpy_ctx)
-        out = op.apply(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        out = op.apply(X.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))
         assert called == ["fwd"]
-        np.testing.assert_allclose(out, [2.0, 4.0, 6.0])
+        np.testing.assert_allclose(out.value, [2.0, 4.0, 6.0])
+
+    @pytest.mark.parametrize(("backend", "dtype"), backend_params(cupy=False))
+    def test_matrix_free_actions_receive_stored_factors(self, backend, dtype):
+        ctx = make_ctx(backend, dtype, check_level="standard" if backend == "numpy" else "none")
+        H = sc.HermitianSpace(3, ctx=ctx)
+        x = H.element((ctx.asarray([[1.0], [2.0], [3.0]]), ctx.asarray([-2.0])))
+
+        def double(factors):
+            return sc.Factors(factors.U, 2 * factors.d)
+
+        op = sc.MatrixFreeLinOp(double, double, H, H)
+
+        def both(v):
+            return op.apply(v), op.rapply(v)
+
+        if backend == "jax":
+            both = pytest.importorskip("jax").jit(both)
+        elif backend == "torch":
+            both = pytest.importorskip("torch").compile(both, fullgraph=True)
+        for result in both(x):
+            assert result.space == H
+            assert isinstance(result.value, sc.Factors)
+            np.testing.assert_array_equal(to_numpy(result.value.U), to_numpy(x.value.U))
+            np.testing.assert_array_equal(to_numpy(result.value.d), [-4.0])
 
     def test_rapply_uses_supplied_reverse_verbatim(self, numpy_ctx):
         """ADR-009: ``rapply`` calls the user callable directly, no Riesz wrapping."""
@@ -333,9 +359,9 @@ class TestMatrixFreeLinOp:
         op = sc.MatrixFreeLinOp(
             lambda x: x, rev, X, X, numpy_ctx, euclidean_adjoint=False
         )
-        out = op.rapply(numpy_ctx.asarray([1.0, 2.0]))
+        out = op.rapply(X.element(numpy_ctx.asarray([1.0, 2.0])))
         assert len(called) == 1
-        np.testing.assert_allclose(out, [5.0, 10.0])
+        np.testing.assert_allclose(out.value, [5.0, 10.0])
 
     def test_pytree_round_trip_preserves_callables(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -349,9 +375,9 @@ class TestMatrixFreeLinOp:
         op = sc.MatrixFreeLinOp(fwd, rev, X, X, numpy_ctx)
         children, aux = op.tree_flatten()
         rebuilt = sc.MatrixFreeLinOp.tree_unflatten(aux, children)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        np.testing.assert_allclose(rebuilt.apply(x), op.apply(x))
-        np.testing.assert_allclose(rebuilt.rapply(x), op.rapply(x))
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        np.testing.assert_allclose(rebuilt.apply(x).value, op.apply(x).value)
+        np.testing.assert_allclose(rebuilt.rapply(x).value, op.rapply(x).value)
 
 
 # ===========================================================================
@@ -365,8 +391,8 @@ class TestAdjointViewLinOp:
             numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]), X, Y, numpy_ctx,
         )
         view = A.H
-        y = numpy_ctx.asarray([1.0, -1.0, 2.0])
-        np.testing.assert_allclose(view.apply(y), A.rapply(y))
+        y = Y.element(numpy_ctx.asarray([1.0, -1.0, 2.0]))
+        np.testing.assert_allclose(view.apply(y).value, A.rapply(y).value)
 
     def test_view_rapply_equals_op_apply(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -375,8 +401,8 @@ class TestAdjointViewLinOp:
             numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]), X, Y, numpy_ctx,
         )
         view = A.H
-        x = numpy_ctx.asarray([1.0, 2.0])
-        np.testing.assert_allclose(view.rapply(x), A.apply(x))
+        x = X.element(numpy_ctx.asarray([1.0, 2.0]))
+        np.testing.assert_allclose(view.rapply(x).value, A.apply(x).value)
 
     def test_view_H_returns_original(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -487,9 +513,9 @@ def _algebra_cases(ctx):
     C = sc.DenseLinOp(
         ctx.asarray([[2.0 - 1.0j, -0.5 + 0.25j], [1.25 + 2.0j, -3.0 + 0.5j]]), dom, dom, ctx,
     )
-    x = ctx.asarray([2.0 - 1.0j, -0.5 + 0.25j])
-    y = ctx.asarray([1.0 + 0.5j, -2.0j, 0.75 - 1.25j])
-    z = ctx.asarray([-1.0 + 0.5j, 2.0 - 0.25j])
+    x = dom.element(ctx.asarray([2.0 - 1.0j, -0.5 + 0.25j]))
+    y = cod.element(ctx.asarray([1.0 + 0.5j, -2.0j, 0.75 - 1.25j]))
+    z = dom.element(ctx.asarray([-1.0 + 0.5j, 2.0 - 0.25j]))
     matrix_free = sc.MatrixFreeLinOp(
         lambda v: matrix @ v,
         lambda w: ctx.ops.conj(ctx.ops.transpose(matrix)) @ w,
@@ -546,8 +572,8 @@ class TestMatrixFreeFromCoordinateAdjoint:
         codomain = fixture["codomain"]
         matrix = numpy_ctx.asarray(fixture["matrix_np"])
         metric_adjoint_np = fixture["metric_adjoint_np"]
-        x = fixture["x"]
-        y = fixture["y"]
+        x = fixture["domain"].element(fixture["x"])
+        y = fixture["codomain"].element(fixture["y"])
 
         def apply(z):
             return matrix @ z
@@ -558,9 +584,9 @@ class TestMatrixFreeFromCoordinateAdjoint:
         op = sc.MatrixFreeLinOp.from_coordinate_adjoint(
             apply, coordinate_rapply, domain, codomain, numpy_ctx,
         )
-        np.testing.assert_allclose(to_numpy(op.apply(x)), to_numpy(apply(x)))
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), metric_adjoint_np @ to_numpy(y))
-        assert not np.allclose(to_numpy(op.rapply(y)), to_numpy(coordinate_rapply(y)))
+        np.testing.assert_allclose(op.apply(x).value, apply(x.value))
+        np.testing.assert_allclose(op.rapply(y).value, metric_adjoint_np @ y.value)
+        assert not np.allclose(op.rapply(y).value, coordinate_rapply(y.value))
         _assert_adjoint_identity(op, x, y)
 
     def test_distinct_from_direct_constructor(self, numpy_ctx):
@@ -570,7 +596,7 @@ class TestMatrixFreeFromCoordinateAdjoint:
         codomain = fixture["codomain"]
         matrix = numpy_ctx.asarray(fixture["matrix_np"])
         metric_adjoint = numpy_ctx.asarray(fixture["metric_adjoint_np"])
-        y = fixture["y"]
+        y = fixture["codomain"].element(fixture["y"])
 
         def apply(z):
             return matrix @ z
@@ -589,29 +615,29 @@ class TestMatrixFreeFromCoordinateAdjoint:
         )
         assert direct.rapply_fn is metric_rapply
         assert wrapped.rapply_fn is not coordinate_rapply
-        np.testing.assert_allclose(to_numpy(direct.rapply(y)), to_numpy(metric_rapply(y)))
-        np.testing.assert_allclose(to_numpy(wrapped.rapply(y)), to_numpy(metric_rapply(y)))
-        assert not np.allclose(to_numpy(wrapped.rapply(y)), to_numpy(coordinate_rapply(y)))
+        np.testing.assert_allclose(direct.rapply(y).value, metric_rapply(y.value))
+        np.testing.assert_allclose(wrapped.rapply(y).value, metric_rapply(y.value))
+        assert not np.allclose(wrapped.rapply(y).value, coordinate_rapply(y.value))
 
     def test_direct_constructor_rapply_not_riesz_wrapped_on_non_euclidean(self, numpy_ctx):
         """ADR-009: a directly supplied ``rapply`` is used verbatim, never Riesz-corrected."""
         fixture = _non_euclidean_matrix_free_fixture(numpy_ctx)
         op = fixture["op"]
-        x = fixture["x"]
-        y = fixture["y"]
+        x = fixture["domain"].element(fixture["x"])
+        y = fixture["codomain"].element(fixture["y"])
         matrix_np = fixture["matrix_np"]
         metric_adjoint_np = fixture["metric_adjoint_np"]
         gx = fixture["gx"]
         gy = fixture["gy"]
 
-        expected_reverse = metric_adjoint_np @ to_numpy(y)
+        expected_reverse = metric_adjoint_np @ y.value
         double_corrected = (
-            np.diag(1.0 / gx) @ metric_adjoint_np @ np.diag(gy) @ to_numpy(y)
+            np.diag(1.0 / gx) @ metric_adjoint_np @ np.diag(gy) @ y.value
         )
-        np.testing.assert_allclose(to_numpy(op.apply(x)), matrix_np @ to_numpy(x))
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), expected_reverse)
-        assert not np.allclose(to_numpy(op.rapply(y)), matrix_np.T @ to_numpy(y))
-        assert not np.allclose(to_numpy(op.rapply(y)), double_corrected)
+        np.testing.assert_allclose(op.apply(x).value, matrix_np @ x.value)
+        np.testing.assert_allclose(op.rapply(y).value, expected_reverse)
+        assert not np.allclose(op.rapply(y).value, matrix_np.T @ y.value)
+        assert not np.allclose(op.rapply(y).value, double_corrected)
         _assert_adjoint_identity(op, x, y)
 
     def test_method_based_riesz_space_is_accepted(self, numpy_ctx):
@@ -637,7 +663,7 @@ class TestMatrixFreeFromCoordinateAdjoint:
             numpy_ctx.asarray([[1.0, 2.0], [3.0, -1.0]]), space, space, numpy_ctx,
         )
         _assert_adjoint_identity(
-            op, numpy_ctx.asarray([0.25, -1.5]), numpy_ctx.asarray([2.0, -0.5]),
+            op, space.element(numpy_ctx.asarray([0.25, -1.5])), space.element(numpy_ctx.asarray([2.0, -0.5])),
         )
 
     def test_convert_preserves_direct_reverse_without_riesz(self, numpy_ctx):
@@ -664,11 +690,11 @@ class TestMatrixFreeFromCoordinateAdjoint:
         )
         converted = op.convert(new_ctx)
         assert converted is not op
-        x = new_ctx.asarray([0.25, -1.5])
-        y = new_ctx.asarray([2.0, -0.5, 1.25])
+        x = converted.domain.element(new_ctx.asarray([0.25, -1.5]))
+        y = converted.codomain.element(new_ctx.asarray([2.0, -0.5, 1.25]))
 
         assert converted.rapply_fn is rapply
-        np.testing.assert_allclose(to_numpy(converted.rapply(y)), to_numpy(rapply(y)))
+        np.testing.assert_allclose(converted.rapply(y).value, rapply(y.value))
         _assert_adjoint_identity(converted, x, y)
 
     def test_convert_preserves_batched_reverse(self, numpy_ctx):
@@ -695,9 +721,9 @@ class TestMatrixFreeFromCoordinateAdjoint:
         converted = op.convert(new_ctx)
         assert converted is not op
         ys = new_ctx.asarray([[2.0, -0.5, 1.25], [-1.0, 3.0, 0.75]])
-        expected = np.stack([to_numpy(converted.rapply(y)) for y in ys], axis=0)
+        expected = np.stack([converted.rapply(converted.codomain.element(y)).value for y in ys])
 
-        np.testing.assert_allclose(to_numpy(converted.rvapply(ys)), expected)
+        np.testing.assert_allclose(converted.rvapply(converted.codomain.stacked(2).element(ys)).value, expected)
         assert calls["rvapply"] == 1
 
     def test_convert_without_rvapply_uses_fallback(self, numpy_ctx):
@@ -713,11 +739,11 @@ class TestMatrixFreeFromCoordinateAdjoint:
         converted = op.convert(new_ctx)
         assert converted is not op
         ys = new_ctx.asarray([[2.0, -0.5, 1.25], [-1.0, 3.0, 0.75]])
-        expected = np.stack([to_numpy(converted.rapply(y)) for y in ys], axis=0)
+        expected = np.stack([converted.rapply(converted.codomain.element(y)).value for y in ys])
 
         assert op.rvapply_fn is None
         assert converted.rvapply_fn is None
-        np.testing.assert_allclose(to_numpy(converted.rvapply(ys)), expected)
+        np.testing.assert_allclose(converted.rvapply(converted.codomain.stacked(2).element(ys)).value, expected)
 
 
 # ===========================================================================
@@ -744,7 +770,7 @@ class TestAlgebraClassHierarchy:
         assert isinstance(sc.ZeroLinOp(A.domain, A.codomain, A.ctx), sc.LinOp)
         assert isinstance(sc.IdentityLinOp(A.domain, A.ctx), sc.LinOp)
         assert isinstance(
-            sc.MatrixFreeLinOp(A.apply, A.rapply, A.domain, A.codomain, A.ctx), sc.LinOp,
+            sc.MatrixFreeLinOp(A._apply_core, A._rapply_core, A.domain, A.codomain, A.ctx), sc.LinOp,
         )
 
     def test_classes_subclass_linop(self):
@@ -784,10 +810,6 @@ class TestScaledBatchedDispatch:
                 super().__init__(shape, ctx)
 
             def _scale_core(self, a, x):
-                self.counter["scale"] += 1
-                return super().scale(a, x)
-
-            def _scale_core(self, a, x):
                 self.counter["scale_core"] += 1
                 return super()._scale_core(a, x)
 
@@ -798,26 +820,26 @@ class TestScaledBatchedDispatch:
             def _convert(self, new_ctx):
                 return CountingVectorSpace(self.shape, new_ctx, self.counter)
 
-        domain_counter = {"scale": 0, "scale_core": 0, "scale_batch": 0}
-        codomain_counter = {"scale": 0, "scale_core": 0, "scale_batch": 0}
+        domain_counter = {"scale_core": 0, "scale_batch": 0}
+        codomain_counter = {"scale_core": 0, "scale_batch": 0}
         X = CountingVectorSpace((2,), numpy_ctx, domain_counter)
         Y = CountingVectorSpace((2,), numpy_ctx, codomain_counter)
         A = sc.DenseLinOp(numpy_ctx.asarray([[1.0, 2.0], [3.0, -1.0]]), X, Y, numpy_ctx)
         op = 3.0 * A
+        Y.scale = lambda *args: pytest.fail("unexpected public scale call")
 
-        op.apply(numpy_ctx.asarray([1.0, -2.0]))
+        op.apply(X.element(numpy_ctx.asarray([1.0, -2.0])))
         # Fused core scale on the codomain; no redundant checked ``scale``.
         assert codomain_counter["scale_core"] == 1
-        assert codomain_counter["scale"] == 0
         assert domain_counter["scale_core"] == 0
 
-        op.rapply(numpy_ctx.asarray([0.5, 4.0]))
+        op.rapply(Y.element(numpy_ctx.asarray([0.5, 4.0])))
         assert domain_counter["scale_core"] == 1
 
-        op.vapply(numpy_ctx.asarray([[1.0, -2.0], [0.5, 4.0]]))
+        op.vapply(X.stacked(2).element(numpy_ctx.asarray([[1.0, -2.0], [0.5, 4.0]])))
         assert codomain_counter["scale_batch"] == 1
 
-        op.rvapply(numpy_ctx.asarray([[0.5, 4.0], [3.0, -1.0]]))
+        op.rvapply(Y.stacked(2).element(numpy_ctx.asarray([[0.5, 4.0], [3.0, -1.0]])))
         assert domain_counter["scale_batch"] == 1
 
 
@@ -845,11 +867,11 @@ class TestSumBatchedDispatch:
         B = sc.DenseLinOp(numpy_ctx.asarray([[0.5, -4.0], [2.0, 5.0]]), X, Y, numpy_ctx)
         op = A + B
 
-        op.vapply(numpy_ctx.asarray([[1.0, 2.0], [-1.0, 0.5]]))
+        op.vapply(X.stacked(2).element(numpy_ctx.asarray([[1.0, 2.0], [-1.0, 0.5]])))
         assert codomain_counter["calls"] == 1
         assert domain_counter["calls"] == 0
 
-        op.rvapply(numpy_ctx.asarray([[5.0, -2.0], [0.5, -1.0]]))
+        op.rvapply(Y.stacked(2).element(numpy_ctx.asarray([[5.0, -2.0], [0.5, -1.0]])))
         assert domain_counter["calls"] == 1
 
 
@@ -863,11 +885,11 @@ class TestPythonSumBuiltin:
         A = sc.DenseLinOp(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]), X, X, numpy_ctx)
         B = sc.DenseLinOp(numpy_ctx.asarray([[0.5, 1.0], [1.5, 2.0]]), X, X, numpy_ctx)
         C = sc.DenseLinOp(numpy_ctx.asarray([[-2.0, -4.0], [-6.0, -8.0]]), X, X, numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = X.element(numpy_ctx.asarray([2.0, -1.0]))
 
         op = sum([A, B, C])
-        expected = to_numpy(A.apply(x)) + to_numpy(B.apply(x)) + to_numpy(C.apply(x))
-        np.testing.assert_allclose(to_numpy(op.apply(x)), expected)
+        expected = to_numpy(A.apply(x).value) + to_numpy(B.apply(x).value) + to_numpy(C.apply(x).value)
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), expected)
 
     def test_zero_plus_op_is_op(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -904,10 +926,10 @@ class TestMatrixFreeBatchedCallbacks:
         xs = numpy_ctx.asarray([[7.0, 8.0], [1.0, -1.0]])
         ys = numpy_ctx.asarray([[1.0, -1.0, 2.0], [0.0, 3.0, -2.0]])
 
-        expected_v = np.stack([to_numpy(op.apply(x)) for x in xs], axis=0)
-        expected_rv = np.stack([to_numpy(op.rapply(y)) for y in ys], axis=0)
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), expected_v)
-        np.testing.assert_allclose(to_numpy(op.rvapply(ys)), expected_rv)
+        expected_v = np.stack([to_numpy(op.apply(dom.element(x)).value) for x in xs], axis=0)
+        expected_rv = np.stack([to_numpy(op.rapply(cod.element(y)).value) for y in ys], axis=0)
+        np.testing.assert_allclose(to_numpy(op.vapply(dom.stacked(2).element(xs)).value), expected_v)
+        np.testing.assert_allclose(to_numpy(op.rvapply(cod.stacked(2).element(ys)).value), expected_rv)
         assert calls == {"vapply": 1, "rvapply": 1}
 
     def test_vapply_rvapply_fall_back_when_callbacks_absent(self, numpy_ctx):
@@ -926,10 +948,10 @@ class TestMatrixFreeBatchedCallbacks:
         xs = numpy_ctx.asarray([[7.0, 8.0], [1.0, -1.0]])
         ys = numpy_ctx.asarray([[1.0, -1.0, 2.0], [0.0, 3.0, -2.0]])
 
-        expected_v = np.stack([to_numpy(op.apply(x)) for x in xs], axis=0)
-        expected_rv = np.stack([to_numpy(op.rapply(y)) for y in ys], axis=0)
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), expected_v)
-        np.testing.assert_allclose(to_numpy(op.rvapply(ys)), expected_rv)
+        expected_v = np.stack([to_numpy(op.apply(dom.element(x)).value) for x in xs], axis=0)
+        expected_rv = np.stack([to_numpy(op.rapply(cod.element(y)).value) for y in ys], axis=0)
+        np.testing.assert_allclose(to_numpy(op.vapply(dom.stacked(2).element(xs)).value), expected_v)
+        np.testing.assert_allclose(to_numpy(op.rvapply(cod.stacked(2).element(ys)).value), expected_rv)
 
 
 # ===========================================================================
@@ -964,8 +986,8 @@ class TestCrossBackendAlgebraAdjointIdentity:
     def test_complex_adjoint_identity(self, backend_name, dtype, case_index):
         ctx = sc.Context(_ops_for_backend(backend_name), dtype=dtype)
         op, x, y = _algebra_cases(ctx)[case_index]
-        lhs = ctx.ops.vdot(op.apply(x), y)
-        rhs = ctx.ops.vdot(x, op.rapply(y))
+        lhs = ctx.ops.vdot(op.apply(x).value, y.value)
+        rhs = ctx.ops.vdot(x.value, op.rapply(y).value)
         np.testing.assert_allclose(to_numpy(lhs), to_numpy(rhs), rtol=1e-6, atol=1e-6)
 
 
@@ -1002,11 +1024,11 @@ class TestJaxAlgebra:
             C = sc.DenseLinOp(ctx.asarray([[2.0, -1.0], [0.25, 1.5]]), X, X, ctx)
         expr = (2 * A + B) @ C
         assert expr.check_level == "none"
-        x = ctx.asarray([1.0, -2.0])
+        x = X.element(ctx.asarray([1.0, -2.0]))
 
         apply_jit = jax.jit(lambda op, z: op.apply(z))
         np.testing.assert_allclose(
-            to_numpy(apply_jit(expr, x)), to_numpy(expr.apply(x)),
+            to_numpy(apply_jit(expr, x).value), to_numpy(expr.apply(x).value),
         )
 
 
@@ -1017,9 +1039,9 @@ def test_torch_matrix_free_hermitian_identity_on_a_batch():
     ctx = sc.Context(sc.TorchOps(), torch.complex128)
     H = sc.HermitianSpace(2, ctx=ctx)
     A = sc.MatrixFreeLinOp(lambda x: x, lambda x: x, H, H)
-    hs = ctx.asarray([[[1, 0], [0, 2]], [[0, 1j], [-1j, 0]]])
-    torch.testing.assert_close(A.vapply(hs), hs)
-    torch.testing.assert_close(A.rvapply(hs), hs)
+    hs = H.stacked(2).element(ctx.asarray([[[1, 0], [0, 2]], [[0, 1j], [-1j, 0]]]))
+    torch.testing.assert_close(A.vapply(hs).value, hs.value)
+    torch.testing.assert_close(A.rvapply(hs).value, hs.value)
 
 
 @pytest.mark.regression("zero-map-tree-batching")
@@ -1030,7 +1052,8 @@ def test_zero_map_preserves_dictionary_keys_and_batch_axes(numpy_ctx):
     Z = 0 * sc.IdentityLinOp(T)
     xs = {"a": np.arange(6.).reshape(3, 2), "b": np.ones((3, 2))}
     for apply in (Z.vapply, Z.rvapply):
-        out = apply(xs)
-        assert out.keys() == xs.keys()
-        for value in out.values():
+        out = apply(T.stacked(3).element(xs))
+        assert out.space == T.stacked(3)
+        assert out.value.keys() == xs.keys()
+        for value in out.value.values():
             np.testing.assert_array_equal(value, np.zeros((3, 2)))

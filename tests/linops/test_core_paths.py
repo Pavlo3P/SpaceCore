@@ -23,9 +23,9 @@ def test_fused_algebra_cores_compute_correctly(ctx):
     A = _endo(ctx, X, seed=1)
     B = _endo(ctx, X, seed=2)
     op = 2.0 * (A.H @ B) + sc.IdentityLinOp(X, ctx)
-    x = ctx.asarray(np.asarray([1.0, -2.0, 3.0]))
+    x = X.element(ctx.asarray([1.0, -2.0, 3.0]))
     expected = 2.0 * A.rapply(B.apply(x)) + x
-    np.testing.assert_allclose(np.asarray(op.apply(x)), np.asarray(expected))
+    np.testing.assert_allclose(op.apply(x).value, expected.value)
 
 
 def test_quadratic_value_validates_input_once(ctx):
@@ -37,18 +37,19 @@ def test_quadratic_value_validates_input_once(ctx):
     """
     X = sc.DenseCoordinateSpace((3,), ctx)
     Q = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0, 4.0]), X, ctx)
-    c = sc.InnerProductFunctional(ctx.asarray([1.0, 1.0, 1.0]), X, ctx)
+    c = sc.InnerProductFunctional(X.element(ctx.asarray([1.0, 1.0, 1.0])), X, ctx)
     qf = sc.LinOpQuadraticForm(Q, c, 0.5, ctx)
-    x = ctx.asarray([1.0, 2.0, 3.0])
+    x = X.element(ctx.asarray([1.0, 2.0, 3.0]))
 
     counter = [0]
-    original = qf.domain._check_member
+    original = qf.domain._unwrap
 
-    def counting(xx):
+    def counting(xx, check=None, batched=False):
+        assert check
         counter[0] += 1
-        return original(xx)
+        return original(xx, check, batched)
 
-    qf.domain._check_member = counting
+    qf.domain._unwrap = counting
     value = qf.value(x)
     assert counter[0] == 1, "quadratic value re-validated an intermediate"
 

@@ -50,11 +50,11 @@ class TestEuclideanAction:
         dense = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
         op = sc.SparseLinOp(ctx.assparse(dense), dom, cod, ctx)
 
-        x = ctx.asarray([7.0, 8.0])
-        y = ctx.asarray([1.0, -1.0, 2.0])
+        x = dom.element(ctx.asarray([7.0, 8.0]))
+        y = cod.element(ctx.asarray([1.0, -1.0, 2.0]))
 
-        np.testing.assert_allclose(to_numpy(op.apply(x)), dense @ np.asarray(x))
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), dense.T @ np.asarray(y))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), dense @ x.value)
+        np.testing.assert_allclose(to_numpy(op.rapply(y).value), dense.T @ y.value)
         np.testing.assert_allclose(to_numpy(op.to_dense()), dense)
         np.testing.assert_allclose(to_numpy(op.to_matrix()), dense)
 
@@ -70,12 +70,14 @@ class TestEuclideanAction:
 
         assert op.to_dense().shape == (3, 2)
         assert op.to_matrix().shape == (3, 2)
-        np.testing.assert_allclose(to_numpy(op.apply(xs[0])), dense @ np.asarray(xs[0]))
-        np.testing.assert_allclose(to_numpy(op.rapply(ys[0])), dense.T @ np.asarray(ys[0]))
+        np.testing.assert_allclose(to_numpy(op.apply(dom.element(xs[0])).value), dense @ np.asarray(xs[0]))
+        np.testing.assert_allclose(to_numpy(op.rapply(cod.element(ys[0])).value), dense.T @ np.asarray(ys[0]))
+        forward = op.vapply(dom.stacked(len(xs)).element(xs))
+        reverse = op.rvapply(cod.stacked(len(ys)).element(ys))
         for i in range(xs.shape[0]):
-            np.testing.assert_allclose(to_numpy(op.vapply(xs)[i]), to_numpy(op.apply(xs[i])))
+            np.testing.assert_allclose(forward.value[i], op.apply(dom.element(xs[i])).value)
         for i in range(ys.shape[0]):
-            np.testing.assert_allclose(to_numpy(op.rvapply(ys)[i]), to_numpy(op.rapply(ys[i])))
+            np.testing.assert_allclose(reverse.value[i], op.rapply(cod.element(ys[i])).value)
 
     def test_tensor_shaped_euclidean_behavior(self, numpy_ctx):
         ctx = numpy_ctx
@@ -89,19 +91,21 @@ class TestEuclideanAction:
             ]
         )
         op = sc.SparseLinOp(ctx.assparse(dense), dom, cod, ctx)
-        x = ctx.asarray([[1.0, 2.0], [-3.0, 0.5]])
-        y = ctx.asarray([2.0, -1.0, 0.25])
+        x = dom.element(ctx.asarray([[1.0, 2.0], [-3.0, 0.5]]))
+        y = cod.element(ctx.asarray([2.0, -1.0, 0.25]))
         xs = ctx.asarray([[[1.0, 0.0], [2.0, -1.0]], [[0.5, 3.0], [-2.0, 1.5]]])
         ys = ctx.asarray([[2.0, -1.0, 0.25], [0.5, 3.0, -2.0]])
 
-        np.testing.assert_allclose(to_numpy(op.apply(x)), dense @ np.asarray(x).reshape(-1))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), dense @ x.value.reshape(-1))
         np.testing.assert_allclose(
-            to_numpy(op.rapply(y)), (dense.T @ np.asarray(y)).reshape((2, 2))
+            to_numpy(op.rapply(y).value), (dense.T @ y.value).reshape((2, 2))
         )
+        forward = op.vapply(dom.stacked(len(xs)).element(xs))
+        reverse = op.rvapply(cod.stacked(len(ys)).element(ys))
         for i in range(xs.shape[0]):
-            np.testing.assert_allclose(to_numpy(op.vapply(xs)[i]), to_numpy(op.apply(xs[i])))
+            np.testing.assert_allclose(forward.value[i], op.apply(dom.element(xs[i])).value)
         for i in range(ys.shape[0]):
-            np.testing.assert_allclose(to_numpy(op.rvapply(ys)[i]), to_numpy(op.rapply(ys[i])))
+            np.testing.assert_allclose(reverse.value[i], op.rapply(cod.element(ys[i])).value)
 
 
 # ===========================================================================
@@ -117,9 +121,9 @@ class TestComplexAdjoint:
             dtype=np.complex128,
         )
         op = sc.SparseLinOp(ctx.assparse(dense), dom, cod, ctx)
-        y = ctx.asarray([1.0 - 1.0j, 2.0 + 0.25j])
+        y = cod.element(ctx.asarray([1.0 - 1.0j, 2.0 + 0.25j]))
 
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), dense.conj().T @ np.asarray(y))
+        np.testing.assert_allclose(to_numpy(op.rapply(y).value), dense.conj().T @ y.value)
 
 
 # ===========================================================================
@@ -135,11 +139,11 @@ class TestSpaceAcceptance:
         space = WeightedVectorSpace((2,), ctx)
         matrix = ctx.assparse([[1.0, 0.0], [0.0, 1.0]])
         op = sc.SparseLinOp(matrix, space, space, ctx)
-        x = ctx.asarray([2.0, -1.0])
+        x = space.element(ctx.asarray([2.0, -1.0]))
 
         assert type(op.domain) is WeightedVectorSpace
-        np.testing.assert_allclose(to_numpy(op.apply(x)), to_numpy(x))
-        np.testing.assert_allclose(to_numpy(op.rapply(x)), to_numpy(x))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), to_numpy(x.value))
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value), to_numpy(x.value))
 
     def test_accepts_coordinate_product_spaces(self, numpy_ctx):
         ctx = numpy_ctx
@@ -148,14 +152,14 @@ class TestSpaceAcceptance:
             (sc.DenseCoordinateSpace((1,), ctx), sc.DenseCoordinateSpace((1,), ctx)), ctx
         )
         matrix = ctx.assparse(np.eye(2))
-        x_product = (ctx.asarray([1.0]), ctx.asarray([-2.0]))
-        x_vector = ctx.asarray([0.5, 3.0])
+        x_product = product.element((ctx.asarray([1.0]), ctx.asarray([-2.0])))
+        x_vector = vector.element(ctx.asarray([0.5, 3.0]))
 
         to_vector = sc.SparseLinOp(matrix, product, vector, ctx)
         to_product = sc.SparseLinOp(matrix, vector, product, ctx)
 
-        np.testing.assert_allclose(to_numpy(to_vector.apply(x_product)), [1.0, -2.0])
-        y = to_product.apply(x_vector)
+        np.testing.assert_allclose(to_numpy(to_vector.apply(x_product).value), [1.0, -2.0])
+        y = to_product.apply(x_vector).value
         np.testing.assert_allclose(to_numpy(y[0]), [0.5])
         np.testing.assert_allclose(to_numpy(y[1]), [3.0])
 
@@ -196,7 +200,7 @@ class TestStoredMatrix:
         op = sc.SparseLinOp(sps.csr_matrix(dense), dom, cod, ctx)
 
         np.testing.assert_allclose(to_numpy(op.to_dense()), dense)
-        x = ctx.asarray([7.0, 8.0])
+        x = dom.element(ctx.asarray([7.0, 8.0]))
         matrix = to_numpy(op.to_dense()).reshape(
             (int(np.prod(op.codomain.shape)), int(np.prod(op.domain.shape)))
         )
@@ -214,12 +218,14 @@ class TestStoredMatrix:
         geometry = sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])) if weighted else None
         X = sc.DenseCoordinateSpace((2,), ctx, geometry=geometry)
         op = sc.SparseLinOp(sps.csr_matrix(ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), X, X, ctx)
-        x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([-1.0, 0.5 + (1j if dtype is np.complex128 else 0.0)])
+        x = X.element(ctx.asarray([1.0, 2.0]))
+        y = X.element(ctx.asarray([-1.0, 0.5 + (1j if dtype is np.complex128 else 0.0)]))
         for restored in (op, pickle.loads(pickle.dumps(op))):
             restored.to_sparse().data *= 2
-            np.testing.assert_allclose(restored.apply(x), restored.to_matrix() @ x)
+            np.testing.assert_allclose(restored.apply(x).value, restored.to_matrix() @ x.value)
             assert np.isclose(X.inner(restored.apply(x), y), X.inner(x, restored.rapply(y)))
-            np.testing.assert_allclose(restored.rvapply(y[None])[0], restored.rapply(y))
+            ys = X.stacked(1).element(y.value[None])
+            np.testing.assert_allclose(restored.rvapply(ys).value[0], restored.rapply(y).value)
 
     def test_weighted_adjoint_reads_the_live_metric_after_pickling(self):
         import pickle
@@ -228,7 +234,8 @@ class TestStoredMatrix:
         X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])))
         op = pickle.loads(pickle.dumps(sc.SparseLinOp(sps.csr_matrix(np.array([[1.0, 2.0], [3.0, 4.0]])), X, X, ctx)))
         op.domain.geometry.weights[0] = 5.0
-        x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([-1.0, 0.5])
+        x = op.domain.element(ctx.asarray([1.0, 2.0]))
+        y = op.codomain.element(ctx.asarray([-1.0, 0.5]))
         assert np.isclose(op.domain.inner(op.apply(x), y), op.domain.inner(x, op.rapply(y)))
 
 
@@ -246,8 +253,8 @@ class TestMetricAdjoint:
         )
         dense = np.array([[1.0, -2.0], [0.5, 3.0], [4.0, -1.0]])
         op = sc.SparseLinOp(ctx.assparse(dense), domain, codomain, ctx)
-        x = ctx.asarray([0.25, -1.5])
-        y = ctx.asarray([2.0, -0.5, 1.25])
+        x = domain.element(ctx.asarray([0.25, -1.5]))
+        y = codomain.element(ctx.asarray([2.0, -0.5, 1.25]))
 
         _assert_adjoint_identity(op, x, y)
 
@@ -279,8 +286,8 @@ class TestMetricAdjoint:
         )
         dense = np.array([[1.0, -2.0], [0.5, 3.0], [4.0, -1.0]])
         op = sc.SparseLinOp(ctx.assparse(dense), domain, codomain, ctx)
-        x = ctx.asarray([0.25, -1.5])
-        y = ctx.asarray([2.0, -0.5, 1.25])
+        x = domain.element(ctx.asarray([0.25, -1.5]))
+        y = codomain.element(ctx.asarray([2.0, -0.5, 1.25]))
 
         _assert_adjoint_identity(op, x, y)
 
@@ -300,14 +307,14 @@ class TestConvert:
         op = sc.SparseLinOp(src.assparse(dense), dom, cod, src)
 
         op2 = op.convert(dst)
-        x = op2.ctx.asarray([7.0, 8.0])
+        x = op2.domain.element(op2.ctx.asarray([7.0, 8.0]))
 
         assert op2 is not op
         assert type(op2.dom) is sc.DenseCoordinateSpace
         assert type(op2.cod) is sc.DenseCoordinateSpace
         assert op2.ops.get_dtype(op2.A) == dst.dtype
         np.testing.assert_allclose(
-            to_numpy(op2.apply(x)), dense.astype(np.float64) @ np.asarray(x)
+            to_numpy(op2.apply(x).value), dense.astype(np.float64) @ x.value
         )
 
 
@@ -325,8 +332,8 @@ class TestBatchedLifting:
         xs = ctx.asarray([[7.0, 8.0], [1.0, -1.0], [0.5, 2.0]])
         ys = ctx.asarray([[1.0, -1.0, 2.0], [0.0, 3.0, -2.0]])
 
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), (sparse @ np.asarray(xs).T).T)
-        np.testing.assert_allclose(to_numpy(op.rvapply(ys)), (sparse.T @ np.asarray(ys).T).T)
+        np.testing.assert_allclose(to_numpy(op.vapply(dom.stacked(len(xs)).element(xs)).value), (sparse @ np.asarray(xs).T).T)
+        np.testing.assert_allclose(to_numpy(op.rvapply(cod.stacked(len(ys)).element(ys)).value), (sparse.T @ np.asarray(ys).T).T)
 
 
 # ===========================================================================
@@ -347,14 +354,14 @@ class TestJit:
             ctx,
             check_level="none",
         )
-        x = ctx.asarray([7.0, 8.0])
+        x = op.domain.element(ctx.asarray([7.0, 8.0]))
 
         apply_jit = jax.jit(lambda Aop, z: Aop.apply(z))
         rapply_jit = jax.jit(lambda Aop, z: Aop.rapply(z))
 
-        np.testing.assert_allclose(to_numpy(apply_jit(op, x)), [23.0, 53.0, 83.0])
+        np.testing.assert_allclose(to_numpy(apply_jit(op, x).value), [23.0, 53.0, 83.0])
         np.testing.assert_allclose(
-            to_numpy(rapply_jit(op, ctx.asarray([1.0, -1.0, 2.0]))), [8.0, 10.0]
+            to_numpy(rapply_jit(op, op.codomain.element(ctx.asarray([1.0, -1.0, 2.0]))).value), [8.0, 10.0]
         )
 
 
@@ -382,8 +389,12 @@ def test_torch_sparse_actions_match_dense_after_value_update(layout):
     assert op.to_sparse() is matrix
     x, y = ctx.asarray([1, -2, 3, 4]), ctx.asarray([1j, 3])
 
-    def actions(x, y):
-        return op.apply(x), op.rapply(y), op.vapply(torch.stack((x, -x))), op.rvapply(torch.stack((y, -y)))
+    inputs = (domain.element(x), codomain.element(y),
+              domain.stacked(2).element(torch.stack((x, -x))),
+              codomain.stacked(2).element(torch.stack((y, -y))))
+
+    def actions(x, y, xs, ys):
+        return op.apply(x).value, op.rapply(y).value, op.vapply(xs).value, op.rvapply(ys).value
 
     compiled = torch.compile(actions, fullgraph=True)
     for factor in (1, 2 + 1j):
@@ -391,8 +402,8 @@ def test_torch_sparse_actions_match_dense_after_value_update(layout):
         dense = dense * factor
         forward, adjoint = dense @ x, dense.mH @ y
         expected = forward, adjoint, torch.stack((forward, -forward)), torch.stack((adjoint, -adjoint))
-        torch.testing.assert_close(compiled(x, y), expected)
-        torch.testing.assert_close(actions(x, y), expected)
+        torch.testing.assert_close(compiled(*inputs), expected)
+        torch.testing.assert_close(actions(*inputs), expected)
 
 
 @pytest.mark.regression("torch-sparse-fullgraph")
@@ -406,14 +417,14 @@ def test_torch_uncoalesced_sparse_values_are_live_and_differentiable():
         op = sc.SparseLinOp(matrix, sc.DenseCoordinateSpace((3,), ctx), sc.DenseCoordinateSpace((2,), ctx))
     x = ctx.asarray([1, -2, 4]).requires_grad_()
     compiled = torch.compile(op.apply, fullgraph=True)
-    result = compiled(x)
+    result = compiled(op.domain.element(x)).value
     torch.testing.assert_close(result, ctx.asarray([4, -6]))
     grad_x, grad_values = torch.autograd.grad(result.sum(), (x, values))
     torch.testing.assert_close(grad_x, ctx.asarray([0, 3, 1]))
     torch.testing.assert_close(grad_values, ctx.asarray([4, 4, -2]))
     with torch.no_grad():
         matrix._values().mul_(2)
-    torch.testing.assert_close(compiled(x), ctx.asarray([8, -12]))
+    torch.testing.assert_close(compiled(op.domain.element(x)).value, ctx.asarray([8, -12]))
 
 
 
@@ -435,7 +446,7 @@ def test_torch_sparse_leaf_survives_independent_backwards_and_updates(layout):
         op = sc.SparseLinOp(matrix, space, space)
 
     def actions(x, y):
-        return op.apply(x), op.rapply(y)
+        return op.apply(x).value, op.rapply(y).value
 
     compiled = torch.compile(actions, fullgraph=True)
     x, y = ctx.asarray([1, 2]), ctx.asarray([-3, 4])
@@ -445,7 +456,7 @@ def test_torch_sparse_leaf_survives_independent_backwards_and_updates(layout):
                 matrix.values().mul_(2)
         reference = matrix.detach().to_dense()
         for evaluate in (actions, compiled):
-            forward, adjoint = evaluate(x, y)
+            forward, adjoint = evaluate(space.element(x), space.element(y))
             torch.testing.assert_close(forward, reference @ x)
             torch.testing.assert_close(adjoint, reference.T @ y)
             grad, = torch.autograd.grad(forward.sum() + adjoint.sum(), matrix)

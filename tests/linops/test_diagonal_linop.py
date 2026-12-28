@@ -38,18 +38,18 @@ class TestApplyRapply:
     def test_apply_and_rapply_flat_diagonal(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DiagonalLinOp(numpy_ctx.asarray([1.0, 2.0, 3.0]), space, numpy_ctx)
-        x = numpy_ctx.asarray([4.0, -1.0, 0.5])
+        x = space.element(numpy_ctx.asarray([4.0, -1.0, 0.5]))
 
-        np.testing.assert_allclose(to_numpy(op.apply(x)), [4.0, -2.0, 1.5])
-        np.testing.assert_allclose(to_numpy(op.rapply(x)), [4.0, -2.0, 1.5])
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), [4.0, -2.0, 1.5])
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value), [4.0, -2.0, 1.5])
 
     def test_apply_and_rapply_tensor_shaped_diagonal(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 2), numpy_ctx)
         op = sc.DiagonalLinOp(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]), space, numpy_ctx)
-        x = numpy_ctx.asarray([[2.0, -1.0], [0.5, 3.0]])
+        x = space.element(numpy_ctx.asarray([[2.0, -1.0], [0.5, 3.0]]))
 
-        np.testing.assert_allclose(to_numpy(op.apply(x)), [[2.0, -2.0], [1.5, 12.0]])
-        np.testing.assert_allclose(to_numpy(op.rapply(x)), [[2.0, -2.0], [1.5, 12.0]])
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), [[2.0, -2.0], [1.5, 12.0]])
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value), [[2.0, -2.0], [1.5, 12.0]])
 
 
 # ===========================================================================
@@ -62,8 +62,8 @@ class TestComplexHermitian:
         space = sc.DenseCoordinateSpace((2,), ctx)
         hermitian = sc.DiagonalLinOp(ctx.asarray([1.0 + 0.0j, 2.0 + 0.0j]), space, ctx)
         non_hermitian = sc.DiagonalLinOp(ctx.asarray([1.0 + 2.0j, 3.0 - 1.0j]), space, ctx)
-        u = ctx.asarray([2.0 - 1.0j, -0.5 + 0.25j])
-        v = ctx.asarray([1.5 + 0.5j, -2.0j])
+        u = space.element(ctx.asarray([2.0 - 1.0j, -0.5 + 0.25j]))
+        v = space.element(ctx.asarray([1.5 + 0.5j, -2.0j]))
 
         lhs = space.inner(non_hermitian.apply(u), v)
         rhs = space.inner(u, non_hermitian.rapply(v))
@@ -76,11 +76,11 @@ class TestComplexHermitian:
         ctx = numpy_complex_ctx
         space = sc.DenseCoordinateSpace((2,), ctx)
         non_hermitian = sc.DiagonalLinOp(ctx.asarray([1.0 + 2.0j, 3.0 - 1.0j]), space, ctx)
-        v = ctx.asarray([1.5 + 0.5j, -2.0j])
+        v = space.element(ctx.asarray([1.5 + 0.5j, -2.0j]))
 
         np.testing.assert_allclose(
-            to_numpy(non_hermitian.rapply(v)),
-            np.conj(to_numpy(non_hermitian.diagonal)) * to_numpy(v),
+            to_numpy(non_hermitian.rapply(v).value),
+            np.conj(to_numpy(non_hermitian.diagonal)) * to_numpy(v.value),
         )
 
 
@@ -91,11 +91,11 @@ class TestBatched:
     def test_vapply_and_rvapply_with_leading_batch(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DiagonalLinOp(numpy_ctx.asarray([1.0, 2.0, 3.0]), space, numpy_ctx)
-        xs = numpy_ctx.asarray([[1.0, 2.0, 3.0], [4.0, -1.0, 0.5]])
+        xs = space.stacked(2).element(numpy_ctx.asarray([[1.0, 2.0, 3.0], [4.0, -1.0, 0.5]]))
 
         expected = np.array([[1.0, 4.0, 9.0], [4.0, -2.0, 1.5]])
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), expected)
-        np.testing.assert_allclose(to_numpy(op.rvapply(xs)), expected)
+        np.testing.assert_allclose(to_numpy(op.vapply(xs).value), expected)
+        np.testing.assert_allclose(to_numpy(op.rvapply(xs).value), expected)
 
     def test_batched_apply_matches_loop(self, numpy_ctx):
         # Folded from tests/linops/test_batched_apply.py
@@ -105,12 +105,12 @@ class TestBatched:
         xs = numpy_ctx.asarray([[1.0, 2.0, 3.0], [-1.0, 0.5, 4.0]])
 
         np.testing.assert_allclose(
-            to_numpy(op.vapply(xs)),
-            np.stack([to_numpy(op.apply(x)) for x in xs], axis=0),
+            to_numpy(op.vapply(space.stacked(2).element(xs)).value),
+            np.stack([to_numpy(op.apply(space.element(x)).value) for x in xs], axis=0),
         )
         np.testing.assert_allclose(
-            to_numpy(op.rvapply(xs)),
-            np.stack([to_numpy(op.rapply(y)) for y in xs], axis=0),
+            to_numpy(op.rvapply(space.stacked(2).element(xs)).value),
+            np.stack([to_numpy(op.rapply(space.element(y)).value) for y in xs], axis=0),
         )
 
 
@@ -143,9 +143,9 @@ class TestToDense:
         op = sc.DiagonalLinOp(ctx.asarray([1.0, 2.0]), X)
         assert op.is_hermitian()
         op.diagonal[0] = 1j
-        x = ctx.asarray([1.0, 1.0])
-        np.testing.assert_allclose(op.apply(x), [1j, 2.0])
-        np.testing.assert_allclose(op.rapply(x), [-1j, 2.0])
+        x = X.element(ctx.asarray([1.0, 1.0]))
+        np.testing.assert_allclose(op.apply(x).value, [1j, 2.0])
+        np.testing.assert_allclose(op.rapply(x).value, [-1j, 2.0])
         np.testing.assert_allclose(op.A, np.diag([1j, 2.0]))
         assert not op.is_hermitian()
         with pytest.raises(ValueError):
@@ -158,6 +158,7 @@ class TestToDense:
 class TestAdjointIdentity:
     @staticmethod
     def _assert_adjoint_identity(op, x, y):
+        x, y = op.domain.element(x), op.codomain.element(y)
         lhs = op.codomain.inner(op.apply(x), y)
         rhs = op.domain.inner(x, op.rapply(y))
         np.testing.assert_allclose(to_numpy(lhs), to_numpy(rhs), rtol=1e-6, atol=1e-6)
@@ -197,8 +198,8 @@ class TestAdjointIdentity:
     def test_weighted_metric_adjoint_identity_and_batches(self, numpy_ctx):
         space = _weighted_space([2.0, 5.0, 7.0], numpy_ctx)
         op = sc.DiagonalLinOp(numpy_ctx.asarray([1.0, -2.0, 0.5]), space, numpy_ctx)
-        x = numpy_ctx.asarray([0.25, -1.5, 2.0])
-        y = numpy_ctx.asarray([2.0, -0.5, 1.25])
+        x = space.element(numpy_ctx.asarray([0.25, -1.5, 2.0]))
+        y = space.element(numpy_ctx.asarray([2.0, -0.5, 1.25]))
         xs = numpy_ctx.asarray([[0.25, -1.5, 2.0], [3.0, 0.5, -1.0]])
         ys = numpy_ctx.asarray([[2.0, -0.5, 1.25], [-1.0, 4.0, 0.75]])
 
@@ -207,10 +208,12 @@ class TestAdjointIdentity:
             to_numpy(space.inner(x, op.rapply(y))),
         )
         np.testing.assert_allclose(
-            to_numpy(op.vapply(xs)), np.stack([to_numpy(op.apply(xi)) for xi in xs])
+            op.vapply(space.stacked(2).element(xs)).value,
+            np.stack([op.apply(space.element(xi)).value for xi in xs])
         )
         np.testing.assert_allclose(
-            to_numpy(op.rvapply(ys)), np.stack([to_numpy(op.rapply(yi)) for yi in ys])
+            op.rvapply(space.stacked(2).element(ys)).value,
+            np.stack([op.rapply(space.element(yi)).value for yi in ys])
         )
 
     def test_non_euclidean_without_riesz_is_rejected(self, numpy_ctx):
@@ -241,19 +244,19 @@ class TestProductSpace:
         x2 = sc.DenseCoordinateSpace((1,), ctx)
         space = sc.TreeSpace.from_leaf_spaces((x1, x2), ctx)
         op = sc.DiagonalLinOp(ctx.asarray([2.0, -1.0, 0.5]), space, ctx)
-        x = (ctx.asarray([1.0, 3.0]), ctx.asarray([-2.0]))
+        x = space.element((ctx.asarray([1.0, 3.0]), ctx.asarray([-2.0])))
         xs = (ctx.asarray([[1.0, 3.0], [-1.0, 4.0]]), ctx.asarray([[-2.0], [0.5]]))
         ys = (ctx.asarray([[2.0, -1.0], [0.25, 3.0]]), ctx.asarray([[4.0], [-2.0]]))
 
-        y = op.apply(x)
+        y = op.apply(x).value
         np.testing.assert_allclose(to_numpy(y[0]), [2.0, -3.0])
         np.testing.assert_allclose(to_numpy(y[1]), [-1.0])
-        np.testing.assert_allclose(to_numpy(op.rapply(x)[0]), [2.0, -3.0])
-        np.testing.assert_allclose(to_numpy(op.rapply(x)[1]), [-1.0])
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value[0]), [2.0, -3.0])
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value[1]), [-1.0])
 
-        actual_v = op.vapply(xs)
+        actual_v = op.vapply(space.stacked(2).element(xs)).value
         expected_v_rows = tuple(
-            op.apply((xs[0][i], xs[1][i])) for i in range(xs[0].shape[0])
+            op.apply(space.element((xs[0][i], xs[1][i]))).value for i in range(xs[0].shape[0])
         )
         np.testing.assert_allclose(
             to_numpy(actual_v[0]), np.stack([to_numpy(row[0]) for row in expected_v_rows])
@@ -262,9 +265,9 @@ class TestProductSpace:
             to_numpy(actual_v[1]), np.stack([to_numpy(row[1]) for row in expected_v_rows])
         )
 
-        actual_rv = op.rvapply(ys)
+        actual_rv = op.rvapply(space.stacked(2).element(ys)).value
         expected_rv_rows = tuple(
-            op.rapply((ys[0][i], ys[1][i])) for i in range(ys[0].shape[0])
+            op.rapply(space.element((ys[0][i], ys[1][i]))).value for i in range(ys[0].shape[0])
         )
         np.testing.assert_allclose(
             to_numpy(actual_rv[0]), np.stack([to_numpy(row[0]) for row in expected_rv_rows])
@@ -281,8 +284,8 @@ class TestProductSpace:
             (sc.DenseCoordinateSpace((2,), ctx), sc.DenseCoordinateSpace((1,), ctx)), ctx
         )
         diagonal_op = sc.DiagonalLinOp(ctx.asarray([2.0, -1.0, 0.5]), space, ctx)
-        x = (ctx.asarray([1.0, -2.0]), ctx.asarray([0.5]))
-        y = (ctx.asarray([3.0, 0.25]), ctx.asarray([-1.5]))
+        x = space.element((ctx.asarray([1.0, -2.0]), ctx.asarray([0.5])))
+        y = space.element((ctx.asarray([3.0, 0.25]), ctx.asarray([-1.5])))
 
         lhs = space.inner(diagonal_op.apply(x), y)
         rhs = space.inner(x, diagonal_op.rapply(y))
@@ -321,7 +324,7 @@ class TestPytreeAndConvert:
 
         assert restored == op
         np.testing.assert_allclose(
-            to_numpy(restored.apply(numpy_ctx.asarray([1.0, 1.0, 1.0]))), [1.0, 2.0, 3.0]
+            restored.apply(space.element(numpy_ctx.asarray([1.0, 1.0, 1.0]))).value, [1.0, 2.0, 3.0]
         )
 
     def test_convert_changes_context_dtype(self, numpy_ctx, numpy_f32_ctx):
@@ -334,6 +337,6 @@ class TestPytreeAndConvert:
         assert converted.domain.ctx == numpy_f32_ctx
         assert converted.diagonal.dtype == np.dtype(np.float32)
         np.testing.assert_allclose(
-            to_numpy(converted.apply(numpy_f32_ctx.asarray([1.0, 1.0, 1.0]))),
+            converted.apply(converted.domain.element(numpy_f32_ctx.asarray([1.0, 1.0, 1.0]))).value,
             [1.0, 2.0, 3.0],
         )

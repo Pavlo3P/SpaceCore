@@ -82,25 +82,26 @@ def example(request):
 
 def test_noncoordinate_algebra_and_metric_adjoint(example):
     op, matrix = example
-    x, y = np.array([1., -2.]), np.array([3., 4.])
-    expected = (matrix.T @ (op.codomain.geometry.weights * y)) / op.domain.geometry.weights
+    x = op.domain.element(np.array([1., -2.]))
+    y = op.codomain.element(np.array([3., 4.]))
+    expected = (matrix.T @ (op.codomain.geometry.weights * y.value)) / op.domain.geometry.weights
     assert isinstance(op.domain, VectorSpace)
     assert isinstance(op.domain, InnerProductSpace)
     assert not isinstance(op.domain, CoordinateSpace)
     for name in ('shape', 'size', 'flatten', 'unflatten'):
         assert not hasattr(op.domain, name)
-    np.testing.assert_allclose(op.apply(x), matrix @ x)
-    np.testing.assert_allclose(op.rapply(y), expected)
-    np.testing.assert_allclose(op.H.apply(y), expected)
-    np.testing.assert_allclose(op.H.rapply(x), matrix @ x)
-    np.testing.assert_allclose((op + op).apply(x), 2 * (matrix @ x))
-    np.testing.assert_allclose((op + op).rapply(y), 2 * expected)
-    np.testing.assert_allclose((3 * op).apply(x), 3 * (matrix @ x))
-    np.testing.assert_allclose((op * 3).rapply(y), 3 * expected)
-    np.testing.assert_allclose((op.H @ op).apply(x), op.rapply(op.apply(x)))
-    np.testing.assert_allclose((op.H @ op).rapply(x), op.rapply(op.apply(x)))
+    np.testing.assert_allclose(op.apply(x).value, matrix @ x.value)
+    np.testing.assert_allclose(op.rapply(y).value, expected)
+    np.testing.assert_allclose(op.H.apply(y).value, expected)
+    np.testing.assert_allclose(op.H.rapply(x).value, matrix @ x.value)
+    np.testing.assert_allclose((op + op).apply(x).value, 2 * (matrix @ x.value))
+    np.testing.assert_allclose((op + op).rapply(y).value, 2 * expected)
+    np.testing.assert_allclose((3 * op).apply(x).value, 3 * (matrix @ x.value))
+    np.testing.assert_allclose((op * 3).rapply(y).value, 3 * expected)
+    np.testing.assert_allclose((op.H @ op).apply(x).value, op.rapply(op.apply(x)).value)
+    np.testing.assert_allclose((op.H @ op).rapply(x).value, op.rapply(op.apply(x)).value)
     np.testing.assert_allclose(op.codomain.inner(op.apply(x), y), op.domain.inner(x, op.rapply(y)))
-    assert not np.allclose(expected, matrix.T @ y)
+    assert not np.allclose(expected, matrix.T @ y.value)
     assert _metric_is_hermitian_by_basis(op.H @ op) is None
 
 
@@ -124,8 +125,10 @@ def test_materialization_requires_coordinates(algebra_op, method):
 @pytest.mark.parametrize(('batch', 'single'), [('vapply', 'apply'), ('rvapply', 'rapply')])
 def test_noncoordinate_batch_matches_individual_actions(algebra_op, batch, single):
     rows = np.array([[1., -2.], [3., 4.], [-1., 0.]])
-    expected = np.stack([getattr(algebra_op, single)(row) for row in rows])
-    np.testing.assert_allclose(getattr(algebra_op, batch)(rows), expected)
+    space = algebra_op.domain if single == 'apply' else algebra_op.codomain
+    expected = np.stack([getattr(algebra_op, single)(space.element(row)).value for row in rows])
+    block = space.stacked(len(rows)).element(rows)
+    np.testing.assert_allclose(getattr(algebra_op, batch)(block).value, expected)
 
 
 @pytest.mark.parametrize(('backend', 'dtype'), backend_params())
@@ -159,12 +162,28 @@ def test_native_pair_block_actions(backend, dtype):
     for action in actions:
         for n in (3, 0):
             block = Pair(rows.head[:n], rows.tail[:n])
-            for result, single in zip(action(block), (A.apply, A.rapply)):
+            for output, single in zip(action(X.stacked(n).element(block)), (A.apply, A.rapply)):
+                assert output.space == X.stacked(n)
+                result = output.value
                 assert isinstance(result, Pair)
-                expected = [single(Pair(block.head[i], block.tail[i])) for i in range(n)]
+                expected = [single(X.element(Pair(block.head[i], block.tail[i]))).value for i in range(n)]
                 np.testing.assert_allclose(to_numpy(result.head), [to_numpy(y.head) for y in expected])
                 np.testing.assert_allclose(to_numpy(result.tail),
                                            np.array([to_numpy(y.tail) for y in expected]).reshape(n, 2))
+
+
+@pytest.mark.parametrize("n", [0, 3])
+def test_zero_actions_preserve_native_pair_stack(numpy_ctx, n):
+    X = PairSpace(numpy_ctx)
+    stack = X.stacked(n)
+    rows = stack.element(Pair(np.ones(n), np.ones((n, 2))))
+    zero = ZeroLinOp(X, X)
+    for action in (zero.vapply, zero.rvapply):
+        result = action(rows)
+        assert result.space == stack
+        assert isinstance(result.value, Pair)
+        np.testing.assert_array_equal(result.value.head, np.zeros(n))
+        np.testing.assert_array_equal(result.value.tail, np.zeros((n, 2)))
 
 
 def test_explicit_batch_callbacks_on_noncoordinate_spaces(example):
@@ -181,12 +200,14 @@ def test_explicit_batch_callbacks_on_noncoordinate_spaces(example):
         return rows @ adjoint.T
 
     batch_op = MatrixFreeLinOp(
-        op.apply, op.rapply, op.domain, op.codomain,
+        op._apply_core, op._rapply_core, op.domain, op.codomain,
         vapply=forward, rvapply=reverse, euclidean_adjoint=False, check_level=op.check_level,
     )
     rows = np.array([[1., -2.], [3., 4.], [-1., 0.]])
-    np.testing.assert_allclose(batch_op.vapply(rows), np.stack([op.apply(row) for row in rows]))
-    np.testing.assert_allclose(batch_op.rvapply(rows), np.stack([op.rapply(row) for row in rows]))
+    xs = op.domain.stacked(len(rows)).element(rows)
+    ys = op.codomain.stacked(len(rows)).element(rows)
+    np.testing.assert_allclose(batch_op.vapply(xs).value, np.stack([op.apply(op.domain.element(row)).value for row in rows]))
+    np.testing.assert_allclose(batch_op.rvapply(ys).value, np.stack([op.rapply(op.codomain.element(row)).value for row in rows]))
     assert calls == ['forward', 'reverse']
 
 
@@ -197,11 +218,11 @@ def test_plain_vector_space_forward_works_but_adjoint_requires_inner(missing_end
     dom, cod = (plain, metric) if missing_endpoint == 'domain' else (metric, plain)
     op = MatrixFreeLinOp(lambda x: 2 * x, lambda y: 2 * y, dom, cod, rvapply=lambda ys: 2 * ys)
     x = np.array([1., 2.])
-    np.testing.assert_array_equal(op.apply(x), 2 * x)
+    np.testing.assert_array_equal(op.apply(dom.element(x)).value, 2 * x)
     with pytest.raises(CapabilityError, match='InnerProductSpace'):
-        op.rapply(x)
+        op.rapply(cod.element(x))
     with pytest.raises(CapabilityError, match='InnerProductSpace'):
-        op.rvapply(np.stack([x, x]))
+        op.rvapply(cod.stacked(2).element(np.stack([x, x])))
     with pytest.raises(CapabilityError, match='InnerProductSpace'):
         metric_rapply(dom, cod, lambda y: y, x)
 
