@@ -30,19 +30,25 @@ Elements
    spacecore.space.Element
    spacecore.space.SpaceTree
 
-Every member of a space is an :class:`~spacecore.space.Element`: the space and
-the data that space works on. ``X.element(data)`` checks membership and returns
-one. Public methods of spaces, operators, functionals and solvers take elements
-and return elements, and a method tests only that each input belongs to the
-right space. Scalars, coordinates from ``flatten`` and covectors from ``riesz``
-are plain backend values. The cores a subclass implements receive the data
-itself, never the element.
+Use ``x = X.element(data)`` to check membership and bind the data to ``X``.
+The resulting :class:`~spacecore.space.Element` exposes its owner as ``x.space``
+and its data as ``x.value``. With checks enabled, a public method checks the
+owner and passes the stored payload to its core. Scalars, members of
+``RealField``, coordinates from ``flatten`` and covectors from ``riesz`` stay
+plain backend values.
 
-A member of a ``HermitianSpace`` may be stored as its
-:class:`~spacecore.space.Factors`. Sums, scalings, inner products, norms, traces
-and the membership test work on the factors. Only ``densify`` forms the matrix,
-and a sum with a dense member, whose result is dense. An operator applied to a
-factored element receives the factors.
+For a Hermitian space ``H``, ``H.element((U, d))`` stores
+:class:`~spacecore.space.Factors`. The columns of ``U`` have the dtype of
+``H``. The weights ``d`` have its corresponding real dtype. For example,
+``complex64`` columns require ``float32`` weights. Membership checks inspect
+both arrays directly.
+
+Adding two factored members concatenates their columns. Adding a dense
+member gives a dense result. Inner products use dense temporaries when
+the combined column count reaches the matrix dimension. Pairing a member
+with itself counts its columns once. An operator core receives the
+factors unchanged. For coordinates, spectral operations and Jordan
+products, call ``H.densify(x)`` first.
 
 .. autoclass:: spacecore.space.Element
    :members:

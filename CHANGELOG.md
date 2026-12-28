@@ -17,14 +17,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   array passed to a public method raises `SpaceValidationError` when checks are on.
   Scalars (`inner`, `norm`, `value`), coordinates (`flatten`) and covectors (`riesz`)
   stay backend values, and so do members of `RealField`.
-- A public method tests that each input belongs to the right space. Membership is tested
-  once, by `X.element(data)`, and on the results a method returns.
+- With checks enabled, `X.element(data)` checks membership and public methods
+  check input ownership. Methods that guarantee closure can skip output checks.
+  `scale` and `axpy` reject vector multipliers and results of the wrong dtype.
 - `DenseElement`, `LowRankElement` and `TreeElement` are removed. `Element(space, payload)`
   is the only element class. A plain tree is no longer accepted where a `TreeElement` was.
-- A factored Hermitian member is `H.element((U, d))`, stored as `Factors(U, d)`. Read the
-  factors from `x.payload`. `x.densify()` is now `H.densify(x)`, and nothing else forms
-  the matrix except a sum with a dense member: an operator applied to a factored element receives the factors, and
-  `H.flatten` of one raises `CapabilityError`.
+- Build a factored Hermitian member with `H.element((U, d))`. The columns of `U`
+  have the space dtype and the weights `d` have its corresponding real dtype.
+  Operator cores receive the stored `Factors(U, d)` from `x.payload`.
+  Replace `x.densify()` with `H.densify(x)`. Without that step, `H.flatten`,
+  spectral operations and Jordan products raise `CapabilityError`. Adding a
+  dense member gives a dense result. Pairing wide factors can use dense temporaries.
 - A batch belongs to a stack. `A.vapply`, `F.vvalue`, `F.vgrad`, `X.add_batch` and the
   other batched methods take an element of `X.stacked(N)`, with one leading axis.
   `riesz` and `riesz_inverse` no longer take batches; call them on the stack.

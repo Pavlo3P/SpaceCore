@@ -4,17 +4,22 @@ Release notes
 Version 0.6.0
 -------------
 
-Every member of a space is now an ``Element``: a wrapper that holds its space and
-its data, and asks the space for all mathematics. This release breaks the API.
-Public methods of spaces, operators, functionals and solvers take elements and
-return elements. The cores that subclasses implement still work on backend data.
+This release changes how you pass vectors, matrices and structured data.
+Build an ``Element`` with its space and read the result through ``.value``.
+The cores that subclasses implement still work on backend data.
 
 .. code-block:: python
 
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx)
-    x = X.element(ctx.asarray([3.0, 4.0]))   # membership is checked here, once
-    y = A.apply(x)                           # an element of A.codomain
-    y.value                                  # the array
+    A = sc.DiagonalLinOp(ctx.asarray([2., 3.]), X, ctx)
+    x = X.element(ctx.asarray([3., 4.]))
+    y = A.apply(x)
+    assert y.space == A.codomain
+    np.testing.assert_array_equal(y.value, [6., 12.])
 
 Migrating
 ~~~~~~~~~
@@ -22,17 +27,24 @@ Migrating
 * Wrap data with ``X.element(data)`` and read it with ``x.value``. With checks on,
   a raw array passed to a public method raises ``SpaceValidationError``. Scalars,
   flat coordinates, covectors and members of ``RealField`` stay backend values.
+* Use a scalar multiplier for ``scale`` and ``axpy``. With checks enabled,
+  SpaceCore rejects a result whose dtype has changed. For example, on
+  NumPy a ``float64`` scalar can promote a ``float32`` vector. Use a
+  Python float or a scalar of the matching precision.
 * ``DenseElement``, ``LowRankElement`` and ``TreeElement`` are removed. ``Element``
   is the only element class. An element of a ``TreeSpace`` holds the tree you
   passed, so ``t["point"]`` reads a leaf.
-* A factored Hermitian member is ``H.element((U, d))``. Its sums, scalings, inner
-  products, norms and traces are computed from the factors, and membership is
-  checked on the factors. Only ``H.densify(x)`` forms the matrix, with one
-  exception: the sum of a factored and a dense member is dense. An operator
-  applied to a factored element receives the factors.
+* Use ``H.element((U, d))`` for a factored Hermitian member. Give ``U``
+  the dtype of ``H`` and ``d`` the corresponding real dtype. An operator core
+  receives the factors. Call ``H.densify(x)`` before flattening, applying
+  spectral operations or taking a Jordan product.
+* A sum of factored members stays factored. Adding a dense member gives
+  a dense result. Inner products may use dense temporaries for wide factors.
+  See :doc:`api/spaces` for the threshold.
 * A batch is an element of ``X.stacked(N)``. ``vapply``, ``vvalue``, ``vgrad`` and
   the ``*_batch`` methods take one, and all batched arguments of a call belong to
-  the same stack.
+  the same stack. A batch of real scalars stays a backend array of shape
+  ``(N,)``.
 * ``TreeSpace`` takes the leaf spaces in the structure the elements have, for
   example ``TreeSpace({"point": X, "weight": S})``. The former two-argument call
   is ``TreeSpace.from_template(template, leaf_spaces)``.
