@@ -191,10 +191,12 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
             raise SpaceValidationError(f"Factors must be dense {ops.family} arrays.")
         if len(x.U.shape) != 2 or x.U.shape[0] != self.n or tuple(x.d.shape) != (x.U.shape[1],):
             raise SpaceValidationError(f"Factors U{tuple(x.U.shape)}, d{tuple(x.d.shape)} do not fit {self!r}.")
-        if self.field == "real" and ops.is_complex_dtype(ops.get_dtype(x.U)):
-            raise SpaceValidationError("A real matrix space needs real factors U.")
-        if ops.is_complex_dtype(ops.get_dtype(x.d)):
-            raise SpaceValidationError("The weights d must be real.")
+        real = ops.real_dtype(self.dtype)
+        if ops.get_dtype(x.U) != self.dtype or ops.get_dtype(x.d) != real:
+            raise SpaceValidationError(
+                f"Factors need U of dtype {self.dtype} and real weights d of dtype {real}, "
+                f"got {ops.get_dtype(x.U)} and {ops.get_dtype(x.d)}."
+            )
         # That is the whole test, at every level: real d makes U diag(d) U* Hermitian for any U,
         # so the factors are checked as they are and the matrix is never formed. U need not be
         # orthonormal: a sum concatenates columns.

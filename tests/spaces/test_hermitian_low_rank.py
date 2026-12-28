@@ -123,3 +123,12 @@ def test_forward_value_survives_scaling_and_adjacent_columns(backend):
     U = np.array([[a, np.nextafter(a, np.float32(np.inf))], [0, 0], [0, 0]], dtype=np.float32)
     near = H.element((ctx.asarray(U), ctx.asarray([1.0, -1.0])))
     assert float(H.inner(near, near)) > 0
+
+
+def test_factors_must_have_the_dtype_of_the_space():
+    """Real factors in a complex space are rejected at construction, not later by densify."""
+    H = sc.HermitianSpace(2, sc.Context(sc.NumpyOps(), dtype=np.complex128))
+    with pytest.raises(sc.SpaceValidationError, match="Factors need U of dtype complex128"):
+        H.element((np.ones((2, 1)), np.ones(1)))
+    x = H.element((np.ones((2, 1), dtype=np.complex128), np.ones(1)))
+    np.testing.assert_allclose((x + H.zeros()).value, np.ones((2, 2)))
