@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, NamedTuple, Tuple
 
+from ..._errors import CapabilityError
 from ..checks import HermitianCheck, SpaceValidationError, SquareMatrixCheck
 from ..base import EuclideanJordanAlgebraSpace, StarSpace
 from ._dense_coordinate import DenseCoordinateSpace
@@ -166,6 +167,12 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         if isinstance(x, Factors):
             return self.eig_to_dense(x.d, x.U)  # symmetrizes away the ULP skew
         return x
+
+    def _flatten_core(self, x: Any) -> Any:
+        if isinstance(x, Factors):
+            # Coordinates need the matrix, and forming it is the caller's decision.
+            raise CapabilityError("A factored member has no coordinates; call densify first.")
+        return super()._flatten_core(x)
 
     def _check_member(self, x: Any) -> None:
         if not isinstance(x, Factors):

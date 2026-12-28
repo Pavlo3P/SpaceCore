@@ -4,9 +4,7 @@ Checklist section 6:
 
 * ``BlockDiagonalLinOp(blocks)`` infers matching ``TreeSpace`` domain/codomain
   with a shared treedef and preserves the block tree structure under ``apply``.
-* The legacy four-argument ``(dom, cod, blocks, ctx)`` form accepts explicit
-  structured-tree (NamedTuple template) layouts and round-trips them through
-  ``apply`` / ``rapply`` / ``H``.
+* NamedTuple layouts round-trip through ``apply``, ``rapply`` and ``H``.
 * ``from_operators`` keeps a tuple default as a tuple element structure.
 * Non-Euclidean (weighted) metrics satisfy ``<A x, y>_cod == <x, A* y>_dom``;
   ``H`` is a structural adjoint with ``A.H.H is A`` and ``H.apply == rapply``.
@@ -64,7 +62,8 @@ def _assert_allclose(actual, expected):
     np.testing.assert_allclose(to_numpy(actual), expected, rtol=1e-7, atol=1e-7)
 
 
-def _assert_state_allclose(actual, expected_a, expected_b):
+def _assert_state_allclose(element, expected_a, expected_b):
+    actual = element.value
     assert isinstance(actual, State)
     _assert_allclose(actual.a, expected_a)
     _assert_allclose(actual.b, expected_b)
@@ -81,26 +80,18 @@ def _block_parts(ctx):
     )
 
 
-def _slice_tree_batch(xs, i):
-    return tuple(_slice_tree_batch(xi, i) if isinstance(xi, tuple) else xi[i] for xi in xs)
-
-
-def _stack_tree_rows(rows):
-    if isinstance(rows[0], tuple):
-        return tuple(
-            _stack_tree_rows(tuple(row[i] for row in rows)) for i in range(len(rows[0]))
-        )
-    return np.stack([to_numpy(row) for row in rows], axis=0)
-
-
 def _assert_vapply_loop(op, xs):
-    rows = tuple(op.apply(_slice_tree_batch(xs, i)) for i in range(xs[0].shape[0]))
-    _assert_tree_allclose(op.vapply(xs), _stack_tree_rows(rows))
+    rows = [op.apply(op.domain.element(row)).value for row in zip(*xs)]
+    result = op.vapply(op.domain.stacked(len(rows)).element(xs))
+    assert result.space == op.codomain.stacked(len(rows))
+    _assert_tree_allclose(result.value, tuple(np.stack(col) for col in zip(*rows)))
 
 
 def _assert_rvapply_loop(op, ys):
-    rows = tuple(op.rapply(_slice_tree_batch(ys, i)) for i in range(ys[0].shape[0]))
-    _assert_tree_allclose(op.rvapply(ys), _stack_tree_rows(rows))
+    rows = [op.rapply(op.codomain.element(row)).value for row in zip(*ys)]
+    result = op.rvapply(op.codomain.stacked(len(rows)).element(ys))
+    assert result.space == op.domain.stacked(len(rows))
+    _assert_tree_allclose(result.value, tuple(np.stack(col) for col in zip(*rows)))
 
 
 # ===========================================================================
@@ -122,21 +113,23 @@ class TestInferenceAndStructure:
         assert isinstance(op.domain, sc.TreeSpace)
         assert isinstance(op.codomain, sc.TreeSpace)
         assert op.domain.treedef == op.codomain.treedef
-        result = op.apply(
-            {"left": numpy_ctx.asarray([2.0, 4.0]), "right": numpy_ctx.asarray([5.0])}
-        )
-        _assert_tree_allclose(result, {"left": [10.0], "right": [15.0, -5.0]})
+        x = op.domain.element({"left": numpy_ctx.asarray([2.0, 4.0]), "right": numpy_ctx.asarray([5.0])})
+        result = op.apply(x)
+        assert result.space == op.codomain
+        _assert_tree_allclose(result.value, {"left": [10.0], "right": [15.0, -5.0]})
 
     def test_tuple_default_remains_tuple(self, numpy_ctx):
         # Folded from tests/linops/test_tree_structure.py.
         op = sc.BlockDiagonalLinOp.from_operators(_block_parts(numpy_ctx))
 
-        y = op.apply((numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([1.0, 2.0, 3.0])))
+        data = (numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = op.apply(op.domain.element(data)).value
         assert isinstance(y, tuple)
         _assert_allclose(y[0], [50.0, 110.0])
         _assert_allclose(y[1], [38.0])
 
-        x = op.rapply((numpy_ctx.asarray([2.0, -1.0]), numpy_ctx.asarray([3.0])))
+        data = (numpy_ctx.asarray([2.0, -1.0]), numpy_ctx.asarray([3.0]))
+        x = op.rapply(op.codomain.element(data)).value
         assert isinstance(x, tuple)
         _assert_allclose(x[0], [-1.0, 0.0])
         _assert_allclose(x[1], [15.0, 18.0, 21.0])
@@ -154,10 +147,10 @@ class TestStructuredTreeLayout:
         op = sc.BlockDiagonalLinOp(State(parts[0], parts[1]), ctx)
 
         x = State(ctx.asarray([10.0, 20.0]), ctx.asarray([1.0, 2.0, 3.0]))
-        y = op.apply(x)
+        y = op.apply(op.domain.element(x))
         _assert_state_allclose(y, [50.0, 110.0], [38.0])
 
-        xr = op.rapply(State(ctx.asarray([2.0, -1.0]), ctx.asarray([3.0])))
+        xr = op.rapply(op.codomain.element(State(ctx.asarray([2.0, -1.0]), ctx.asarray([3.0]))))
         _assert_state_allclose(xr, [-1.0, 0.0], [15.0, 18.0, 21.0])
 
         _assert_state_allclose(op.H.apply(y), [380.0, 540.0], [190.0, 228.0, 266.0])
@@ -173,11 +166,11 @@ class TestStructuredTreeLayout:
             ctx.asarray([[10.0, 20.0], [1.0, 2.0]]),
             ctx.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
         )
-        _assert_state_allclose(op.vapply(xb), [[50.0, 110.0], [5.0, 11.0]], [[38.0], [92.0]])
+        _assert_state_allclose(op.vapply(op.domain.stacked(2).element(xb)), [[50.0, 110.0], [5.0, 11.0]], [[38.0], [92.0]])
 
         yb = State(ctx.asarray([[2.0, -1.0], [1.0, 1.0]]), ctx.asarray([[3.0], [2.0]]))
         _assert_state_allclose(
-            op.rvapply(yb),
+            op.rvapply(op.codomain.stacked(2).element(yb)),
             [[-1.0, 0.0], [4.0, 6.0]],
             [[15.0, 18.0, 21.0], [10.0, 12.0, 14.0]],
         )
@@ -197,8 +190,8 @@ class TestMetricAdjoint:
             sc.DenseLinOp(numpy_ctx.asarray([[3.0], [-1.0]]), x1, y1, numpy_ctx),
         )
         op = sc.BlockDiagonalLinOp(blocks)
-        x = (numpy_ctx.asarray([2.0, -1.0]), numpy_ctx.asarray([4.0]))
-        y = (numpy_ctx.asarray([3.0]), numpy_ctx.asarray([1.0, -2.0]))
+        x = op.domain.element((numpy_ctx.asarray([2.0, -1.0]), numpy_ctx.asarray([4.0])))
+        y = op.codomain.element((numpy_ctx.asarray([3.0]), numpy_ctx.asarray([1.0, -2.0])))
 
         np.testing.assert_allclose(
             to_numpy(op.codomain.inner(op.apply(x), y)),
@@ -206,7 +199,7 @@ class TestMetricAdjoint:
         )
         assert isinstance(op.H, sc.BlockDiagonalLinOp)
         assert op.H.H is op
-        _assert_tree_allclose(op.H.apply(y), op.rapply(y))
+        _assert_tree_allclose(op.H.apply(y).value, op.rapply(y).value)
 
 
 # ===========================================================================
@@ -233,16 +226,8 @@ class TestBatching:
             numpy_ctx.asarray([[3.0, 4.0], [5.0, 6.0]]),
         )
 
-        expected_y = tuple(
-            np.stack([to_numpy(op.apply((xs[0][i], xs[1][i]))[j]) for i in range(2)])
-            for j in range(2)
-        )
-        expected_x = tuple(
-            np.stack([to_numpy(op.rapply((ys[0][i], ys[1][i]))[j]) for i in range(2)])
-            for j in range(2)
-        )
-        _assert_tree_allclose(op.vapply(xs), expected_y)
-        _assert_tree_allclose(op.rvapply(ys), expected_x)
+        _assert_vapply_loop(op, xs)
+        _assert_rvapply_loop(op, ys)
 
     def test_vapply_and_rvapply_match_loops_for_two_and_three_components(self, numpy_ctx):
         # Folded from tests/linops/test_tree_linop_batching.py.
@@ -306,7 +291,7 @@ class TestBatching:
         summed = sc.BlockMatrixLinOp.from_operators((B1, B2))
         xs = (ctx.asarray([[1.0], [2.0]]), ctx.asarray([[3.0], [4.0]]))
 
-        summed.vapply(xs)
+        summed.vapply(summed.domain.stacked(2).element(xs))
         assert counter["calls"] == 1
 
 
@@ -318,11 +303,11 @@ class TestAlgebraAndValidation:
         x = sc.DenseCoordinateSpace((1,), numpy_ctx)
         block = sc.DenseLinOp(numpy_ctx.asarray([[2.0]]), x, x, numpy_ctx)
         op = sc.BlockDiagonalLinOp((block, block))
-        value = (numpy_ctx.asarray([3.0]), numpy_ctx.asarray([4.0]))
+        value = op.domain.element((numpy_ctx.asarray([3.0]), numpy_ctx.asarray([4.0])))
 
-        _assert_tree_allclose((op + op).apply(value), ([12.0], [16.0]))
-        _assert_tree_allclose((3.0 * op).apply(value), ([18.0], [24.0]))
-        _assert_tree_allclose((op @ op).apply(value), ([12.0], [16.0]))
+        _assert_tree_allclose((op + op).apply(value).value, ([12.0], [16.0]))
+        _assert_tree_allclose((3.0 * op).apply(value).value, ([18.0], [24.0]))
+        _assert_tree_allclose((op @ op).apply(value).value, ([12.0], [16.0]))
 
         with pytest.raises(TypeError, match="every block"):
             sc.BlockDiagonalLinOp((block, object()))
@@ -333,7 +318,7 @@ class TestAlgebraAndValidation:
 
     def test_from_empty_operators_raises(self):
         """``from_operators(())`` rejects an empty leaf tuple."""
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError, match="at least one block"):
             sc.BlockDiagonalLinOp.from_operators(())
 
     def test_batch_checks_reject_wrong_tuple_layout(self):
@@ -347,9 +332,47 @@ class TestAlgebraAndValidation:
         op = sc.BlockDiagonalLinOp.from_operators((A1, A2))
         assert op.check_level == "standard"
 
-        with pytest.raises(ValueError, match="structure"):
-            op.vapply((ctx.asarray([[1.0, 2.0], [-1.0, 0.5]]),))
-        with pytest.raises(ValueError, match="trailing shape"):
-            op.vapply(
-                (ctx.asarray([[1.0, 2.0], [-1.0, 0.5]]), ctx.asarray([[3.0, 4.0]]))
-            )
+        batch = op.domain.stacked(2)
+        left = ctx.asarray([[1.0, 2.0], [-1.0, 0.5]])
+        with pytest.raises(sc.SpaceValidationError):
+            batch.element((left,))
+        with pytest.raises(sc.SpaceValidationError, match="shape"):
+            batch.element((left, ctx.asarray([[3.0, 4.0]])))
+        with pytest.raises(sc.SpaceValidationError):
+            op.vapply((left, ctx.asarray([[3.0], [4.0]])))
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
+def test_low_rank_tree_leaf_stays_factored_through_blocks(backend):
+    if backend == "numpy":
+        ctx, compile_ = _ctx(backend), None
+    else:
+        from tests.test_compile import _backend
+        ctx, compile_ = _backend(backend)
+
+    def double(factors):
+        return sc.Factors(factors.U, 2 * factors.d)
+
+    H = sc.HermitianSpace(2, ctx)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    matrix = sc.MatrixFreeLinOp(double, double, H, H, ctx)
+    op = sc.BlockDiagonalLinOp({"vector": sc.IdentityLinOp(X), "matrix": matrix})
+
+    def apply_blocks(v, U, d):
+        x = op.domain.element({"vector": v, "matrix": (U, d)})
+        return op.apply(x), op.rapply(x)
+
+    v = ctx.asarray([4., -1.])
+    U = ctx.asarray([[1.], [2.]])
+    d = ctx.asarray([-3.])
+    for run in (apply_blocks,) if compile_ is None else (apply_blocks, compile_(apply_blocks)):
+        for y in run(v, U, d):
+            assert y.space == op.codomain
+            np.testing.assert_array_equal(to_numpy(y.value["vector"]), to_numpy(v))
+            factors = y.value["matrix"]
+            assert isinstance(factors, sc.Factors)
+            np.testing.assert_array_equal(to_numpy(factors.U), to_numpy(U))
+            np.testing.assert_array_equal(to_numpy(factors.d), [-6.])
+
+    with pytest.raises(sc.SpaceValidationError, match="matrix"):
+        op.domain.element({"vector": v, "matrix": (U, v)})

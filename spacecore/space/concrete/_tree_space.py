@@ -56,6 +56,11 @@ def _tree_capabilities(spaces: Sequence[Space]) -> CapabilitySet:
                      if all(isinstance(space, cap) for space in spaces[1:]))
 
 
+def _tree_layout(spec: optree.PyTreeSpec, spaces: Sequence[CoordinateSpace], ops: Any) -> _TreeLayout:
+    # Stop at each declared space: its payload may be another tree or a pair of factors.
+    return _TreeLayout(spec, any(type(s)._payload is not Space._payload for s in spaces), ops)
+
+
 def _format_path(path: tuple[Any, ...]) -> str:
     """Format an optree leaf path as a compact Python-style location."""
     # JSONPath-like string such as $.point[0], for error messages.
@@ -109,12 +114,14 @@ class _TreeLeafCheck(SpaceCheck):
         batch_axes = None
         for path, owner, leaf in zip(space.leaf_paths, space.leaf_spaces, leaves):
             try:
-                _run_checks(owner, leaf, allow_leading=allow_leading)
                 if allow_leading:
+                    _run_checks(owner, leaf, allow_leading=True)
                     axes = _leading_shape(owner, leaf)
                     if batch_axes is not None and axes != batch_axes:
                         return f"Expected batch axes {batch_axes} at {_format_path(path)}, got {axes}."
                     batch_axes = axes
+                else:
+                    owner._check_member(leaf)
             except Exception as exc:
                 return f"Invalid leaf at {_format_path(path)} for {type(owner).__name__}: {exc}"
         return None
@@ -209,14 +216,12 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
         # Convert leaves to one context; record flat sizes and slices into the coordinate vector.
         uniform_spaces = tuple(space.convert(resolved_ctx) for space in spaces)
-        self._layout = _TreeLayout(treespec, any(isinstance(s, TreeSpace) for s in uniform_spaces), resolved_ctx.ops)
+        self._layout = _tree_layout(treespec, uniform_spaces, resolved_ctx.ops)
         self._leaf_paths = tuple(optree.treespec_paths(treespec))
         self._init_leaves(uniform_spaces, resolved_ctx, check_level)
 
     def _init_leaves(self, spaces: tuple[CoordinateSpace, ...], ctx: Context, check_level: CheckLevel | None) -> None:
         self.leaf_spaces = spaces
-        # Whether some leaf stores members in more than one form, as a Hermitian leaf stores factors.
-        self._leaf_forms = any(type(s)._payload is not Space._payload for s in spaces)
         offsets = (0, *accumulate(space.size for space in spaces))
         self._slices = tuple(slice(a, b) for a, b in pairwise(offsets))
         if check_level is None:
@@ -259,7 +264,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         self.__dict__.update(state)
         if "_layout" not in state:  # pickles written before layouts stored a raw optree specification
             spec = self.__dict__.pop("_treedef")
-            self._layout = _TreeLayout(spec, any(isinstance(s, TreeSpace) for s in self.leaf_spaces), self.ops)
+            self._layout = _tree_layout(spec, self.leaf_spaces, self.ops)
             self.__dict__.pop("_template", None)
 
     def _eq_algebra(self, other: Any) -> bool:
@@ -331,7 +336,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
     # structure the space was built with.
 
     def _payload(self, data: Any) -> Any:
-        return self._map(lambda s, leaf: s._payload(leaf), data) if self._leaf_forms else data
+        return self._map(lambda s, leaf: s._payload(leaf), data) if self._layout.nested else data
 
     def _components(self, x: Any) -> tuple[Any, ...]:
         return self._layout.flatten(x)

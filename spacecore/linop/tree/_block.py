@@ -185,7 +185,7 @@ def _split(space: Any, x: Any, single: bool) -> tuple[Any, ...]:
 
 
 def _join(space: Any, parts: tuple[Any, ...], single: bool) -> Any:
-    """Inverse of :func:`_split`; a tree result is bound when ``like`` is a bound element."""
+    """Rebuild the endpoint payload, leaving ownership to the public mapping."""
     return parts[0] if single else space._from_components(parts)
 
 

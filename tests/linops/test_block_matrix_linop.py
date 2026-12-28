@@ -51,7 +51,8 @@ def _blocks(ctx, *, weighted=False):
     )
 
 
-def _assert_tuple_allclose(actual, expected):
+def _assert_tuple_allclose(element, expected):
+    actual = element.value
     assert isinstance(actual, tuple)
     assert len(actual) == len(expected)
     for actual_leaf, expected_leaf in zip(actual, expected):
@@ -64,8 +65,8 @@ def _assert_tuple_allclose(actual, expected):
 class TestApplyRapplyAdjoint:
     def test_apply_rapply_inference_and_structural_adjoint(self, numpy_ctx):
         op = sc.BlockMatrixLinOp(_blocks(numpy_ctx))
-        x = (numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0]))
-        y = (numpy_ctx.asarray([2.0]), numpy_ctx.asarray([1.0, -2.0]))
+        x = op.domain.element((numpy_ctx.asarray([1.0, 2.0]), numpy_ctx.asarray([3.0])))
+        y = op.codomain.element((numpy_ctx.asarray([2.0]), numpy_ctx.asarray([1.0, -2.0])))
 
         assert BlockMatrixLinOp is sc.BlockMatrixLinOp
         assert op.domain.arity == 2
@@ -83,8 +84,8 @@ class TestApplyRapplyAdjoint:
 class TestMetricAdjoint:
     def test_non_euclidean_metric_adjoint_identity(self, numpy_ctx):
         op = sc.BlockMatrixLinOp(_blocks(numpy_ctx, weighted=True))
-        x = (numpy_ctx.asarray([1.0, -2.0]), numpy_ctx.asarray([3.0]))
-        y = (numpy_ctx.asarray([0.5]), numpy_ctx.asarray([2.0, -1.0]))
+        x = op.domain.element((numpy_ctx.asarray([1.0, -2.0]), numpy_ctx.asarray([3.0])))
+        y = op.codomain.element((numpy_ctx.asarray([0.5]), numpy_ctx.asarray([2.0, -1.0])))
 
         np.testing.assert_allclose(
             to_numpy(op.codomain.inner(op.apply(x), y)),
@@ -107,24 +108,17 @@ class TestBatchingAndAlgebra:
             numpy_ctx.asarray([[1.0, -2.0], [3.0, 4.0]]),
         )
 
-        expected_y = tuple(
-            np.stack([to_numpy(op.apply((xs[0][i], xs[1][i]))[j]) for i in range(2)])
-            for j in range(2)
-        )
-        expected_x = tuple(
-            np.stack([to_numpy(op.rapply((ys[0][i], ys[1][i]))[j]) for i in range(2)])
-            for j in range(2)
-        )
-        _assert_tuple_allclose(op.vapply(xs), expected_y)
-        _assert_tuple_allclose(op.rvapply(ys), expected_x)
+        x = tuple(op.domain.element(row) for row in zip(*xs))
+        y = tuple(op.codomain.element(row) for row in zip(*ys))
+        expected_y = tuple(np.stack(col) for col in zip(*(op.apply(row).value for row in x)))
+        expected_x = tuple(np.stack(col) for col in zip(*(op.rapply(row).value for row in y)))
+        _assert_tuple_allclose(op.vapply(op.domain.stacked(2).element(xs)), expected_y)
+        _assert_tuple_allclose(op.rvapply(op.codomain.stacked(2).element(ys)), expected_x)
 
-        _assert_tuple_allclose((op + op).apply((xs[0][0], xs[1][0])), ([34.0], [20.0, 2.0]))
-        _assert_tuple_allclose((0.5 * op).apply((xs[0][0], xs[1][0])), ([8.5], [5.0, 0.5]))
+        _assert_tuple_allclose((op + op).apply(x[0]), ([34.0], [20.0, 2.0]))
+        _assert_tuple_allclose((0.5 * op).apply(x[0]), ([8.5], [5.0, 0.5]))
         normal = op.H @ op
-        _assert_tuple_allclose(
-            normal.apply((xs[0][0], xs[1][0])),
-            op.rapply(op.apply((xs[0][0], xs[1][0]))),
-        )
+        _assert_tuple_allclose(normal.apply(x[0]), op.rapply(op.apply(x[0])).value)
 
 
 # ===========================================================================
@@ -169,14 +163,17 @@ def test_blocks_act_on_tree_valued_arguments(numpy_ctx):
     A = sc.BlockMatrixLinOp.stack((identity, 2 * identity))
     x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
     xs = {key: np.stack([v, -v]) for key, v in x.items()}
-    for arg, forward, adjoint in [(x, A.apply, A.H.apply), (xs, A.vapply, A.H.vapply)]:
+    batch = T.stacked(2).element(xs)
+    for arg, forward, adjoint in [(T.element(x), A.apply, A.H.apply), (batch, A.vapply, A.H.vapply)]:
         y = forward(arg)
         normal = adjoint(y)
+        assert normal.space == arg.space
+        left, right = y.value
         for key in x:
-            np.testing.assert_allclose(y[0][key], arg[key])
-            np.testing.assert_allclose(y[1][key], 2 * arg[key])
-            np.testing.assert_allclose(normal[key], 5 * arg[key])
-    zero = (0 * identity).vapply(xs)
+            np.testing.assert_allclose(left[key], arg.value[key])
+            np.testing.assert_allclose(right[key], 2 * arg.value[key])
+            np.testing.assert_allclose(normal.value[key], 5 * arg.value[key])
+    zero = (0 * identity).vapply(batch).value
     assert zero.keys() == xs.keys()
     for key in xs:
         np.testing.assert_array_equal(zero[key], np.zeros_like(xs[key]))
@@ -229,15 +226,13 @@ def test_bound_rectangular_batch_belongs_to_target_stack(backend, diagonal):
     def apply_blocks(x, y):
         return A.vapply(x), A.rvapply(y)
 
-    def row_images(fn, block):
-        return [fn(tuple(leaf[i] for leaf in block)) for i in range(3)]
-
-    forward, adjoint = row_images(A.apply, xs), row_images(A.rapply, ys)
+    forward = [A.apply(A.domain.element(row)).value for row in zip(*xs)]
+    adjoint = [A.rapply(A.codomain.element(row)).value for row in zip(*ys)]
     for run in (apply_blocks,) if compile_ is None else (apply_blocks, compile_(apply_blocks)):
         x_image, y_image = run(source.element(xs), target.element(ys))
         for result, owner, reference in ((x_image, target, forward), (y_image, source, adjoint)):
-            assert isinstance(result, sc.TreeElement) and result.space == owner
-            for j, leaf in enumerate(result.leaves):
+            assert isinstance(result, sc.Element) and result.space == owner
+            for j, leaf in enumerate(result.value):
                 np.testing.assert_allclose(to_numpy(leaf), np.stack([to_numpy(row[j]) for row in reference]),
                                            rtol=1e-5, atol=1e-6)
 
@@ -248,12 +243,14 @@ def test_checked_tree_block_rejects_mismatched_copy_axes(numpy_ctx):
         leaf = sc.DenseCoordinateSpace((2,), numpy_ctx)
         identity = sc.IdentityLinOp(leaf)
         A = sc.BlockDiagonalLinOp((identity, identity))
+        row = sc.BlockMatrixLinOp.from_operators((identity, identity))
         stack = A.domain.stacked(3)
         mixed_stack = sc.TreeSpace.from_leaf_spaces((leaf.stacked(3), leaf.stacked(1)))
 
     mixed = (np.ones((3, 2)), np.ones((1, 2)))
     for block in (mixed, mixed_stack.element(mixed)):
-        for action in (A.vapply, A.rvapply):
+        # A sum would otherwise broadcast the singleton and hide the mismatch.
+        for action in (A.vapply, A.rvapply, row.vapply, row.H.rvapply):
             with pytest.raises(sc.SpaceValidationError):
                 action(block)
     # The factory checks membership, so a block with the wrong copy count is never built.
@@ -261,4 +258,22 @@ def test_checked_tree_block_rejects_mismatched_copy_axes(numpy_ctx):
         stack.element((mixed[1], mixed[1]))
 
     valid = (np.ones((3, 2)), np.zeros((3, 2)))
-    stack.check_member(A.vapply(stack.element(valid)))
+    assert A.vapply(stack.element(valid)).space == stack
+
+
+def test_singleton_product_and_single_endpoint_have_different_owners(numpy_ctx):
+    X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+    one = sc.IdentityLinOp(X)
+    product = sc.BlockDiagonalLinOp((one,))
+    single = sc.BlockMatrixLinOp(((one,),))
+    data = numpy_ctx.asarray([1., -2.])
+    x = X.element(data)
+    z = product.domain.element((data,))
+    assert product.domain != X and single.domain == X
+    assert product.apply(z).space == product.codomain
+    np.testing.assert_array_equal(product.apply(z).value[0], data)
+    np.testing.assert_array_equal(single.apply(x).value, data)
+    with pytest.raises(sc.SpaceValidationError):
+        product.apply(x)
+    with pytest.raises(sc.SpaceValidationError):
+        single.apply(z)
