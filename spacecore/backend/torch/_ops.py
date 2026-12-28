@@ -247,6 +247,12 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return torch_dtype
         raise TypeError(f"Dtype {np_dtype!r} is not supported by PyTorch.")
 
+    def _to_scipy_sparse(self, np_ops: Any, x: Any) -> SparseArray:
+        """Copy the sparse matrix to the host without allocating a dense array."""
+        # Coalescing sums repeated COO entries before reading the public indices.
+        coo = x.detach().cpu().to_sparse_coo().coalesce()
+        return np_ops.sp.sparse.coo_matrix((coo.values().numpy(), tuple(coo.indices().numpy())), shape=coo.shape)
+
     def assparse(
         self,
         x: Any,

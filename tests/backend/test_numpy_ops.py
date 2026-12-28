@@ -211,3 +211,22 @@ def test_equal_backend_providers_have_equal_hashes(ops):
     other = Derived()
     assert other == ops
     assert {ops: 1}[other] == 1
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_foreign_sparse_to_scipy(ops, backend):
+    """The host path preserves complex entries, reformatting and the dtype guard."""
+    pytest.importorskip(backend)
+    ctx = sc.Context(backend, dtype="complex64")
+    dense = np.array([[0, -2j, 0], [1 + 3j, 0, 0]], dtype=np.complex64)
+    matrix = ctx.assparse(ctx.asarray(dense))
+    host = ops.assparse(matrix, format="csc", dtype=np.complex128)
+    assert host.format == "csc" and host.dtype == np.complex128
+    np.testing.assert_array_equal(host.toarray(), dense)
+    with pytest.raises(TypeError, match="complex"):
+        ops.assparse(matrix, dtype=np.float64)
+
+    dom = sc.DenseVectorSpace((3,), ctx)
+    cod = sc.DenseVectorSpace((2,), ctx)
+    op = sc.SparseLinOp(matrix, dom, cod).convert(sc.Context(ops, dtype="complex128"))
+    np.testing.assert_array_equal(op.apply(op.dom.ones()).value, dense.sum(axis=1))
