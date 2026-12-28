@@ -6,6 +6,7 @@ from operator import index
 from typing import Any, NamedTuple
 
 import numpy as np
+import optree
 
 from ..linop import LinOp
 from .._repr import summarize_value
@@ -96,24 +97,21 @@ def check_tol(ops: Any, **tols: Any) -> None:
             raise ValueError(f"{name} must be finite and nonnegative, got {tol!r}.")
 
 
-def unwrap_input(space: Any, x: Any) -> Any:
+def unwrap_input(space: Any, x: Any, *, batched: bool = False) -> Any:
     """Check ownership and finiteness once, then return the solver payload."""
-    payload = space._unwrap(x)
-    _check_finite(space, payload)
+    payload = space._unwrap(x, batched=batched)
+    _check_finite(x.space if batched else space, payload)
     return payload
 
 
 def _check_finite(space: Any, x: Any) -> None:
-    """Check finite coordinates at ``standard`` (eager only).
-
-    The finiteness check is one reduction per solve. Under tracing, and on spaces without
-    coordinates, finite data is the caller's responsibility.
-    """
+    """Check the stored arrays at standard level without forming a dense matrix."""
     from ..space.base._coordinate import CoordinateSpace
 
-    if (isinstance(space, CoordinateSpace) and space._checks_at_least("standard")
-            and not space.ops._concrete_bool(space.ops.isfinite(space._flatten_core(x)).all(), True)):
-        raise ValueError("Solver input contains NaN or infinite entries.")
+    if isinstance(space, CoordinateSpace) and space._checks_at_least("standard"):
+        for leaf in optree.tree_leaves(x, namespace="spacecore"):
+            if not space.ops._concrete_bool(space.ops.isfinite(leaf).all(), True):
+                raise ValueError("Solver input contains NaN or infinite entries.")
 
 
 def require_hermitian_square(A: Any, name: str, message: str | None = None) -> Any:
@@ -145,12 +143,6 @@ def threshold(norm_b: Any, tol: float, atol: float) -> Any:
 # (measured at well over half of CG's NumPy runtime). These helpers route the
 # hot loop through the operators' and spaces' check-free ``_*_core`` kernels.
 #
-# Safety: a core is used only when it is *consistent* with the public method —
-# i.e. the public method is not overridden by a subclass below the class that
-# defines the core. That guards against a user space that overrides ``inner``
-# (custom geometry) while inheriting a built-in ``_inner_core``; there the
-# override wins and the checked public method is used. Resolution is done once,
-# at solver entry, so the hot loop pays neither the check nor the lookup.
 # ---------------------------------------------------------------------------
 def is_converged(residual_norm: Any, threshold_value: Any) -> Any:
     """Return backend-compatible convergence predicate."""
@@ -164,10 +156,15 @@ def coordinate_max(space: Any, x: Any) -> Any:
     neither underflow nor overflow for representable inputs.
     """
     from ..space.base._coordinate import CoordinateSpace
+    from .._errors import CapabilityError
 
     if not isinstance(space, CoordinateSpace):
         return None
-    coords = space._flatten_core(x)
+    try:
+        coords = space._flatten_core(x)
+    except CapabilityError:
+        # A factored member has no explicit coordinates, even inside a coordinate tree.
+        return None
     if 0 in tuple(coords.shape):
         return 0.0
     return space.ops.max(space.ops.abs(coords))

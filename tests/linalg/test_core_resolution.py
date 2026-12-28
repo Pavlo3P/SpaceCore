@@ -54,7 +54,7 @@ def test_custom_core_is_what_inner_and_solvers_use():
     ctx = make_ctx()
     space = _WeightedSpace([1.0, 4.0], ctx)
     x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([3.0, 4.0])
-    np.testing.assert_allclose(float(space.inner(x, y)), float(space.ops.vdot(x, space.weights * y)))
+    np.testing.assert_allclose(float(space.inner(space.element(x), space.element(y))), float(space.ops.vdot(x, space.weights * y)))
 
 
 def test_a_public_inner_override_is_the_core_the_solvers_use():

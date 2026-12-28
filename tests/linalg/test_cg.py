@@ -407,3 +407,22 @@ def test_zero_tolerance_with_overflowing_scale_ratio_is_not_nan(offset, expected
                   tol=0.0, atol=0.0, maxiter=2, check_every=1)
     assert bool(r.converged) and int(r.num_iters) == expected_iters
     assert r.x.value[1] == offset and float(r.residual_norm) == 0.0
+
+
+def test_cg_with_signed_hermitian_factors(numpy_complex_ctx):
+    H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
+    U = numpy_complex_ctx.asarray([[1, 1j], [0, 2]])
+    d = np.array([3., -1.])
+    b = H.element((U, d))
+    result = sc.cg(sc.IdentityLinOp(H), b)
+    assert result.x.space == H
+    np.testing.assert_allclose(result.x.value, (U * d) @ U.conj().T)
+    # Entering the solver must leave the right hand side in factored form.
+    assert b.value[0] is U and b.value[1] is d
+
+
+def test_cg_checks_factor_weights_before_iteration(numpy_complex_ctx):
+    H = sc.HermitianSpace(2, ctx=numpy_complex_ctx)
+    b = H.element((numpy_complex_ctx.asarray([[1], [1j]]), np.array([np.nan])))
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        sc.cg(sc.IdentityLinOp(H), b)

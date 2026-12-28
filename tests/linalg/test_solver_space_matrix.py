@@ -51,10 +51,10 @@ def _problem(kind, ctx):
 
     level = 1 / np.sqrt(2)
     u, v, rhs = pack(level, level), pack(level, -level), pack(2 * level, 0)
-    product = space.real_inner if kind == "hermitian" else space.inner
+    product = space._real_inner_core if kind == "hermitian" else space._inner_core
 
     def action(x):
-        return space.axpy(2 * product(v, x), v, x)
+        return space._axpy_core(2 * product(v, x), v, x)
 
     A = sc.MatrixFreeLinOp(action, action, space, space, ctx, euclidean_adjoint=False)
     return A, rhs, coords(u), coords(v), coords

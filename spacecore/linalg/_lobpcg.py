@@ -5,10 +5,10 @@ from typing import Any
 import optree
 
 from .._batching import _leading_batch_size
-from ..space import Element, SpaceValidationError
+from ..space import Element
 from ..space.concrete._stacked import _copy
 from ..linop import LinOp
-from ._utils import LinalgResult, _check_finite, check_interval, check_tol, require_hermitian_square
+from ._utils import LinalgResult, check_interval, check_tol, require_hermitian_square, unwrap_input
 
 
 def lobpcg(
@@ -98,20 +98,10 @@ def lobpcg(
     max_iter = check_interval(max_iter, "max_iter")
     check_tol(A.ops, tol=tol)
     ops, dom = A.ops, A.domain
-    checked = dom._checks_at_least("cheap")
-    if checked and not hasattr(X0, "space"):
-        raise SpaceValidationError("lobpcg requires an element of A.domain.stacked(k).")
-    # Reuse the block owner so tracing never needs to construct a stack.
-    stack = X0.space
-    X0 = stack._unwrap(X0)
-    k = _leading_batch_size(stack, X0, require_axis=True)
+    block = unwrap_input(dom, X0, batched=True)
+    k = _leading_batch_size(dom, block, require_axis=True)
     if k < 1:
         raise ValueError("lobpcg needs at least one starting element.")
-    if checked:
-        expected = dom.stacked(k)
-        if stack != expected:
-            raise SpaceValidationError(f"lobpcg requires an element of {expected!r}, got {stack!r}.")
-        _check_finite(expected, X0)
     if preconditioner is not None:
         if not isinstance(preconditioner, LinOp):
             raise TypeError(f"lobpcg: preconditioner must be a LinOp, got {type(preconditioner).__name__}.")
@@ -177,8 +167,8 @@ def lobpcg(
         return vmap(dom._norm_core)(R)
 
     # Start from the Ritz pairs of span(X0); P = 0 until the first update.
-    C, theta, full = rayleigh_ritz(X0, apply(X0))
-    X = combine(C, X0)
+    C, theta, full = rayleigh_ritz(block, apply(block))
+    X = combine(C, block)
     AX = apply(X)
     tol_s = ops.asarray(tol, dtype=real)
 
@@ -203,4 +193,4 @@ def lobpcg(
         cond_fun, body_fun, (0, X, AX, optree.tree_map(ops.zeros_like, X, namespace="spacecore"), theta, residual_norms(residuals(X, AX, theta)), full)
     )
     # A zero Ritz vector has a zero residual; only a block that kept k directions certifies.
-    return LinalgResult(stack._wrap(X), (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)
+    return LinalgResult(X0.space._wrap(X), (ops.max(rnorm) <= tol_s) & full, i, rnorm, eigenvalue=theta)

@@ -122,7 +122,7 @@ def test_native_elements_match_dense_truth_and_jit(backend_name, dtype, complex_
     np.testing.assert_array_equal(as_numpy(v), original)
 
     # Zero handling must also work with an opaque element and under tracing.
-    zero_start = X.element(X._zeros_core())
+    zero_start = X.zeros()
     with pytest.raises(ValueError, match="nonzero"):
         sc.lanczos_smallest(A, zero_start, max_iter=4)
     zero = sc.expm_multiply(A, zero_start, max_iter=4)
@@ -176,7 +176,7 @@ def test_zero_exponential_does_not_apply_operator():
         raise AssertionError("Zero exponential action should not evaluate the operator")
 
     A = sc.MatrixFreeLinOp(forbidden, forbidden, X, X, ctx, euclidean_adjoint=False)
-    result = sc.expm_multiply(A, X.element(X._zeros_core()))
+    result = sc.expm_multiply(A, X.zeros())
     np.testing.assert_array_equal(as_numpy(result.x.value), np.zeros(3))
     assert result.num_iters == 0
     assert result.residual_norm == 0

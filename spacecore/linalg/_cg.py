@@ -149,11 +149,11 @@ def cg(
     # same way by its own largest coordinate. Cost: two reductions and three scalings per solve.
     real_dtype = A.ops.real_dtype(A.dtype)
     x_start, s = x, 1.0
-    r_max = coordinate_max(cod, r)
-    if r_max is not None:
+    r_max, b_max = coordinate_max(cod, r), coordinate_max(cod, b)
+    if r_max is not None and b_max is not None:
         tiny = A.ops.asarray(A.ops.xp.finfo(A.ops.sanitize_dtype(real_dtype)).tiny, dtype=real_dtype)
         s = A.ops.maximum(A.ops.asarray(r_max, dtype=real_dtype), tiny)
-        s_b = A.ops.maximum(A.ops.asarray(coordinate_max(cod, b), dtype=real_dtype), tiny)
+        s_b = A.ops.maximum(A.ops.asarray(b_max, dtype=real_dtype), tiny)
         # tol ||b|| in units of s. tol multiplies s_b before the division: s_b / s alone can
         # overflow, and tol = 0 would then give 0 * inf = NaN; s_b * ||b / s_b|| keeps ||b|| finite.
         tol_norm_b = (max(float(tol), 0.0) * s_b / s) * cod._norm_core(cod._scale_core(1.0 / s_b, b))
