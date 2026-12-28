@@ -189,7 +189,7 @@ def checked_method(
                     # The payload goes to the core as stored: nothing is converted on the way in.
                     payloads[pos] = in_target._unwrap(args[pos], checks, in_batched)
                     # Batched arguments belong to one stack, so no count can broadcast against another.
-                    if checks and in_batched and args[pos].space != args[batch_pos].space:
+                    if checks and in_batched and pos != batch_pos and args[pos].space != args[batch_pos].space:
                         raise ValueError(
                             f"Batched arguments belong to different stacks: {args[batch_pos].space!r} and {args[pos].space!r}."
                         )
