@@ -69,7 +69,8 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.SparseLinOp(ctx.assparse(sps.eye(2)), X, X, ctx)
-    >>> A.apply(ctx.asarray([1.0, 2.0]))
+    >>> x = X.element(ctx.asarray([1.0, 2.0]))
+    >>> A.apply(x).value
     array([1., 2.])
     """
 

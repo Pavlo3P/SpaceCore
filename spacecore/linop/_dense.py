@@ -59,7 +59,8 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 3.0]]), X, X, ctx)
-    >>> A.apply(ctx.asarray([1.0, 2.0]))
+    >>> x = X.element(ctx.asarray([1.0, 2.0]))
+    >>> A.apply(x).value
     array([2., 6.])
     """
 

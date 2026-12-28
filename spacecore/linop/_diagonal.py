@@ -54,7 +54,8 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> D = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0]), X, ctx)
-    >>> D.apply(ctx.asarray([4.0, 5.0]))
+    >>> x = X.element(ctx.asarray([4.0, 5.0]))
+    >>> D.apply(x).value
     array([ 8., 15.])
     """
 
