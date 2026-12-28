@@ -27,7 +27,7 @@ class _NonCoordinateInnerProductSpace(sc.InnerProductSpace):
         super().__init__(ctx)
         self.geometry = sc.EuclideanInnerProduct()
 
-    def zeros(self):
+    def _zeros_core(self):
         return (0.0, 0.0)
 
     def _add_core(self, x, y):
@@ -49,14 +49,14 @@ class _NonCoordinateInnerProductSpace(sc.InnerProductSpace):
 class TestNormFromInner:
     def test_norm_squared_equals_inner_xx_on_dense_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         n = float(to_numpy(space.norm(x)))
         ixx = float(to_numpy(space.inner(x, x)))
         np.testing.assert_allclose(n * n, ixx)
 
     def test_norm_squared_equals_inner_xx_on_dense_complex(self, numpy_complex_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_complex_ctx)
-        x = numpy_complex_ctx.asarray([1 + 2j, -3 + 1j, 0.5 - 1j])
+        x = space.element(numpy_complex_ctx.asarray([1 + 2j, -3 + 1j, 0.5 - 1j]))
         n = float(to_numpy(space.norm(x)))
         ixx = float(to_numpy(space.inner(x, x)).real)
         np.testing.assert_allclose(n * n, ixx)
@@ -64,7 +64,7 @@ class TestNormFromInner:
     def test_norm_squared_equals_inner_xx_on_weighted(self, numpy_ctx):
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         space = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=geom)
-        x = numpy_ctx.asarray([1.0, 4.0])
+        x = space.element(numpy_ctx.asarray([1.0, 4.0]))
         n = float(to_numpy(space.norm(x)))
         ixx = float(to_numpy(space.inner(x, x)))
         np.testing.assert_allclose(n * n, ixx)
@@ -73,7 +73,7 @@ class TestNormFromInner:
         """Non-coordinate inner-product spaces still get ``norm`` from the base."""
         space = _NonCoordinateInnerProductSpace()
         # ||(3, 4)|| = 5.
-        assert float(space.norm((3.0, 4.0))) == 5.0
+        assert float(space.norm(space.element((3.0, 4.0)))) == 5.0
 
 
 # ===========================================================================
@@ -84,8 +84,8 @@ class TestCauchySchwarz:
         space = sc.DenseCoordinateSpace((4,), numpy_ctx)
         rng = np.random.default_rng(0)
         for _ in range(5):
-            x = numpy_ctx.asarray(rng.standard_normal(4))
-            y = numpy_ctx.asarray(rng.standard_normal(4))
+            x = space.element(numpy_ctx.asarray(rng.standard_normal(4)))
+            y = space.element(numpy_ctx.asarray(rng.standard_normal(4)))
             lhs = abs(float(to_numpy(space.inner(x, y))))
             rhs = float(to_numpy(space.norm(x))) * float(to_numpy(space.norm(y)))
             assert lhs <= rhs + 1e-10
@@ -96,8 +96,8 @@ class TestCauchySchwarz:
         for _ in range(5):
             x_np = rng.standard_normal(4) + 1j * rng.standard_normal(4)
             y_np = rng.standard_normal(4) + 1j * rng.standard_normal(4)
-            x = numpy_complex_ctx.asarray(x_np)
-            y = numpy_complex_ctx.asarray(y_np)
+            x = space.element(numpy_complex_ctx.asarray(x_np))
+            y = space.element(numpy_complex_ctx.asarray(y_np))
             lhs = abs(complex(to_numpy(space.inner(x, y))))
             rhs = float(to_numpy(space.norm(x))) * float(to_numpy(space.norm(y)))
             assert lhs <= rhs + 1e-10
@@ -107,8 +107,8 @@ class TestCauchySchwarz:
         space = sc.DenseCoordinateSpace((3,), numpy_ctx, geometry=geom)
         rng = np.random.default_rng(2)
         for _ in range(5):
-            x = numpy_ctx.asarray(rng.standard_normal(3))
-            y = numpy_ctx.asarray(rng.standard_normal(3))
+            x = space.element(numpy_ctx.asarray(rng.standard_normal(3)))
+            y = space.element(numpy_ctx.asarray(rng.standard_normal(3)))
             lhs = abs(float(to_numpy(space.inner(x, y))))
             rhs = float(to_numpy(space.norm(x))) * float(to_numpy(space.norm(y)))
             assert lhs <= rhs + 1e-10

@@ -212,6 +212,24 @@ def test_torch_ops_index_add_accumulates_under_compile(ops):
     np.testing.assert_allclose(to_numpy(out), [0.0, 5.0, 0.0, 5.0, 0.0])
 
 
+@pytest.mark.regression("torch-kron-strides")
+def test_torch_kron_accepts_adjoint_views(ops):
+    import torch
+
+    def both(x, eye):
+        return ops.kron(x.mH, eye) + ops.kron(eye, x.mH)
+
+    x = torch.tensor([[1, 2j], [-2j, 3]], dtype=torch.complex128, requires_grad=True)
+    eye = torch.eye(2, dtype=x.dtype)
+    a = to_numpy(x).conj().T
+    expected = np.kron(a, np.eye(2)) + np.kron(np.eye(2), a)
+    for run in (both, torch.compile(both, fullgraph=True, backend="eager")):
+        out = run(x, eye)
+        np.testing.assert_array_equal(to_numpy(out), expected)
+        grad, = torch.autograd.grad(out.real.sum(), x)
+        torch.testing.assert_close(grad, 4 * torch.ones_like(x))
+
+
 # ---------------------------------------------------------------------------
 # Constants and astype(None)
 # ---------------------------------------------------------------------------
@@ -239,9 +257,9 @@ def test_sparse_linop_accepts_compressed_torch_layouts(layout):
     dense = ctx.asarray([[0.0, 2.0], [3.0, 0.0]])
     S = dense.to_sparse_csr() if layout == "csr" else dense.to_sparse_csc()
     op = sc.SparseLinOp(S, X, X, ctx)
-    x = ctx.asarray([1.0, -2.0])
-    torch.testing.assert_close(op(x), dense @ x)
-    torch.testing.assert_close(op.H(x), dense.T @ x)
+    x = X.element(ctx.asarray([1.0, -2.0]))
+    torch.testing.assert_close(op(x).value, dense @ x.value)
+    torch.testing.assert_close(op.H(x).value, dense.T @ x.value)
 
 
 @pytest.mark.parametrize("returned", ["slice", "detach"])
@@ -272,11 +290,13 @@ def test_two_dense_vapply_calls_in_a_compiled_loop():
     M = M + M.T
     A = sc.DenseLinOp(ctx.asarray(M), X, X, ctx)
     f = torch.compile(lambda x: ctx.ops.fori_loop(0, 3, lambda i, y: A.vapply(A.vapply(y)) / 10, x), fullgraph=True)
-    x = torch.ones(2, 5, dtype=torch.float64)
-    expected = x.numpy()
+    x = X.stacked(2).element(torch.ones(2, 5, dtype=torch.float64))
+    expected = x.value.numpy()
     for _ in range(3):
         expected = expected @ M @ M / 10
-    np.testing.assert_allclose(f(x).numpy(), expected, rtol=1e-12)
+    result = f(x)
+    assert result.space == x.space
+    np.testing.assert_allclose(result.value.numpy(), expected, rtol=1e-12)
 
 
 @pytest.mark.regression("torch-space-pickle-cached-namespace")
@@ -290,4 +310,25 @@ def test_space_pickle_after_using_torch_namespace(ops):
     restored = pickle.loads(pickle.dumps(space))
     assert restored == space
     assert restored.check_level == "strict"
-    ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))
+    x = restored.element(ctx.asarray([1, 2]))
+    y = restored.element(ctx.asarray([2, 3]))
+    ops.torch.testing.assert_close(restored.add(x, y).value, ctx.asarray([3, 5]))
+
+
+@pytest.mark.regression("torch-scalar-extrema")
+def test_torch_extrema_accept_python_scalars(ops):
+    import torch
+
+    # An SDPLab eigenvalue clip passes a Python zero, including inside compiled code.
+    def clip(x):
+        return ops.minimum(1.123456789, ops.maximum(x, 0.0))
+
+    x = torch.tensor([-1.0, 0.25, 2.0], dtype=torch.float64, requires_grad=True)
+    for run in (clip, torch.compile(clip, fullgraph=True)):
+        y = run(x)
+        torch.testing.assert_close(y, x.clamp(0.0, 1.123456789), atol=0, rtol=0)
+        torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], x.new_tensor([0, 1, 0]))
+    out = torch.empty_like(x)
+    assert ops.maximum(0.0, x.detach(), out=out) is out
+    torch.testing.assert_close(out, x.clamp_min(0))
+    torch.testing.assert_close(ops.minimum(x, 0.0), x.clamp_max(0))

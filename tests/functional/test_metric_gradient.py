@@ -77,12 +77,12 @@ def test_linop_quadratic_gradient_identity_on_weighted_space(ctx_factory, eps, a
     with ctx_factory() as ctx:
         space = _weighted_space(ctx)
         Q = sc.DenseLinOp(_self_adjoint_metric_matrix(ctx), space, space, ctx)
-        c = ctx.asarray([0.25, -1.5, 2.0])
+        c = space.element(ctx.asarray([0.25, -1.5, 2.0]))
         functional = sc.LinOpQuadraticForm(
             Q, sc.InnerProductFunctional(c, space, ctx), 1.25, ctx
         )
-        x = ctx.asarray([0.5, -1.0, 2.0])
-        v = ctx.asarray([1.25, 0.75, -0.5])
+        x = space.element(ctx.asarray([0.5, -1.0, 2.0]))
+        v = space.element(ctx.asarray([1.25, 0.75, -0.5]))
 
     _assert_gradient_identity(functional, x, v, eps, atol)
 
@@ -91,25 +91,25 @@ def test_linop_quadratic_gradient_identity_on_weighted_space(ctx_factory, eps, a
 def test_inner_product_functional_gradient_identity_on_weighted_space(ctx_factory, eps, atol):
     with ctx_factory() as ctx:
         space = _weighted_space(ctx)
-        c = ctx.asarray([0.25, -1.5, 2.0])
+        c = space.element(ctx.asarray([0.25, -1.5, 2.0]))
         functional = sc.InnerProductFunctional(c, space, ctx)
-        x = ctx.asarray([0.5, -1.0, 2.0])
-        v = ctx.asarray([1.25, 0.75, -0.5])
+        x = space.element(ctx.asarray([0.5, -1.0, 2.0]))
+        v = space.element(ctx.asarray([1.25, 0.75, -0.5]))
 
     _assert_gradient_identity(functional, x, v, eps, atol)
-    np.testing.assert_allclose(to_numpy(functional.grad(x)), to_numpy(c))
+    np.testing.assert_allclose(to_numpy(functional.grad(x).value), to_numpy(c.value))
 
 
 def test_euclidean_quadratic_gradient_behavior_is_unchanged():
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     space = sc.DenseCoordinateSpace((2,), ctx)
     Q = sc.DenseLinOp(ctx.asarray([[2.0, 1.0], [1.0, 4.0]]), space, space, ctx)
-    c = ctx.asarray([1.0, -1.0])
+    c = space.element(ctx.asarray([1.0, -1.0]))
     functional = sc.LinOpQuadraticForm(Q, sc.InnerProductFunctional(c, space, ctx), 3.0, ctx)
-    x = ctx.asarray([2.0, -1.0])
+    x = space.element(ctx.asarray([2.0, -1.0]))
 
-    np.testing.assert_allclose(to_numpy(functional.grad(x)), [4.0, -3.0])
-    np.testing.assert_allclose(to_numpy(functional.hess_apply(x)), [3.0, -2.0])
+    np.testing.assert_allclose(to_numpy(functional.grad(x).value), [4.0, -3.0])
+    np.testing.assert_allclose(to_numpy(functional.hess_apply(x).value), [3.0, -2.0])
 
 
 @pytest.mark.parametrize("ctx_factory,eps,atol", list(_contexts()))
@@ -119,11 +119,11 @@ def test_inner_product_functional_compose_uses_metric_adjoint_pullback(ctx_facto
         codomain = _weighted_vector_space(ctx, [3.0, 7.0, 11.0])
         matrix = ctx.asarray([[1.0, -2.0], [0.5, 3.0], [4.0, -1.0]])
         A = sc.DenseLinOp(matrix, domain, codomain, ctx)
-        c = ctx.asarray([0.25, -1.5, 2.0])
+        c = codomain.element(ctx.asarray([0.25, -1.5, 2.0]))
         functional = sc.InnerProductFunctional(c, codomain, ctx)
         composed = functional.compose(A)
-        x = ctx.asarray([0.5, -1.0])
-        v = ctx.asarray([1.25, 0.75])
+        x = domain.element(ctx.asarray([0.5, -1.0]))
+        v = domain.element(ctx.asarray([1.25, 0.75]))
 
     np.testing.assert_allclose(
         to_numpy(composed.value(x)),
@@ -132,8 +132,8 @@ def test_inner_product_functional_compose_uses_metric_adjoint_pullback(ctx_facto
         atol=atol,
     )
     np.testing.assert_allclose(
-        to_numpy(composed.representer),
-        to_numpy(A.H.apply(c)),
+        to_numpy(composed.representer.value),
+        to_numpy(A.H.apply(c).value),
         rtol=5e-6,
         atol=atol,
     )
@@ -147,7 +147,7 @@ def test_inner_product_functional_vectorized_batches_match_elementwise(
 ):
     with ctx_factory() as ctx:
         space = _weighted_space(ctx) if weighted else sc.DenseCoordinateSpace((3,), ctx)
-        c = ctx.asarray([0.25, -1.5, 2.0])
+        c = space.element(ctx.asarray([0.25, -1.5, 2.0]))
         functional = sc.InnerProductFunctional(c, space, ctx)
         xs = ctx.asarray(
             [
@@ -157,14 +157,15 @@ def test_inner_product_functional_vectorized_batches_match_elementwise(
             ]
         )
 
-    expected_values = functional.ops.stack(tuple(functional.value(x) for x in xs), axis=0)
-    expected_grads = functional.ops.stack(tuple(functional.grad(x) for x in xs), axis=0)
+    expected_values = functional.ops.stack(tuple(functional.value(space.element(x)) for x in xs), axis=0)
+    expected_grads = functional.ops.stack(tuple(functional.grad(space.element(x)).value for x in xs), axis=0)
+    batch = space.stacked(3).element(xs)
 
     np.testing.assert_allclose(
-        to_numpy(functional.vvalue(xs)), to_numpy(expected_values), rtol=5e-6, atol=atol
+        to_numpy(functional.vvalue(batch)), to_numpy(expected_values), rtol=5e-6, atol=atol
     )
     np.testing.assert_allclose(
-        to_numpy(functional.vgrad(xs)), to_numpy(expected_grads), rtol=5e-6, atol=atol
+        to_numpy(functional.vgrad(batch).value), to_numpy(expected_grads), rtol=5e-6, atol=atol
     )
 
 
@@ -187,7 +188,7 @@ def test_linop_quadratic_form_vectorized_batches_match_elementwise(
             )
         )
         Q = sc.DenseLinOp(matrix, space, space, ctx)
-        linear = sc.InnerProductFunctional(ctx.asarray([0.25, -1.5, 2.0]), space, ctx)
+        linear = sc.InnerProductFunctional(space.element(ctx.asarray([0.25, -1.5, 2.0])), space, ctx)
         functional = sc.LinOpQuadraticForm(Q, linear, 1.25, ctx)
         xs = ctx.asarray(
             [
@@ -197,14 +198,15 @@ def test_linop_quadratic_form_vectorized_batches_match_elementwise(
             ]
         )
 
-    expected_values = functional.ops.stack(tuple(functional.value(x) for x in xs), axis=0)
-    expected_grads = functional.ops.stack(tuple(functional.grad(x) for x in xs), axis=0)
+    expected_values = functional.ops.stack(tuple(functional.value(space.element(x)) for x in xs), axis=0)
+    expected_grads = functional.ops.stack(tuple(functional.grad(space.element(x)).value for x in xs), axis=0)
+    batch = space.stacked(3).element(xs)
 
     np.testing.assert_allclose(
-        to_numpy(functional.vvalue(xs)), to_numpy(expected_values), rtol=5e-6, atol=atol
+        to_numpy(functional.vvalue(batch)), to_numpy(expected_values), rtol=5e-6, atol=atol
     )
     np.testing.assert_allclose(
-        to_numpy(functional.vgrad(xs)), to_numpy(expected_grads), rtol=5e-6, atol=atol
+        to_numpy(functional.vgrad(batch).value), to_numpy(expected_grads), rtol=5e-6, atol=atol
     )
 
 
@@ -214,9 +216,9 @@ def test_matrix_free_functional_vvalue_python_loop_warns_once_on_numpy():
     space = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
     c = ctx.asarray([1.0, -2.0])
     functional = sc.MatrixFreeLinearFunctional(
-        lambda x: space.inner(c, x), space, ctx, check_level="none"
+        lambda x: space._inner_core(c, x), space, ctx, check_level="none"
     )
-    xs = ctx.asarray(np.arange(80.0).reshape(40, 2))
+    xs = space.stacked(40).element(ctx.asarray(np.arange(80.0).reshape(40, 2)))
 
     with pytest.warns(RuntimeWarning, match="falls back to a Python loop"):
         functional.vvalue(xs)
@@ -229,9 +231,9 @@ def test_matrix_free_functional_vvalue_python_loop_warns_once_on_numpy():
 def test_vectorized_functionals_do_not_warn_on_numpy():
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     space = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
-    c = ctx.asarray([1.0, -2.0])
+    c = space.element(ctx.asarray([1.0, -2.0]))
     functional = sc.InnerProductFunctional(c, space, ctx, check_level="none")
-    xs = ctx.asarray(np.arange(80.0).reshape(40, 2))
+    xs = space.stacked(40).element(ctx.asarray(np.arange(80.0).reshape(40, 2)))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -246,9 +248,9 @@ def test_matrix_free_functional_vvalue_does_not_warn_on_native_vmap_backend():
     space = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
     c = ctx.asarray([1.0, -2.0])
     functional = sc.MatrixFreeLinearFunctional(
-        lambda x: space.inner(c, x), space, ctx, check_level="none"
+        lambda x: space._inner_core(c, x), space, ctx, check_level="none"
     )
-    xs = ctx.asarray(np.arange(80.0).reshape(40, 2))
+    xs = space.stacked(40).element(ctx.asarray(np.arange(80.0).reshape(40, 2)))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

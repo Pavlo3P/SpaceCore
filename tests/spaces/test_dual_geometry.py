@@ -33,8 +33,9 @@ def test_dual_norm(ctx, kind):
     assert X.dual_norm(xi) == pytest.approx(expected)
     # The dual norm is the sup of the pairing over the unit ball, attained at R^{-1} xi.
     x_star = np.linalg.solve(R, xi)
+    x_star = X.element(x_star)
     assert X.pair(xi, x_star / X.norm(x_star)) == pytest.approx(expected)
-    assert X.dual_norm(X.riesz(x)) == pytest.approx(X.norm(x))
+    assert X.dual_norm(X.riesz(X.element(x))) == pytest.approx(X.norm(X.element(x)))
 
 
 def test_operator_metric_needs_M_and_converts(ctx):

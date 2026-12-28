@@ -10,7 +10,7 @@ Contract specified here:
   and a codomain/domain mismatch.
 * ``ComposedFunctional.value(x) == F(A x)``.
 * ``__eq__``, ``tree_flatten`` / ``tree_unflatten`` round-trip, ``_convert``.
-* Private element helpers ``_convert_space_element`` / ``_broadcast_space_element``.
+* Representer conversion and batch broadcasting.
 """
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ import pytest
 import spacecore as sc
 
 from spacecore.functional._composed import make_functional_composed, _require_composable
-from spacecore.functional._linear import _convert_space_element
 from spacecore.functional._linear import _broadcast_space_element
 from tests._helpers import to_numpy
 
@@ -28,7 +27,7 @@ from tests._helpers import to_numpy
 class _SumSquares(sc.Functional):
     """Generic (non-specialized) functional: ``F(x) = sum(x * x)``."""
 
-    def value(self, x):
+    def _value_core(self, x):
         return self.ops.sum(x * x)
 
     def tree_flatten(self):
@@ -53,16 +52,16 @@ class TestSpecialization:
         matrix_np = np.array([[1.0, 2.0], [0.0, -1.0], [3.0, 0.5]])
         A = sc.DenseLinOp(numpy_ctx.asarray(matrix_np), X, Y, numpy_ctx)
         c_np = np.array([2.0, -1.0, 0.5])
-        c = numpy_ctx.asarray(c_np)
+        c = Y.element(numpy_ctx.asarray(c_np))
         F = sc.InnerProductFunctional(c, Y, numpy_ctx)
         pullback = F.compose(A)
-        x = numpy_ctx.asarray([4.0, -2.0])
+        x = X.element(numpy_ctx.asarray([4.0, -2.0]))
 
         assert isinstance(pullback, sc.InnerProductFunctional)
         # Independent reference: on Euclidean spaces the pulled-back representer is
         # Aᴴc, computed here with NumPy rather than A.H.apply(c) — which is the very
         # code path make_functional_composed uses, so comparing to it was circular.
-        np.testing.assert_allclose(to_numpy(pullback.representer), matrix_np.conj().T @ c_np)
+        np.testing.assert_allclose(to_numpy(pullback.representer.value), matrix_np.conj().T @ c_np)
         np.testing.assert_allclose(
             to_numpy(pullback.value(x)), to_numpy(F.value(A.apply(x)))
         )
@@ -74,17 +73,17 @@ class TestSpecialization:
             numpy_ctx.asarray([[1.0, 2.0], [0.0, -1.0], [3.0, 0.5]]), X, Y, numpy_ctx
         )
         Q = sc.IdentityLinOp(Y, numpy_ctx)
-        linear = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, -2.0, 0.5]), Y, numpy_ctx)
+        linear = sc.InnerProductFunctional(Y.element(numpy_ctx.asarray([1.0, -2.0, 0.5])), Y, numpy_ctx)
         F = sc.LinOpQuadraticForm(Q, linear, 1.25, numpy_ctx)
         pullback = F.compose(A)
-        x = numpy_ctx.asarray([0.5, -1.5])
+        x = X.element(numpy_ctx.asarray([0.5, -1.5]))
 
         assert isinstance(pullback, sc.LinOpQuadraticForm)
         np.testing.assert_allclose(
             to_numpy(pullback.value(x)), to_numpy(F.value(A.apply(x)))
         )
         np.testing.assert_allclose(
-            to_numpy(pullback.grad(x)), to_numpy(A.H.apply(F.grad(A.apply(x))))
+            to_numpy(pullback.grad(x).value), to_numpy(A.H.apply(F.grad(A.apply(x))).value)
         )
 
     def test_generic_compose_falls_back_to_composed_functional(self, numpy_ctx):
@@ -93,7 +92,7 @@ class TestSpecialization:
         A = sc.DiagonalLinOp(numpy_ctx.asarray([2.0, -1.0]), X, numpy_ctx)
         F = _SumSquares(Y, numpy_ctx)
         pullback = make_functional_composed(F, A)
-        x = numpy_ctx.asarray([3.0, 4.0])
+        x = X.element(numpy_ctx.asarray([3.0, 4.0]))
 
         assert isinstance(pullback, sc.ComposedFunctional)
         np.testing.assert_allclose(
@@ -113,7 +112,7 @@ class TestRequireComposable:
 
     def test_rejects_non_linop(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        F = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 2.0]), X, numpy_ctx)
+        F = sc.InnerProductFunctional(X.element(numpy_ctx.asarray([1.0, 2.0])), X, numpy_ctx)
         with pytest.raises(TypeError, match="A must be a LinOp"):
             _require_composable(F, "not-a-linop")
 
@@ -121,7 +120,7 @@ class TestRequireComposable:
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
         A = sc.IdentityLinOp(X, numpy_ctx)
-        F = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 2.0, 3.0]), Y, numpy_ctx)
+        F = sc.InnerProductFunctional(Y.element(numpy_ctx.asarray([1.0, 2.0, 3.0])), Y, numpy_ctx)
         with pytest.raises(ValueError, match="A.codomain == F.domain"):
             _require_composable(F, A)
 
@@ -139,7 +138,7 @@ class TestComposedFunctional:
 
     def test_value_is_pullback(self, numpy_ctx):
         composed, F, A = self._make(numpy_ctx)
-        x = numpy_ctx.asarray([3.0, 4.0])
+        x = composed.domain.element(numpy_ctx.asarray([3.0, 4.0]))
         np.testing.assert_allclose(
             to_numpy(composed.value(x)), to_numpy(F.value(A.apply(x)))
         )
@@ -164,7 +163,7 @@ class TestComposedFunctional:
         composed, _F, _A = self._make(numpy_ctx)
         children, aux = composed.tree_flatten()
         restored = sc.ComposedFunctional.tree_unflatten(aux, children)
-        x = numpy_ctx.asarray([3.0, 4.0])
+        x = composed.domain.element(numpy_ctx.asarray([3.0, 4.0]))
         assert restored == composed
         np.testing.assert_allclose(
             to_numpy(restored.value(x)), to_numpy(composed.value(x))
@@ -179,7 +178,7 @@ class TestComposedFunctional:
         composed = sc.ComposedFunctional(F, A)
         converted = composed.convert(numpy_ctx)
         assert converted.ctx == numpy_ctx
-        x = numpy_ctx.asarray([3.0, 4.0])
+        x = converted.domain.element(numpy_ctx.asarray([3.0, 4.0]))
         # F(A x) = sum((2*3, -1*4)^2) = 36 + 16 = 52.
         np.testing.assert_allclose(to_numpy(converted.value(x)), 52.0)
 
@@ -226,14 +225,14 @@ class TestChainRuleGradient:
             return (loss(x, data, weight=weight), loss.grad(x, data, weight=weight),
                     loss.differential(x, data, weight=weight), value, gradient)
 
-        x, data = ctx.asarray([2., -1.]), ctx.asarray([1., -1.])
+        x, data = X.element(ctx.asarray([2., -1.])), ctx.asarray([1., -1.])
         for run in ([evaluate, compile_fn(evaluate)] if compile_fn else [evaluate]):
             for w in (1., 2.):
                 value, gradient, covector, fused_value, fused_gradient = run(x, data, ctx.asarray(w))
                 for output in (value, fused_value):
                     np.testing.assert_allclose(to_numpy(output), 2.5 * w)
                 for output in (gradient, fused_gradient):
-                    np.testing.assert_allclose(to_numpy(output), np.array([-1., -2.]) * w)
+                    np.testing.assert_allclose(to_numpy(output.value), np.array([-1., -2.]) * w)
                 np.testing.assert_allclose(to_numpy(covector), np.array([-1., -8.]) * w)
 
     """``ComposedFunctional`` had no gradient at all; it raised ``NotImplementedError``.
@@ -258,9 +257,9 @@ class TestChainRuleGradient:
     def test_matches_the_explicit_formula(self, numpy_ctx, weighted):
         X, Y, A, F = self._setup(numpy_ctx, weighted)
         G = sc.ComposedFunctional(F, A)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
         np.testing.assert_allclose(
-            to_numpy(G.grad(x)), to_numpy(A.rapply(F.grad(A.apply(x))))
+            to_numpy(G.grad(x).value), to_numpy(A.rapply(F.grad(A.apply(x))).value)
         )
 
     @pytest.mark.parametrize("weighted", [False, True], ids=["euclidean", "weighted"])
@@ -268,8 +267,8 @@ class TestChainRuleGradient:
         """``<grad G(x), h>_X == DG(x)[h]`` — the gradient's actual definition."""
         X, Y, A, F = self._setup(numpy_ctx, weighted)
         G = sc.ComposedFunctional(F, A)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        h = numpy_ctx.asarray([0.5, -1.0, 2.0])
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        h = X.element(numpy_ctx.asarray([0.5, -1.0, 2.0]))
         eps = 1e-6
         directional = (
             float(G.value(X.axpy(eps, h, x))) - float(G.value(X.axpy(-eps, h, x)))
@@ -282,9 +281,9 @@ class TestChainRuleGradient:
         """Without this the weighted test above could pass a wrong implementation."""
         X, Y, A, F = self._setup(numpy_ctx, weighted=True)
         G = sc.ComposedFunctional(F, A)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        coordinate_answer = _M.T @ to_numpy(F.grad(A.apply(x)))
-        assert not np.allclose(to_numpy(G.grad(x)), coordinate_answer)
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        coordinate_answer = _M.T @ to_numpy(F.grad(A.apply(x)).value)
+        assert not np.allclose(to_numpy(G.grad(x).value), coordinate_answer)
 
     def test_agrees_with_the_specialized_pullback(self, numpy_ctx):
         """Cross-check against a path that was already correct.
@@ -295,22 +294,22 @@ class TestChainRuleGradient:
         """
         X, Y = _weighted(numpy_ctx, [2.0, 5.0, 11.0]), _weighted(numpy_ctx, [3.0, 1.0, 7.0])
         A = sc.DenseLinOp(numpy_ctx.asarray(_M), X, Y, numpy_ctx)
-        c = numpy_ctx.asarray([1.0, 0.5, -2.0])
+        c = Y.element(numpy_ctx.asarray([1.0, 0.5, -2.0]))
         F = sc.InnerProductFunctional(c, Y, numpy_ctx)
 
         specialized = make_functional_composed(F, A)
         assert not isinstance(specialized, sc.ComposedFunctional)
         generic = sc.ComposedFunctional(F, A)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        np.testing.assert_allclose(to_numpy(generic.grad(x)), to_numpy(specialized.grad(x)))
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        np.testing.assert_allclose(to_numpy(generic.grad(x).value), to_numpy(specialized.grad(x).value))
 
     def test_value_and_grad_is_consistent(self, numpy_ctx):
         X, Y, A, F = self._setup(numpy_ctx, weighted=True)
         G = sc.ComposedFunctional(F, A)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
+        x = X.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
         value, gradient = G.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(value), to_numpy(G.value(x)))
-        np.testing.assert_allclose(to_numpy(gradient), to_numpy(G.grad(x)))
+        np.testing.assert_allclose(to_numpy(gradient.value), to_numpy(G.grad(x).value))
 
     @pytest.mark.covers("ComposedFunctional.value_and_grad")
     def test_value_and_grad_applies_the_operator_once(self, numpy_ctx):
@@ -318,11 +317,11 @@ class TestChainRuleGradient:
         X, Y, A, F = self._setup(numpy_ctx, weighted=False)
         calls = []
         counting = sc.MatrixFreeLinOp(
-            lambda v: calls.append("apply") or A.apply(v),
-            lambda v: A.rapply(v),
+            lambda v: calls.append("apply") or A._apply_core(v),
+            A._rapply_core,
             X, Y, numpy_ctx,
         )
-        sc.ComposedFunctional(F, counting).value_and_grad(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        sc.ComposedFunctional(F, counting).value_and_grad(X.element(numpy_ctx.asarray([1.0, 2.0, -1.0])))
         assert calls == ["apply"]
 
     @pytest.mark.covers("ComposedFunctional.vgrad")
@@ -331,8 +330,8 @@ class TestChainRuleGradient:
         G = sc.ComposedFunctional(F, A)
         xs = numpy_ctx.asarray([[1.0, 2.0, -1.0], [0.5, -1.0, 2.0]])
         np.testing.assert_allclose(
-            to_numpy(G.vgrad(xs)),
-            np.stack([to_numpy(G.grad(numpy_ctx.asarray(row))) for row in to_numpy(xs)]),
+            to_numpy(G.vgrad(X.stacked(2).element(xs)).value),
+            np.stack([to_numpy(G.grad(X.element(row)).value) for row in to_numpy(xs)]),
         )
 
     def test_propagates_missing_inner_gradient(self, numpy_ctx):
@@ -341,7 +340,7 @@ class TestChainRuleGradient:
         A = sc.DenseLinOp(numpy_ctx.asarray(_M), X, X, numpy_ctx)
         G = sc.ComposedFunctional(_SumSquares(X, numpy_ctx), A)
         with pytest.raises(NotImplementedError, match="grad"):
-            G.grad(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+            G.grad(X.element(numpy_ctx.asarray([1.0, 2.0, -1.0])))
 
 
 class TestChainRuleComplex:
@@ -359,10 +358,10 @@ class TestChainRuleComplex:
     def test_inner_product_functional_satisfies_real_pairing_identity(self):
         """A real-linear functional: ``Re<grad G, h> == DG[h]``."""
         ctx, X, Y, A = self._spaces()
-        c = ctx.asarray([1 + 1j, 2 - 0.5j, -1 + 0.3j])
+        c = Y.element(ctx.asarray([1 + 1j, 2 - 0.5j, -1 + 0.3j]))
         G = sc.ComposedFunctional(sc.InnerProductFunctional(c, Y, ctx), A)
-        x = ctx.asarray([1 + 0j, 2 - 1j, -1 + 2j])
-        h = ctx.asarray([0.5 + 1j, -1 + 0j, 2 + 0j])
+        x = X.element(ctx.asarray([1 + 0j, 2 - 1j, -1 + 2j]))
+        h = X.element(ctx.asarray([0.5 + 1j, -1 + 0j, 2 + 0j]))
         eps = 1e-6
         directional = (
             complex(G.value(X.axpy(eps, h, x))) - complex(G.value(X.axpy(-eps, h, x)))
@@ -371,7 +370,7 @@ class TestChainRuleComplex:
             complex(X.inner(G.grad(x), h)).real, directional, rtol=1e-6, atol=1e-6
         )
         # ...and equals the adjoint pull-back of the representer.
-        np.testing.assert_allclose(to_numpy(G.grad(x)), to_numpy(A.H.apply(c)))
+        np.testing.assert_allclose(to_numpy(G.grad(x).value), to_numpy(A.H.apply(c).value))
 
     def test_real_valued_functional_uses_the_real_part_convention(self):
         """``1/2||y||^2`` is real-valued on a complex space, hence not holomorphic.
@@ -381,8 +380,8 @@ class TestChainRuleComplex:
         """
         ctx, X, Y, A = self._spaces()
         G = sc.ComposedFunctional(sc.SquaredL2NormFunctional(Y), A)
-        x = ctx.asarray([1 + 0j, 2 - 1j, -1 + 2j])
-        h = ctx.asarray([0.5 + 1j, -1 + 0j, 2 + 0j])
+        x = X.element(ctx.asarray([1 + 0j, 2 - 1j, -1 + 2j]))
+        h = X.element(ctx.asarray([0.5 + 1j, -1 + 0j, 2 + 0j]))
         eps = 1e-6
         directional = (
             complex(G.value(X.axpy(eps, h, x))) - complex(G.value(X.axpy(-eps, h, x)))
@@ -393,22 +392,28 @@ class TestChainRuleComplex:
 
 
 # ===========================================================================
-# Private element helpers
+# Representer conversion and batch broadcasting
 # ===========================================================================
 class TestElementHelpers:
-    def test_convert_space_element_casts_dense_dtype(self, numpy_f32_ctx, numpy_ctx):
+    def test_representer_conversion_casts_dense_dtype(self, numpy_f32_ctx, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         value = numpy_f32_ctx.asarray([1.0, 2.0, 3.0])
-        converted = _convert_space_element(space, value)
+        source = space.convert(numpy_f32_ctx)
+        moved = sc.InnerProductFunctional(source.element(value), space).representer
+        assert moved.space == space
+        converted = moved.value
         assert space.ops.get_dtype(converted) == np.dtype(np.float64)
         np.testing.assert_allclose(to_numpy(converted), [1.0, 2.0, 3.0])
 
-    def test_convert_space_element_handles_tree_space(self, numpy_f32_ctx, numpy_ctx):
+    def test_representer_conversion_handles_tree_space(self, numpy_f32_ctx, numpy_ctx):
         left = sc.DenseCoordinateSpace((2,), numpy_ctx)
         right = sc.DenseCoordinateSpace((1,), numpy_ctx)
         space = sc.TreeSpace.from_leaf_spaces((left, right), ctx=numpy_ctx)
         value = (numpy_f32_ctx.asarray([1.0, 2.0]), numpy_f32_ctx.asarray([3.0]))
-        converted = _convert_space_element(space, value)
+        source = space.convert(numpy_f32_ctx)
+        moved = sc.InnerProductFunctional(source.element(value), space).representer
+        assert moved.space == space
+        converted = moved.value
         leaves = space.flatten_tree(converted)
         np.testing.assert_allclose(to_numpy(leaves[0]), [1.0, 2.0])
         np.testing.assert_allclose(to_numpy(leaves[1]), [3.0])

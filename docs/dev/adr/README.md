@@ -41,3 +41,4 @@ the full original text.
 | [ADR-021](021_lazy_operator_algebra_and_simplification.md) | `021_lazy_operator_algebra_and_simplification` | Accepted | Tier-2 explicit `LinOp.fuse(*, materialize=False)` simplification; collapses maximal dense subtrees into one `DenseLinOp` (composition→matrix product, scalar/sum/adjoint/block/tree), adjoint-consistent on any geometry, matrix-free never densified unless `materialize=True`; implemented in `spacecore.linop`. |
 | [ADR-022](022_caching.md) | `022_caching` | Withdrawn | Stacked-block cache for the removed dispatch layer. |
 | [ADR-023](023_benchmark_framework.md) | `023_benchmark_framework` | Withdrawn | Benchmark suite; lives outside the package. |
+| [ADR-024](024_elements_and_space_trees.md) | `024_elements_and_space_trees` | Accepted | One element class, one wrapping seam, a `SpaceTree` on every space. |

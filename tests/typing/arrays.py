@@ -45,8 +45,12 @@ for backend in backends:
     assert_type(backend.zeros((3,)), DenseArray)
 
 space = sc.DenseVectorSpace((3,), ctx)
-assert_type(space.flatten(x), DenseArray)
-assert_type(space.add(x, x), DenseArray)
+u = space.element(x)
+assert_type(u, sc.Element)
+assert_type(space.flatten(u), DenseArray)
+assert_type(space.add(u, u), sc.Element)
+assert_type(space.scale(2., u), sc.Element)
+assert_type(space.axpy(2., u, u), sc.Element)
 
 # The decorator must preserve generic callable identity, not just return types.
 T = TypeVar('T')
@@ -67,6 +71,7 @@ assert_type(Checked().named(1, factor=2), int)
 callback: Callable[[int], int] = Checked().named
 
 # Intentional negative cases: unused-ignore checks fail if these degrade to Any.
+space.add(x, x)  # type: ignore
 ops.reshape(x)  # type: ignore
 ops.stack([object()])  # type: ignore
 portable([1., 2.])  # type: ignore

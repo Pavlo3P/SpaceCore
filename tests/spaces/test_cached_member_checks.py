@@ -109,8 +109,8 @@ def test_check_level_none_bypasses_validation():
     bad = ctx_none.asarray(np.zeros(5))
     # Direct method call should NOT raise because none-level skips the
     # check; the underlying arithmetic just does whatever NumPy does.
-    out = space.scale(2.0, bad)
-    np.testing.assert_array_equal(np.asarray(out), np.zeros(5))
+    out = space.scale(2.0, space.element(bad))
+    np.testing.assert_array_equal(np.asarray(out.value), np.zeros(5))
 
 
 def test_check_level_cheap_validates_shape_dtype_backend():
@@ -137,8 +137,8 @@ def test_inner_product_space_caches_consistent_under_repeated_ops():
     """Repeated arithmetic uses the cache without producing wrong answers."""
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     space = sc.DenseCoordinateSpace((4,), ctx)
-    x = ctx.asarray(np.asarray([1.0, 2.0, 3.0, 4.0]))
-    y = ctx.asarray(np.asarray([1.0, 1.0, 1.0, 1.0]))
+    x = space.element(ctx.asarray(np.asarray([1.0, 2.0, 3.0, 4.0])))
+    y = space.element(ctx.asarray(np.asarray([1.0, 1.0, 1.0, 1.0])))
     expected_inner = 1.0 + 2.0 + 3.0 + 4.0
     for _ in range(5):
         assert float(space.inner(x, y)) == pytest.approx(expected_inner)

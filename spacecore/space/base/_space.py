@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Literal
 
-from ..._checks import CheckLevel, check_level_at_least
-from ...mapping._lazy_algebra import is_recognizably_nonreal
+import optree
+
+from ..._checks import CheckLevel, check_level_at_least, checked_method
+from ...mapping._lazy_algebra import is_recognizably_nonreal, is_scalar_like
 from ...contextual import ContextBound
 from ..._repr import field_symbol
 from ...contextual import Context
 from ..checks import SpaceCheck, SpaceValidationError, _run_checks
+from ._element import Element
+from ._tree import SpaceTree
 
 
 class Space(ContextBound):
@@ -42,6 +46,65 @@ class Space(ContextBound):
         # is safe.
         self._cached_member_checks: tuple[SpaceCheck, ...] | None = None
         self._cached_checks_by_level: dict[CheckLevel, tuple[SpaceCheck, ...]] = {}
+        self._tree = self._space_tree()
+        self._stacks: dict[int, Space] = {}  # stacked(N) per batch size seen: building one costs far more than a batched call
+
+    def _space_tree(self) -> SpaceTree:
+        """Return this space's structure: one leaf, itself, unless it is a product."""
+        return SpaceTree(self)
+
+    def element(self, data: Any) -> Element:
+        """Return ``data`` as an element of this space, checked at this space's level."""
+        payload = self._payload(data)
+        self.check_member(payload)
+        return self._wrap(payload)  # a scalar field keeps its scalars raw
+
+    def _payload(self, data: Any) -> Any:
+        """Turn user data into what the cores take; a family with several representations picks one here."""
+        return data
+
+    def _value(self, payload: Any) -> Any:
+        """Inverse of :meth:`_payload`: the data as the user passes it."""
+        return payload
+
+    @checked_method(in_space="self")
+    def convert_element(self, x: Any, new_ctx: Any = None) -> Any:
+        """Return the element in ``self.convert(new_ctx)``; a factored or tree member keeps its form."""
+        target = self.convert(new_ctx)
+        return target._wrap(self._convert_payload(x, target))
+
+    def _convert_payload(self, payload: Any, target: "Space") -> Any:
+        """Return ``payload`` as stored data of ``target``, this space on another context."""
+        # A native member may be a registered container of arrays.
+        return optree.tree_map(target.ctx.asarray, payload, namespace="spacecore")
+
+    def _wrap(self, payload: Any) -> Element:
+        """Return a core's result as an element, without checks."""
+        return Element(self, payload)
+
+    def _wrap_batch(self, payload: Any, count: int, level: CheckLevel) -> Element:
+        """Return a batched core's result as an element of ``self.stacked(count)``, checked against that stack."""
+        stack = self._stacks.get(count)
+        if stack is None:
+            stack = self.stacked(count)
+            if not self.ops.is_tracing():  # a trace must not write to the space
+                self._stacks[count] = stack
+        if level != "none":
+            stack._check_member(payload)
+        return stack._wrap(payload)
+
+    def _is_stack_of(self, other: Any) -> bool:
+        """Whether ``other`` is ``self.stacked(N)`` for some ``N``."""
+        return getattr(other, "base", None) == self
+
+    def _unwrap(self, x: Element, check: bool | None = None, batched: bool = False) -> Any:
+        """Return the payload of ``x``; with checks on, ``x`` must be an element of this space or, batched, of a stack of it."""
+        if (self.check_level != "none") if check is None else check:
+            owner = getattr(x, "space", None) if isinstance(x, Element) else None
+            if owner is None or not (self._is_stack_of(owner) if batched else owner is self or owner == self):
+                kind = "a stack of " if batched else ""
+                raise SpaceValidationError(f"Expected an element of {kind}{self!r}, got {x!r}.")
+        return x.payload
 
     #: Scalar field this space is closed under, when that is *narrower* than the
     #: field implied by the dtype. ``None`` (the default) means "same as
@@ -96,8 +159,11 @@ class Space(ContextBound):
         still be checked during tracing when the trace cap permits it.
         """
         # The level already carries the trace cap; a traced tensor has no value to read.
-        if self.ops._readable(a) and self._checks_at_least("cheap"):
-            self._check_scalar(a)
+        if self._checks_at_least("cheap"):
+            if not is_scalar_like(a):
+                raise SpaceValidationError("Expected a scalar multiplier.")
+            if self.ops._readable(a):
+                self._check_scalar(a)
 
     def __eq__(self, other: Any) -> bool:
         # Tier 1: backend compatibility (type + ops family + dtype, ignoring

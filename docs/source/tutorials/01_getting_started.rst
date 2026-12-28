@@ -21,6 +21,10 @@ For a real diagonal map :math:`A:\mathbb R^8\to\mathbb R^8`, data
 The first term fits the data. The second lets a fitted coefficient vanish
 exactly.
 
+Build the observations with ``X.element(data)``. The result records its space
+in ``b.space`` and exposes the array through ``b.value``. Operators and proximal
+maps act on elements. NumPy checks and plots use their arrays.
+
 .. code:: python
 
     import numpy as np
@@ -28,8 +32,9 @@ exactly.
 
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     a = ctx.asarray([.7, .8, .9, 1., 1.2, 1.4, 1.6, 1.8])
-    b = ctx.asarray([.04, -.92, .22, 1.10, -.70, .05, .78, -.18])
-    X = sc.DenseCoordinateSpace(b.shape, ctx)
+    data = ctx.asarray([.04, -.92, .22, 1.10, -.70, .05, .78, -.18])
+    X = sc.DenseCoordinateSpace(data.shape, ctx)
+    b = X.element(data)
     A = sc.DiagonalLinOp(a, X)
     loss = sc.SquaredL2NormFunctional(X)
     lam = .16
@@ -38,7 +43,7 @@ exactly.
     def objective(x):
         return loss(A(x) - b) + penalty(x)
 
-    np.testing.assert_allclose(objective(X.zeros()), np.dot(b, b) / 2)
+    np.testing.assert_allclose(objective(X.zeros()), np.dot(data, data) / 2)
 
 Write the update
 ----------------
@@ -67,10 +72,10 @@ step moves toward the observations and the prox soft-thresholds the result.
         values.append(objective(x))
 
     # The diagonal instance separates into eight scalar minimizations.
-    ab = a * b
+    ab = a * data
     exact = np.sign(ab) * np.maximum(np.abs(ab) - lam, 0) / a**2
-    np.testing.assert_allclose(x, exact, atol=1e-9)
-    np.testing.assert_array_equal(x == 0, exact == 0)
+    np.testing.assert_allclose(x.value, exact, atol=1e-9)
+    np.testing.assert_array_equal(x.value == 0, exact == 0)
 
 Read the answer
 ---------------
@@ -84,12 +89,12 @@ was checked.
 
     import matplotlib.pyplot as plt
 
-    gap = np.asarray(values) - objective(exact)
+    gap = np.asarray(values) - objective(X.element(exact))
     resolved = gap > 10 * np.finfo(float).eps * max(1, abs(values[0]))
     fig, (ax, bx) = plt.subplots(1, 2, layout="constrained")
     ax.semilogy(np.flatnonzero(resolved), gap[resolved], color="C0")
     ax.set(xlabel=r"Iteration $k$", ylabel=r"Objective gap $F(x^k)-F_\star$")
-    bx.bar(np.arange(x.size), x, color="C0", width=.55, label="Computed")
+    bx.bar(np.arange(X.size), x.value, color="C0", width=.55, label="Computed")
     bx.plot(exact, "o", color="C1", fillstyle="none", label="Scalar solution")
     bx.axhline(0, color=".5", linewidth=.7)
     bx.set(xlabel=r"Coefficient $i$", ylabel=r"Signal amplitude $x_i$")
@@ -111,8 +116,8 @@ Compare backends
 
 Time the same 140 proximal-gradient steps on each installed backend. The scalar
 solution checks the returned vector, including the coordinates that vanish.
-Checks are off in the timed runs: each backend builds its objects inside
-``sc.use_check_level("none")``, so the times measure only the arithmetic.
+Building the spaces inside ``sc.use_check_level("none")`` skips validation
+in the timed runs. The solver still passes elements between operations.
 
 .. code:: python
 
@@ -132,20 +137,21 @@ Checks are off in the timed runs: each backend builds its objects inside
         backends["PyTorch, eager"] = (torch_ctx, lambda f: f, lambda x: x.cpu())  # on CPU, eager can win
 
     def make(ctx):
-        X = sc.DenseCoordinateSpace(b.shape, ctx)
+        X = sc.DenseCoordinateSpace(a.shape, ctx)
         operator, shrink = sc.DiagonalLinOp(ctx.asarray(a), X), lam * sc.L1NormFunctional(X)
 
         def solve(data):
+            observations = X.element(data)
             def step(_, x):
-                return update(operator, shrink, x, data)
-            return ctx.ops.fori_loop(0, 140, step, operator.domain.zeros())
+                return update(operator, shrink, x, observations)
+            return ctx.ops.fori_loop(0, 140, step, X.zeros()).value
         return solve
 
     answers, timing = {}, {}
     for name, (context, compile_, synchronize) in backends.items():
         with sc.use_check_level("none"):  # objects built here skip all checks
             solve = compile_(make(context))
-        data = context.asarray(b)
+        data = context.asarray(b.value)
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=1e-9)
         times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)

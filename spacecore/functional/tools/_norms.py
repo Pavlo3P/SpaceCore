@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from .._base import Domain
 from ...contextual import Context
-from ...space import TreeSpace
+from ...space import CoordinateSpace
 from ..._checks import CheckLevel
 from ._coordinate import _CoordinateFunctional, lp_coordinate_grad, lp_value
 
@@ -33,9 +33,10 @@ class SquaredL2NormFunctional(_CoordinateFunctional[Domain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> f = sc.SquaredL2NormFunctional(X)
-    >>> float(f.value(ctx.asarray([3.0, 4.0])))
+    >>> x = X.element(ctx.asarray([3.0, 4.0]))
+    >>> float(f.value(x))
     12.5
-    >>> np.asarray(f.grad(ctx.asarray([3.0, 4.0])))
+    >>> f.grad(x).value
     array([3., 4.])
     """
 
@@ -81,7 +82,7 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((3,), ctx)
     >>> f = sc.LpNormFunctional(X, 1)
-    >>> float(f.value(ctx.asarray([1.0, -2.0, 3.0])))
+    >>> float(f.value(X.element(ctx.asarray([1.0, -2.0, 3.0]))))
     6.0
     """
 
@@ -103,14 +104,14 @@ class LpNormFunctional(_CoordinateFunctional[Domain]):
 
     def _value_core(self, x: Any) -> Any:
         """``(sum_i |x_i|^p)^{1/p}``."""
-        coords = self.domain._flatten_core(x) if isinstance(self.domain, TreeSpace) else x
+        coords = self.domain._flatten_core(x) if isinstance(self.domain, CoordinateSpace) else x
         return lp_value(self.ops, coords, self.p)
 
     def _coordinate_grad(self, x: Any) -> Any:
         """Euclidean coordinate gradient of the ``p``-norm (zero at the origin)."""
-        if isinstance(self.domain, TreeSpace):
+        if isinstance(self.domain, CoordinateSpace):
             coords = self.domain._flatten_core(x)
-            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p), like=x)
+            return self.domain._unflatten_core(lp_coordinate_grad(self.ops, coords, self.p))
         return lp_coordinate_grad(self.ops, x, self.p)
 
 def L1NormFunctional(

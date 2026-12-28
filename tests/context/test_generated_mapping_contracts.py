@@ -28,12 +28,13 @@ def test_rebuilt_mapping_has_the_same_signature_and_action(case):
     assert obj == obj and obj != object()
     if isinstance(obj, sc.LinOp):
         assert obj.codomain is ref["codomain"]
-        result = rebuilt.apply(ref["x"])
-        np.testing.assert_allclose(obj.codomain.flatten(result), obj.codomain.flatten(ref["expected_apply"]))
+        result = rebuilt.apply(domain.element(ref["x"]))
+        np.testing.assert_allclose(obj.codomain.flatten(result),
+                                   obj.codomain.flatten(obj.codomain.element(ref["expected_apply"])))
     else:
         assert isinstance(obj.codomain, sc.RealField)
         assert obj.codomain.dtype == obj.ops.real_dtype(domain.dtype)
-        np.testing.assert_allclose(rebuilt(ref["x"]), ref["value"])
+        np.testing.assert_allclose(rebuilt(domain.element(ref["x"])), ref["value"])
 
 
 @pytest.mark.parametrize("case", [case for case in CASES if type(case.obj).__hash__ is not None
@@ -51,11 +52,12 @@ def test_equal_reconstructed_mappings_lookup_the_same_key(case):
 @pytest.mark.covers("LinOp.assert_domain", "LinOp.assert_codomain", "LinOp.to_sparse", "LinOp.A")
 def test_operator_signatures_and_native_storage(case):
     op, ref = case.obj, case.reference
-    op.assert_domain(ref["x"])
-    op.assert_codomain(ref["y"])
-    for check in (op.assert_domain, op.assert_codomain):
-        with pytest.raises(sc.SpaceValidationError):
-            check(object())
+    op.assert_domain(op.domain.element(ref["x"]))
+    op.assert_codomain(op.codomain.element(ref["y"]))
+    for check, raw in ((op.assert_domain, ref["x"]), (op.assert_codomain, ref["y"])):
+        for bad in (object(), raw):  # raw data is not an element
+            with pytest.raises(sc.SpaceValidationError):
+                check(bad)
 
     if isinstance(op, sc.SparseLinOp):
         np.testing.assert_allclose(op.A.toarray(), ref["reference_matrix"])

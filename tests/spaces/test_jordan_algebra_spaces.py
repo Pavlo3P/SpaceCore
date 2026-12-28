@@ -28,15 +28,15 @@ from tests._helpers import to_numpy
 class TestCommutativity:
     def test_elementwise_jordan_commutativity_real(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        y = numpy_ctx.asarray([0.5, -3.0, 4.0])
-        np.testing.assert_allclose(space.jordan(x, y), space.jordan(y, x))
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        y = space.element(numpy_ctx.asarray([0.5, -3.0, 4.0]))
+        np.testing.assert_allclose(space.jordan(x, y).value, space.jordan(y, x).value)
 
     def test_hermitian_jordan_commutativity(self, numpy_ctx):
         space = sc.HermitianSpace(2, ctx=numpy_ctx)
-        A = space.symmetrize(numpy_ctx.asarray([[1.0, 0.25], [0.25, 2.0]]))
-        B = space.symmetrize(numpy_ctx.asarray([[0.5, -0.75], [-0.75, 3.0]]))
-        np.testing.assert_allclose(space.jordan(A, B), space.jordan(B, A))
+        A = space.element(space.symmetrize(numpy_ctx.asarray([[1.0, 0.25], [0.25, 2.0]])))
+        B = space.element(space.symmetrize(numpy_ctx.asarray([[0.5, -0.75], [-0.75, 3.0]])))
+        np.testing.assert_allclose(space.jordan(A, B).value, space.jordan(B, A).value)
 
 
 # ===========================================================================
@@ -46,15 +46,15 @@ class TestSpectralRoundTrip:
     def test_elementwise_spectrum_equals_x(self, numpy_ctx):
         """For ElementwiseJordanSpace, spectrum(x) = x."""
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0, 0.5])
-        np.testing.assert_allclose(space.spectrum(x), x)
+        x = space.element(numpy_ctx.asarray([2.0, -1.0, 0.5]))
+        np.testing.assert_allclose(space.spectrum(x), x.value)
 
     def test_elementwise_spectral_decompose_round_trip(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0, 0.5])
+        x = space.element(numpy_ctx.asarray([2.0, -1.0, 0.5]))
         eigvals, frame = space.spectral_decompose(x)
         recon = space.from_spectrum(eigvals, frame)
-        np.testing.assert_allclose(recon, x)
+        np.testing.assert_allclose(recon.value, x.value)
 
     def test_hermitian_spectral_decompose_round_trip(self):
         """Reconstruction from spectrum is bit-inexact; run at check_level=none."""
@@ -62,10 +62,10 @@ class TestSpectralRoundTrip:
         space = sc.HermitianSpace(3, ctx=ctx, check_level="none")
         rng = np.random.default_rng(0)
         M = ctx.asarray(rng.standard_normal((3, 3)))
-        H = space.symmetrize(M)
+        H = space.element(space.symmetrize(M))
         eigvals, frame = space.spectral_decompose(H)
         recon = space.from_spectrum(eigvals, frame)
-        np.testing.assert_allclose(recon, H, atol=1e-10)
+        np.testing.assert_allclose(recon.value, H.value, atol=1e-10)
 
 
 # ===========================================================================
@@ -74,9 +74,9 @@ class TestSpectralRoundTrip:
 class TestSpectralApply:
     def test_spectral_apply_squares_on_elementwise(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
         out = space.spectral_apply(x, lambda t: t * t)
-        np.testing.assert_allclose(out, np.asarray(to_numpy(x)) ** 2)
+        np.testing.assert_allclose(out.value, np.asarray(to_numpy(x.value)) ** 2)
 
     def test_spectral_apply_exp_on_hermitian(self):
         """``spectral_apply(H, exp)`` matches ``scipy.linalg.expm(H)``.
@@ -92,10 +92,10 @@ class TestSpectralApply:
         """
         ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
         space = sc.HermitianSpace(2, ctx=ctx, check_level="none")
-        H = space.symmetrize(ctx.asarray([[2.0, 0.5], [0.5, 1.0]]))
+        H = space.element(space.symmetrize(ctx.asarray([[2.0, 0.5], [0.5, 1.0]])))
         applied = space.spectral_apply(H, lambda t: ctx.ops.exp(t))
-        expected = scipy.linalg.expm(to_numpy(H))
-        np.testing.assert_allclose(to_numpy(applied), expected, atol=1e-10)
+        expected = scipy.linalg.expm(to_numpy(H.value))
+        np.testing.assert_allclose(to_numpy(applied.value), expected, atol=1e-10)
 
 
 # ===========================================================================
@@ -105,18 +105,18 @@ class TestJordanAssociativity:
     def test_associativity_on_elementwise_real(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
         assert isinstance(space, sc.EuclideanJordanAlgebraSpace)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        y = numpy_ctx.asarray([0.5, -3.0, 4.0])
-        z = numpy_ctx.asarray([2.0, 1.0, 0.25])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        y = space.element(numpy_ctx.asarray([0.5, -3.0, 4.0]))
+        z = space.element(numpy_ctx.asarray([2.0, 1.0, 0.25]))
         lhs = space.inner(space.jordan(x, y), z)
         rhs = space.inner(y, space.jordan(x, z))
         np.testing.assert_allclose(lhs, rhs)
 
     def test_associativity_on_hermitian(self, numpy_ctx):
         space = sc.HermitianSpace(2, ctx=numpy_ctx)
-        A = space.symmetrize(numpy_ctx.asarray([[1.0, 0.25], [0.25, 2.0]]))
-        B = space.symmetrize(numpy_ctx.asarray([[0.5, -0.75], [-0.75, 3.0]]))
-        C = space.symmetrize(numpy_ctx.asarray([[2.0, 1.0], [1.0, -1.0]]))
+        A = space.element(space.symmetrize(numpy_ctx.asarray([[1.0, 0.25], [0.25, 2.0]])))
+        B = space.element(space.symmetrize(numpy_ctx.asarray([[0.5, -0.75], [-0.75, 3.0]])))
+        C = space.element(space.symmetrize(numpy_ctx.asarray([[2.0, 1.0], [1.0, -1.0]])))
         np.testing.assert_allclose(
             space.inner(space.jordan(A, B), C),
             space.inner(B, space.jordan(A, C)),
@@ -131,18 +131,18 @@ class TestTraceFormInner:
     def test_trace_form_inner_on_real_elementwise(self, numpy_ctx):
         """For ElementwiseJordanSpace, ``⟨x, y⟩ = Σ x_i · y_i = vdot(x, y)``."""
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, -1.0])
-        y = numpy_ctx.asarray([0.5, -3.0, 4.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, -1.0]))
+        y = space.element(numpy_ctx.asarray([0.5, -3.0, 4.0]))
         # Trace form: inner = sum(x ∘ y) where x ∘ y = x*y elementwise.
-        expected = float(np.sum(to_numpy(x) * to_numpy(y)))
+        expected = float(np.sum(to_numpy(x.value) * to_numpy(y.value)))
         np.testing.assert_allclose(float(to_numpy(space.inner(x, y))), expected)
 
     def test_trace_form_inner_on_hermitian(self, numpy_ctx):
         """For HermitianSpace, ``⟨A, B⟩ = trace(A · B)`` for symmetric A, B."""
         space = sc.HermitianSpace(2, ctx=numpy_ctx)
-        A = space.symmetrize(numpy_ctx.asarray([[1.0, 0.5], [0.5, 2.0]]))
-        B = space.symmetrize(numpy_ctx.asarray([[3.0, -1.0], [-1.0, 4.0]]))
-        expected = float(np.trace(to_numpy(A) @ to_numpy(B)))
+        A = space.element(space.symmetrize(numpy_ctx.asarray([[1.0, 0.5], [0.5, 2.0]])))
+        B = space.element(space.symmetrize(numpy_ctx.asarray([[3.0, -1.0], [-1.0, 4.0]])))
+        expected = float(np.trace(to_numpy(A.value) @ to_numpy(B.value)))
         np.testing.assert_allclose(float(to_numpy(space.inner(A, B))), expected)
 
 

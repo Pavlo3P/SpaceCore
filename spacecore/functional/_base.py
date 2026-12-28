@@ -37,16 +37,16 @@ def _checked_pair(method: _Method) -> _Method:
             self.codomain._check_member(value)
             if pair_with_grad:
                 self.domain._check_member(second)
-        return value, second
+        return value, (self.domain._wrap(second) if pair_with_grad else second)
 
     checked = checked_method(in_space="domain")(outputs_checked)
-    mark_checked(checked, _checked_pair, f"_{method.__name__}_core")
+    mark_checked(checked, f"_{method.__name__}_core")
     return checked
 
 
 class Functional(Mapping, Generic[Domain]):
     r"""
-    A real-valued map ``F : X -> R``; subclasses implement ``value`` and optionally ``grad``.
+    A real-valued map ``F : X -> R``; subclasses implement ``_value_core`` and optionally ``_grad_core``.
 
     ``grad`` is the Riesz gradient, an element of ``X``. Batched evaluation falls back
     to ``vmap``.
@@ -181,7 +181,7 @@ class Functional(Mapping, Generic[Domain]):
         from ._linear import InnerProductFunctional
 
         return InnerProductFunctional(
-            gradient, self.domain, self.ctx, check_level=self.check_level,
+            self.domain._wrap(gradient), self.domain, self.ctx, check_level=self.check_level,
         )
 
     @_checked_pair
@@ -198,7 +198,7 @@ class Functional(Mapping, Generic[Domain]):
         """Gradient over a leading batch axis; implement ``_vgrad_core`` to support it."""
         return self._vgrad_core(xs)
 
-    # Default cores. An undecorated public override becomes the class's core (see
+    # Default cores. Subclasses implement cores, never the public methods (see
     # install_public_checks), so these defaults only derive one core from another.
 
     def _has_native_derivative(self) -> bool:
@@ -206,12 +206,13 @@ class Functional(Mapping, Generic[Domain]):
 
     def _value_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free value core."""
-        raise NotImplementedError(f"{type(self).__name__} defines neither value nor _value_core.")
+        raise NotImplementedError(f"{type(self).__name__} does not define _value_core.")
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free gradient core; the base reads a native derivative's representer."""
         if self._has_native_derivative():
-            return self._derivative_core(x, *args, **kwargs).representer
+            derivative = self._derivative_core(x, *args, **kwargs)
+            return self.domain._unwrap(derivative.representer, False)
         raise NotImplementedError(f"{type(self).__name__} does not implement grad().")
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
@@ -272,15 +273,14 @@ class Functional(Mapping, Generic[Domain]):
 
         return make_functional_composed(self, A)
 
-    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True,
-                    out_batched_scalar=True)
+    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
     def vvalue(self, xs: Any) -> Any:
         """Evaluate over a leading batch axis. Input must have shape ``(N,) + domain.shape``; use ``moveaxis`` for other layouts."""
         return self._vvalue_core(xs)
 
     def assert_domain(self, x: Any) -> None:
         """Raise if ``x`` is not in the domain."""
-        self.dom.check_member(x)
+        self.dom._unwrap(x, True)
 
     # tree_flatten / tree_unflatten are inherited from PyTreeNode, which owns the
     # flatten contract for every SpaceCore container and auto-registers concrete

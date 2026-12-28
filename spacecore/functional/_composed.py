@@ -43,7 +43,7 @@ def make_functional_composed(F: Functional, A: LinOp) -> Functional:
     _require_composable(F, A)
     # Closed forms: <c, A x> = <A* c, x>, and a quadratic form pulls back to A* Q A.
     if isinstance(F, InnerProductFunctional):
-        return InnerProductFunctional(A.H.apply(F.representer), A.domain, A.ctx,
+        return InnerProductFunctional(A.rapply(F.representer), A.domain, A.ctx,
                                       check_level=minimum_check_level((F.check_level, A.check_level)))
     if isinstance(F, LinOpQuadraticForm):
         Q = A.H @ F.Q @ A

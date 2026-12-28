@@ -102,6 +102,7 @@ class TestNumerics:
         space = sc.DenseCoordinateSpace((2,), numpy_complex_ctx)
         x = numpy_complex_ctx.asarray([1.0 + 1.0j, 2.0 - 1.0j])
         y = numpy_complex_ctx.asarray([1.0 - 1.0j, 0.0 + 2.0j])
+        x, y = space.element(x), space.element(y)
         out = space.real_inner(x, y)
         assert np.isreal(to_numpy(out))
         np.testing.assert_allclose(to_numpy(out), np.real(to_numpy(space.inner(x, y))))
@@ -118,7 +119,7 @@ class TestNumerics:
         unit, norm = _utils.normalize(space, numpy_ctx.asarray([3.0, 4.0]))
         np.testing.assert_allclose(to_numpy(norm), 5.0)
         np.testing.assert_allclose(to_numpy(unit), [0.6, 0.8])
-        np.testing.assert_allclose(to_numpy(space.norm(unit)), 1.0)
+        np.testing.assert_allclose(to_numpy(space.norm(space.element(unit))), 1.0)
 
     def test_default_initial_vector_is_unit_in_geometry(self, numpy_ctx):
         weights = numpy_ctx.asarray([2.0, 5.0, 11.0])
@@ -127,7 +128,7 @@ class TestNumerics:
         )
         op = sc.IdentityLinOp(space, numpy_ctx)
         v = _utils.default_initial_vector(op)
-        np.testing.assert_allclose(to_numpy(space.norm(v)), 1.0)
+        np.testing.assert_allclose(to_numpy(space.norm(space.element(v))), 1.0)
 
 
 # ===========================================================================

@@ -51,15 +51,15 @@ class TestEuclideanInnerProduct:
 
     def test_inner_matches_vdot_on_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        y = numpy_ctx.asarray([4.0, 5.0, 6.0])
-        np.testing.assert_allclose(space.inner(x, y), np.vdot(to_numpy(x), to_numpy(y)))
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = space.element(numpy_ctx.asarray([4.0, 5.0, 6.0]))
+        np.testing.assert_allclose(space.inner(x, y), np.vdot(to_numpy(x.value), to_numpy(y.value)))
 
     def test_inner_is_conj_bilinear_on_complex(self, numpy_complex_ctx):
         """``<αx, y> = conj(α)·<x, y>`` for the Euclidean inner product."""
         space = sc.DenseCoordinateSpace((3,), numpy_complex_ctx)
-        x = numpy_complex_ctx.asarray([1 + 2j, -3 + 1j, 0.5 + 0.25j])
-        y = numpy_complex_ctx.asarray([2 - 1j, 4 + 0j, 1 - 0.5j])
+        x = space.element(numpy_complex_ctx.asarray([1 + 2j, -3 + 1j, 0.5 + 0.25j]))
+        y = space.element(numpy_complex_ctx.asarray([2 - 1j, 4 + 0j, 1 - 0.5j]))
         alpha = 2.0 - 3.0j
         lhs = space.inner(alpha * x, y)
         rhs = np.conj(alpha) * space.inner(x, y)
@@ -68,12 +68,12 @@ class TestEuclideanInnerProduct:
     def test_riesz_is_identity_for_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        assert space.riesz(x) is x
+        assert space.riesz(space.element(x)) is x
 
     def test_riesz_inverse_is_identity_for_real(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, 3.0])
-        assert space.riesz_inverse(x) is x
+        assert space.riesz_inverse(x).value is x
 
 
 # ===========================================================================
@@ -87,8 +87,8 @@ class TestWeightedInnerProduct:
     def test_inner_uses_weights(self, numpy_ctx):
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         space = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=geom)
-        x = numpy_ctx.asarray([1.0, 4.0])
-        y = numpy_ctx.asarray([5.0, 6.0])
+        x = space.element(numpy_ctx.asarray([1.0, 4.0]))
+        y = space.element(numpy_ctx.asarray([5.0, 6.0]))
         # <x, w·y>: 1*2*5 + 4*3*6 = 10 + 72 = 82
         np.testing.assert_allclose(space.inner(x, y), 82.0)
 
@@ -96,21 +96,21 @@ class TestWeightedInnerProduct:
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         space = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=geom)
         x = numpy_ctx.asarray([1.0, 4.0])
-        np.testing.assert_allclose(space.riesz(x), [2.0, 12.0])
+        np.testing.assert_allclose(space.riesz(space.element(x)), [2.0, 12.0])
 
     def test_riesz_round_trip(self, numpy_ctx):
         """``riesz_inverse(riesz(x)) == x``."""
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         space = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=geom)
         x = numpy_ctx.asarray([1.0, 4.0])
-        np.testing.assert_allclose(space.riesz_inverse(space.riesz(x)), x)
+        np.testing.assert_allclose(space.riesz_inverse(space.riesz(space.element(x))).value, x)
         np.testing.assert_allclose(space.riesz(space.riesz_inverse(x)), x)
 
     def test_inner_is_symmetric_on_real(self, numpy_ctx):
         geom = sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
         space = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=geom)
-        x = numpy_ctx.asarray([1.0, 4.0])
-        y = numpy_ctx.asarray([5.0, 6.0])
+        x = space.element(numpy_ctx.asarray([1.0, 4.0]))
+        y = space.element(numpy_ctx.asarray([5.0, 6.0]))
         np.testing.assert_allclose(space.inner(x, y), space.inner(y, x))
 
 
@@ -182,7 +182,7 @@ def test_positive_torch_weights_remain_differentiable():
     geometry = sc.WeightedInnerProduct(weights)
     assert geometry == geometry
     X = sc.DenseCoordinateSpace((1,), ctx, geometry=geometry)
-    v = ctx.asarray([3.])
+    v = X.element(ctx.asarray([3.]))
     value = X.inner(v, v)
     torch.testing.assert_close(value, ctx.asarray(18.))
     value.backward()

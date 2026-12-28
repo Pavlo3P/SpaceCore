@@ -50,7 +50,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 2.0]]), X, X, ctx)
-    >>> A.apply(ctx.asarray([3.0, 4.0]))
+    >>> A.apply(X.element(ctx.asarray([3.0, 4.0]))).value
     array([3., 8.])
     """
 
@@ -123,12 +123,12 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         require(self.codomain, capability, name)
 
     # Subclasses implement the check-free cores, which the checked public methods
-    # call (an undecorated public override becomes the core; see install_public_checks).
+    # call; a subclass may not override the public methods (see install_public_checks).
     def _apply_core(self, x: Any) -> Any:
-        raise NotImplementedError(f"{type(self).__name__} defines neither apply nor _apply_core.")
+        raise NotImplementedError(f"{type(self).__name__} does not define _apply_core.")
 
     def _rapply_core(self, y: Any) -> Any:
-        raise NotImplementedError(f"{type(self).__name__} defines neither rapply nor _rapply_core.")
+        raise NotImplementedError(f"{type(self).__name__} does not define _rapply_core.")
 
     def _vapply_core(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element apply over the leading axis.
@@ -308,7 +308,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         try:
             rows, valid = probe(
                 eye, self.domain._unflatten_batch_core, self.domain._flatten_batch_core,
-                self.vapply, self.codomain._flatten_batch_core, self.codomain._unflatten_batch_core,
+                self._vapply_core, self.codomain._flatten_batch_core, self.codomain._unflatten_batch_core,
             )
         except (AttributeError, NotImplementedError, TypeError) as exc:
             warnings.warn(
@@ -327,18 +327,18 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
 
         columns = [
             checked(*probe(row, self.domain._unflatten_core, self.domain._flatten_core,
-                           self.apply, self.codomain._flatten_core, self.codomain._unflatten_core))
+                           self._apply_core, self.codomain._flatten_core, self.codomain._unflatten_core))
             for row in eye
         ]
         return self.ops.stack(tuple(columns), axis=1)
 
     def assert_domain(self, x: Any) -> None:
         """Raise if ``x`` is not in the domain."""
-        self.dom.check_member(x)
+        self.dom._unwrap(x, True)
 
     def assert_codomain(self, y: Any) -> None:
         """Raise if ``y`` is not in the codomain."""
-        self.cod.check_member(y)
+        self.cod._unwrap(y, True)
 
     # tree_flatten / tree_unflatten are inherited from PyTreeNode, which owns the
     # flatten contract for every SpaceCore container and auto-registers concrete
@@ -355,13 +355,3 @@ def _require_linop(op: Any, name: str) -> LinOp:
     if not isinstance(op, LinOp):
         raise TypeError(f"{name} must be a LinOp, got {type(op).__name__}.")
     return op
-
-
-@checked_method(in_space="codomain", out_space="domain", in_batched=True, out_batched=True)
-def _output_checked_rvapply(self: LinOp, ys: Any) -> Any:
-    """Map a block in ``codomain.stacked(N)`` into ``domain.stacked(N)`` with the metric adjoint."""
-    return self._rvapply_core(ys)
-
-
-# Assigned as ``rvapply`` by operators that also check the batched output.
-_output_checked_rvapply.__name__ = _output_checked_rvapply.__qualname__ = "rvapply"

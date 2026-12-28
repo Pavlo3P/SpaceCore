@@ -27,18 +27,20 @@ def _spaces(ctx, n=3):
 @pytest.mark.parametrize("kind", ["euclidean", "weighted", "operator"])
 def test_pairing_is_metric_free_and_represents_the_inner_product(ctx, kind):
     X = _spaces(ctx)[kind]
-    x, y = np.array([1.0, -2.0, 0.5]), np.array([0.3, 1.0, -1.0])
-    assert X.pair(x, y) == pytest.approx(x @ y)
+    # A covector is raw coordinates; the paired vector is an element.
+    xi, y_raw = np.array([1.0, -2.0, 0.5]), np.array([0.3, 1.0, -1.0])
+    x, y = X.element(xi), X.element(y_raw)
+    assert X.pair(xi, y) == pytest.approx(xi @ y_raw)
     assert X.real_inner(x, y) == pytest.approx(X.pair(X.riesz(x), y))
-    xs = np.stack([y, 2 * y, -y])
-    np.testing.assert_allclose(X.vpair(x, xs), xs @ x)
+    xs = np.stack([y_raw, 2 * y_raw, -y_raw])
+    np.testing.assert_allclose(X.vpair(xi, X.stacked(3).element(xs)), xs @ xi)
 
 
 @pytest.mark.parametrize("kind", ["euclidean", "weighted", "operator"])
 def test_differential_represents_the_derivative(ctx, kind):
     X = _spaces(ctx)[kind]
-    x, h = np.array([1.0, -2.0, 0.5]), np.array([0.3, 1.0, -1.0])
-    for f in (sc.SquaredL2NormFunctional(X), sc.InnerProductFunctional(ctx.asarray([1.0, 2.0, 3.0]), X)):
+    x, h = X.element(np.array([1.0, -2.0, 0.5])), X.element(np.array([0.3, 1.0, -1.0]))
+    for f in (sc.SquaredL2NormFunctional(X), sc.InnerProductFunctional(X.element(ctx.asarray([1.0, 2.0, 3.0])), X)):
         df = f.differential(x)
         assert X.pair(df, h) == pytest.approx(X.real_inner(f.grad(x), h))
         np.testing.assert_allclose(df, X.riesz(f.grad(x)))
@@ -46,4 +48,4 @@ def test_differential_represents_the_derivative(ctx, kind):
     W = _spaces(ctx)["weighted"]
     f = sc.SquaredL2NormFunctional(X)
     g_W = W.geometry.riesz_inverse(W.ops, f.differential(x))
-    assert W.real_inner(g_W, h) == pytest.approx(X.pair(f.differential(x), h))
+    assert W.real_inner(W.element(g_W), W.element(h.value)) == pytest.approx(X.pair(f.differential(x), h))

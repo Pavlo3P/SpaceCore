@@ -40,7 +40,7 @@ class _PairCoordinateSpace(sc.CoordinateSpace):
     def __init__(self, ctx=None):
         super().__init__((2,), ctx)
 
-    def zeros(self):
+    def _zeros_core(self):
         return (0.0, 0.0)
 
     def _add_core(self, x, y):
@@ -49,10 +49,10 @@ class _PairCoordinateSpace(sc.CoordinateSpace):
     def _scale_core(self, a, x):
         return (a * x[0], a * x[1])
 
-    def flatten(self, x):
+    def _flatten_core(self, x):
         return self.ctx.asarray([x[0], x[1]])
 
-    def unflatten(self, v):
+    def _unflatten_core(self, v):
         return (float(v[0]), float(v[1]))
 
     def _convert(self, new_ctx):
@@ -67,10 +67,10 @@ class _InnerPair(_PairCoordinateSpace, sc.InnerProductSpace):
     def _inner_core(self, x, y):
         return x[0] * y[0] + x[1] * y[1]
 
-    def riesz(self, x):
+    def _riesz_core(self, x):
         return x
 
-    def riesz_inverse(self, x):
+    def _riesz_inverse_core(self, x):
         return x
 
     @property
@@ -98,7 +98,7 @@ class _JordanPair(_PairCoordinateSpace, sc.JordanAlgebraSpace):
             raise ValueError("frame must be None")
         return eigvals
 
-    def unit(self):
+    def _unit_core(self):
         return (1.0, 1.0)
 
 
@@ -120,11 +120,11 @@ class TestCoreContract:
         y = numpy_ctx.asarray(np.ones((4, 3)))
         # Inner aggregates over both axes.
         np.testing.assert_allclose(
-            to_numpy(space.inner(x, y)),
+            to_numpy(space.inner(space.element(x), space.element(y))),
             np.vdot(to_numpy(x), to_numpy(y)),
         )
         np.testing.assert_allclose(
-            to_numpy(space.norm(x)),
+            to_numpy(space.norm(space.element(x))),
             np.linalg.norm(to_numpy(x).reshape(-1)),
         )
 
@@ -134,16 +134,16 @@ class TestCoreContract:
         space = sc.StackedSpace(base, 4, numpy_ctx)
         x = numpy_ctx.asarray(np.arange(12.0).reshape(4, 3))
         y = numpy_ctx.asarray(np.ones((4, 3)))
-        np.testing.assert_allclose(to_numpy(space.add(x, y)), to_numpy(x + y))
-        np.testing.assert_allclose(to_numpy(space.scale(2.0, x)), to_numpy(2.0 * x))
-        np.testing.assert_allclose(to_numpy(space.zeros()), np.zeros((4, 3)))
-        np.testing.assert_allclose(to_numpy(space.ones()), np.ones((4, 3)))
+        np.testing.assert_allclose(to_numpy(space.add(space.element(x), space.element(y)).value), to_numpy(x + y))
+        np.testing.assert_allclose(to_numpy(space.scale(2.0, space.element(x)).value), to_numpy(2.0 * x))
+        np.testing.assert_allclose(to_numpy(space.zeros().value), np.zeros((4, 3)))
+        np.testing.assert_allclose(to_numpy(space.ones().value), np.ones((4, 3)))
 
     def test_flatten_unflatten_round_trip(self, numpy_ctx):
         base = sc.DenseCoordinateSpace((3,), numpy_ctx)
         space = sc.StackedSpace(base, 4, numpy_ctx)
         x = numpy_ctx.asarray(np.arange(12.0).reshape(4, 3))
-        np.testing.assert_allclose(to_numpy(space.unflatten(space.flatten(x))), to_numpy(x))
+        np.testing.assert_allclose(to_numpy(space.unflatten(space.flatten(space.element(x))).value), to_numpy(x))
 
 
 # ===========================================================================
@@ -157,15 +157,15 @@ class TestWeightedGeometry:
         x = numpy_ctx.asarray([[1.0, -2.0, 0.5], [3.0, 1.5, -1.0]])
         y = numpy_ctx.asarray([[0.25, 2.0, -1.0], [-2.0, 0.5, 4.0]])
         expected = np.vdot(to_numpy(x), to_numpy(weights) * to_numpy(y))
-        np.testing.assert_allclose(to_numpy(space.inner(x, y)), expected)
+        np.testing.assert_allclose(to_numpy(space.inner(space.element(x), space.element(y))), expected)
 
     def test_riesz_is_leafwise_and_round_trips(self, numpy_ctx):
         weights = numpy_ctx.asarray([2.0, 5.0, 11.0])
         base = sc.DenseCoordinateSpace((3,), numpy_ctx, geometry=sc.WeightedInnerProduct(weights))
         space = base.stacked(2)
         x = numpy_ctx.asarray([[1.0, -2.0, 0.5], [3.0, 1.5, -1.0]])
-        np.testing.assert_allclose(to_numpy(space.riesz(x)), to_numpy(weights) * to_numpy(x))
-        np.testing.assert_allclose(to_numpy(space.riesz_inverse(space.riesz(x))), to_numpy(x))
+        np.testing.assert_allclose(to_numpy(space.riesz(space.element(x))), to_numpy(weights) * to_numpy(x))
+        np.testing.assert_allclose(to_numpy(space.riesz_inverse(space.riesz(space.element(x))).value), to_numpy(x))
         assert space.is_euclidean is False
 
 
@@ -219,7 +219,7 @@ class TestCapabilityDispatch:
                     raise ValueError("frame must be None")
                 return eigvals
 
-            def unit(self):
+            def _unit_core(self):
                 return (1.0, 1.0)
 
         stacked = _InnerJordanPair(numpy_ctx).stacked(2)
@@ -241,7 +241,7 @@ class TestCapabilityDispatch:
                     raise ValueError("frame must be None")
                 return eigvals
 
-            def unit(self):
+            def _unit_core(self):
                 return (1.0, 1.0)
 
         stacked = _StarJordanPair(numpy_ctx).stacked(2)
@@ -351,8 +351,8 @@ class TestJaxPytree:
 @pytest.mark.parametrize(
     "make",
     [
-        lambda V, H, ctx: sc.TreeSpace((0, 0), (V, V)),
-        lambda V, H, ctx: sc.TreeSpace((0, 0), (H, H)),
+        lambda V, H, ctx: sc.TreeSpace.from_template((0, 0), (V, V)),
+        lambda V, H, ctx: sc.TreeSpace.from_template((0, 0), (H, H)),
         lambda V, H, ctx: sc.StackedSpace(V, 3, ctx=ctx),
         lambda V, H, ctx: sc.ElementwiseJordanSpace((2,), ctx),
     ],
@@ -403,9 +403,9 @@ def test_stack_hermitian_membership_and_batch_projection(numpy_complex_ctx):
     with pytest.raises(sc.SpaceValidationError):
         S.check_member(matrices)
     with pytest.raises(sc.SpaceValidationError):
-        S.scale(1j, projected)
-    np.testing.assert_allclose(S.unflatten(matrices.ravel()), projected)
-    np.testing.assert_allclose(S.unflatten_batch(matrices.reshape(1, -1)), projected[None])
+        S.scale(1j, S.element(projected))
+    np.testing.assert_allclose(S.unflatten(matrices.ravel()).value, projected)
+    np.testing.assert_allclose(S.unflatten_batch(matrices.reshape(1, -1)).value, projected[None])
 
 
 @pytest.mark.regression("product-hermitian-field")

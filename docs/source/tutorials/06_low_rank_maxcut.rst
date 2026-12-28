@@ -3,10 +3,10 @@ Low rank: MaxCut through a factored matrix
 
 Bound the maximum cut of a graph with a semidefinite relaxation, and solve the
 relaxation for a factor :math:`V` of the matrix :math:`X=VV^\top` instead of
-for :math:`X`. A ``LowRankElement`` lets the objective read :math:`X` through
-its factor, so the loop stores :math:`n\times r` numbers instead of
-:math:`n\times n`. A dual matrix certifies the answer, and a brute-force search
-over all cuts checks the bound.
+for :math:`X`. The Hermitian space stores :math:`X` as a factor
+and a vector of weights. The loop updates the :math:`n\times r` factor
+and keeps the :math:`r` weights fixed. A dual matrix certifies the answer.
+A brute-force search over all cuts checks the bound.
 
 State the problem
 -----------------
@@ -39,17 +39,21 @@ Write :math:`X=VV^\top` with :math:`V\in\mathbb{R}^{n\times r}`. Then
 
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     H = sc.HermitianSpace(n, ctx=ctx)
-    cost = sc.InnerProductFunctional(ctx.asarray(-laplacian / 4), H)
+    C = H.element(ctx.asarray(-laplacian / 4))
+    cost = sc.InnerProductFunctional(C, H)
     weights = ctx.asarray(np.ones(r))
 
     V0 = rng.standard_normal((n, r))
     V0 /= np.linalg.norm(V0, axis=1, keepdims=True)
-    X0 = sc.LowRankElement(H, ctx.asarray(V0), weights)
+    X0 = H.element((ctx.asarray(V0), weights))
+    assert isinstance(X0.value, sc.Factors)
     np.testing.assert_allclose(cost(X0), np.sum(-laplacian / 4 * (V0 @ V0.T)))
 
 ``cost`` is the linear functional :math:`X\mapsto\langle C,X\rangle` on the
-Hermitian matrices. ``X0`` stores only ``V0`` and the weights, and ``cost``
-evaluates it from the factor.
+Hermitian matrices. ``X0.value.U`` and ``X0.value.d`` hold the factor and
+the weights. The objective uses both directly. Only the independent
+check above forms ``V0 @ V0.T``. To obtain a dense element explicitly,
+call ``H.densify(X0)``.
 
 Descend on the factor
 ---------------------
@@ -66,22 +70,23 @@ gradient step, then rescale every row back to unit length:
 
 .. code:: python
 
-    def update(cost, weights, eta, V):
-        X = sc.LowRankElement(cost.domain, V, weights)
-        W = V - eta * 2 * (cost.grad(X) @ V)  # chain rule through X = V V^T
-        return W / cost.ops.norm(W, axis=1, keepdims=True)  # back to unit rows
+    def update(cost, eta, X):
+        V, weights = X.value
+        W = V - eta * 2 * (cost.grad(X).value @ V)  # chain rule through X = V V^T
+        V_next = W / cost.ops.norm(W, axis=1, keepdims=True)
+        return cost.domain.element((V_next, weights))
 
     eta = 1 / (2 * np.linalg.norm(laplacian / 4, 2))
-    V, values = ctx.asarray(V0), []
+    X, values = X0, []
     for _ in range(1000):
-        values.append(cost(sc.LowRankElement(H, V, weights)))
-        V = update(cost, weights, eta, V)
-    X = sc.LowRankElement(H, V, weights)
+        values.append(cost(X))
+        X = update(cost, eta, X)
+    assert isinstance(X.value, sc.Factors)
     relaxed = -float(cost(X))
     print(f"relaxation value: {relaxed:.6f}")
 
-The loop never forms an :math:`n\times n` matrix. ``cost.grad(X)`` is the
-stored matrix :math:`C`, and the product with :math:`V` costs
+The loop keeps :math:`X` factored. ``cost.grad(X).value`` is the stored
+cost matrix :math:`C`, and the product with :math:`V` costs
 :math:`O(n^2r)`.
 
 Certify the answer
@@ -112,7 +117,7 @@ becomes :math:`S+\mu I\succeq 0`, the argument above applies to
 
 .. code:: python
 
-    Vd = np.asarray(V)
+    Vd = np.asarray(X.value.U)
     y = np.einsum("ij,ij->i", -laplacian / 4 @ Vd, Vd)  # y_i = (C X)_ii
     S = -laplacian / 4 - np.diag(y)
     np.testing.assert_allclose(np.linalg.norm(Vd, axis=1), 1.0)
@@ -179,8 +184,8 @@ Compare backends
 Run the 1000 factor updates on each installed backend and compare the matrix
 :math:`VV^\top`; the factor itself is only determined up to a rotation.
 
-Checks are off in the timed runs: each backend builds its objects inside
-``sc.use_check_level("none")``, so the times measure only the arithmetic.
+Building the spaces inside ``sc.use_check_level("none")`` skips validation
+in the timed runs. The solver still passes elements between operations.
 
 .. code:: python
 
@@ -201,13 +206,14 @@ Checks are off in the timed runs: each backend builds its objects inside
 
     def make(ctx):
         space = sc.HermitianSpace(n, ctx=ctx)
-        functional = sc.InnerProductFunctional(ctx.asarray(-laplacian / 4), space)
+        functional = sc.InnerProductFunctional(space.element(ctx.asarray(-laplacian / 4)), space)
         ones = ctx.asarray(np.ones(r))
 
         def solve(V):
-            def step(_, V):
-                return update(functional, ones, eta, V)
-            return ctx.ops.fori_loop(0, 1000, step, V)
+            def step(_, X):
+                return update(functional, eta, X)
+            start = space.element((V, ones))
+            return ctx.ops.fori_loop(0, 1000, step, start).value.U
         return solve
 
     answers, timing = {}, {}

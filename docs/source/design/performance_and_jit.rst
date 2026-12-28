@@ -4,12 +4,11 @@ Performance and JIT
 Wrapper cost
 ------------
 
-Each public call adds a fixed wrapper cost regardless of array size. If that
-cost dominates a loop, lower the check level or batch the calls.
+A public call unwraps its inputs and binds each element result to a space.
+Build an input once outside a loop when the same member is reused.
 
-* On NumPy the wrapper typically adds less than a microsecond over the core
-  at ``"none"`` and about ten microseconds at ``"cheap"`` or ``"standard"``.
-  Measure your own loop with ``timeit`` before lowering its level.
+* Measure the loop with ``timeit`` before lowering the check level. At
+  ``"none"`` the public signature still requires elements.
 * ``vapply``, ``rvapply``, ``vvalue`` and ``vgrad`` check a whole batch in
   one call. See :doc:`batching`.
 * A backend performs checks once at trace time, subject to
@@ -39,4 +38,6 @@ pytrees, so the function can accept them as arguments. Building ``A @ B`` or
    def solve(op, rhs):
        return sc.cg(op, rhs, maxiter=50).x
 
-   x = solve(system, ctx.asarray(jnp.ones(128)))
+   b = X.element(ctx.asarray(jnp.ones(128)))
+   x = solve(system, b)
+   assert x.space == X and x.value.shape == (128,)

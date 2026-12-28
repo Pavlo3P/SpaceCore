@@ -9,7 +9,6 @@ from typing import Any, Callable, cast
 from ._base import LinOp, Domain, Codomain, _require_linop
 from ._metric import _requires_euclidean_or_riesz, metric_rapply, metric_rvapply
 from .._checks import CheckLevel
-from .._checks import checked_method
 from ..space.base import CoordinateSpace, InnerProductSpace
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE, probe_element
 from ..contextual import Context
@@ -43,7 +42,12 @@ class IdentityLinOp(LinOp[Domain, Domain]):
         return x
 
     _rapply_core = _apply_core
-    _vapply_core = _apply_core
+
+    def _vapply_core(self, xs: Any) -> Any:
+        self._require(_CAP_BATCH, "IdentityLinOp.vapply")
+        return xs
+
+    _rvapply_core = _vapply_core
 
     def __init__(
         self,
@@ -52,18 +56,6 @@ class IdentityLinOp(LinOp[Domain, Domain]):
         check_level: CheckLevel | None = None,
     ) -> None:
         super().__init__(space, space, ctx, check_level=check_level)
-
-    @checked_method(in_space="domain", in_batched=True)
-    def vapply(self, xs: Any) -> Any:
-        """Return ``xs`` after batched domain validation."""
-        self._require(_CAP_BATCH, "IdentityLinOp.vapply")
-        return xs
-
-    @checked_method(in_space="codomain", in_batched=True)
-    def rvapply(self, xs: Any) -> Any:
-        """Return ``xs`` after batched codomain validation."""
-        self._require(_CAP_BATCH, "IdentityLinOp.rvapply")
-        return xs
 
     def to_dense(self) -> Any:
         """
@@ -281,8 +273,8 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
             ahy = self.rapply_fn(y)
             self.codomain._check_member(ax)
             self.domain._check_member(ahy)
-            lhs = cast(Any, self.codomain).inner(ax, y)
-            rhs = cast(Any, self.domain).inner(x, ahy)
+            lhs = cast(Any, self.codomain)._inner_core(ax, y)
+            rhs = cast(Any, self.domain)._inner_core(x, ahy)
             consistent = bool(self.ops.allclose(lhs, rhs))
         except Exception as exc:
             raise ValueError(
@@ -427,7 +419,12 @@ class _AdjointViewLinOp(LinOp[Codomain, Domain]):
         return self.op._apply_core(x)
 
     def _vapply_core(self, ys: Any) -> Any:
-        return self.op.rvapply(ys)
+        self._require(_CAP_BATCH, "_AdjointViewLinOp.vapply")
+        return self.op._rvapply_core(ys)
+
+    def _rvapply_core(self, xs: Any) -> Any:
+        self._require(_CAP_BATCH, "_AdjointViewLinOp.rvapply")
+        return self.op._vapply_core(xs)
 
     def __init__(
         self,
@@ -440,16 +437,6 @@ class _AdjointViewLinOp(LinOp[Codomain, Domain]):
             check_level = op.check_level
         super().__init__(op.codomain, op.domain, op.ctx, check_level=check_level)
         self.op = op
-
-    def vapply(self, ys: Any) -> Any:
-        """Return ``op.rvapply(ys)`` over a batch."""
-        self._require(_CAP_BATCH, "_AdjointViewLinOp.vapply")
-        return self.op.rvapply(ys)
-
-    def rvapply(self, xs: Any) -> Any:
-        """Return ``op.vapply(xs)`` over a batch."""
-        self._require(_CAP_BATCH, "_AdjointViewLinOp.rvapply")
-        return self.op.vapply(xs)
 
     def fuse(self, *, materialize: bool = False) -> LinOp:
         """Fuse the wrapped operand; return the adjoint of the fused operator (ADR-021).

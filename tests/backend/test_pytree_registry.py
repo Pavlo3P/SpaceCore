@@ -440,7 +440,7 @@ def test_jax_unflattens_a_saved_tree_with_plain_space_metadata():
 
     ctx = sc.Context(sc.JaxOps(), jnp.float32)
     space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
-    element = sc.DenseElement(space, space.zeros())
+    element = space.zeros()
     leaves, public_aux = element.tree_flatten()
     assert public_aux is space
     spec = jax.tree_util.tree_structure(element)

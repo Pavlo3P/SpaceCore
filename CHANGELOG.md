@@ -5,6 +5,94 @@ All notable changes to SpaceCore are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.6.0] — 2026-12-28
+
+### Migration
+
+- Public methods take and return elements. `X.add(x, y)`, `A.apply(x)`, `F.grad(x)`,
+  `F.prox(x, step)` and every solver take `Element` arguments and return `Element`
+  results. Build an element with `X.element(data)`, read the data with `x.value`. A raw
+  array passed to a public method raises `SpaceValidationError` when checks are on.
+  Scalars (`inner`, `norm`, `value`), coordinates (`flatten`) and covectors (`riesz`)
+  stay backend values, and so do members of `RealField`.
+- With checks enabled, `X.element(data)` checks membership and public methods
+  check input ownership. Methods that guarantee closure can skip output checks.
+  `scale` and `axpy` reject vector multipliers and results of the wrong dtype.
+- `DenseElement`, `LowRankElement` and `TreeElement` are removed. `Element(space, payload)`
+  is the only element class. A plain tree is no longer accepted where a `TreeElement` was.
+- Build a factored Hermitian member with `H.element((U, d))`. The columns of `U`
+  have the space dtype and the weights `d` have its corresponding real dtype.
+  Operator cores receive the stored `Factors(U, d)` from `x.payload`.
+  Replace `x.densify()` with `H.densify(x)`. Without that step, `H.flatten`,
+  spectral operations and Jordan products raise `CapabilityError`. Adding a
+  dense member gives a dense result. Pairing wide factors can use dense temporaries.
+- A batch belongs to a stack. `A.vapply`, `F.vvalue`, `F.vgrad`, `X.add_batch` and the
+  other batched methods take an element of `X.stacked(N)`, with one leading axis.
+  `riesz` and `riesz_inverse` no longer take batches; call them on the stack.
+- A space subclass implements `_zeros_core`; `zeros()` returns an element.
+- Solver results hold elements: `sc.cg(A, b).x` is an element of `A.domain`.
+- `ones()` and `unit()` return elements. A space subclass implements `_ones_core` and
+  `_unit_core`, as it implements `_zeros_core`. `psd_proj` returns an element.
+- `TreeSpace(structure)` takes the leaf spaces in the structure the elements have:
+  `TreeSpace({"point": X, "weight": S})`. The two-argument form is
+  `TreeSpace.from_template(template, leaf_spaces)`.
+- `T.convert_element(x, ctx)` takes and returns an element.
+- Subclasses implement cores, never public methods. A class that defines a public
+  checked method such as `value`, `grad`, `apply`, `flatten` or `project` raises
+  `TypeError` at class creation, naming the core to implement (`_value_core`, ...).
+  0.5.1 accepted such overrides, but batching, sums, scaling and composition called
+  the inherited core and skipped them, so the same functional returned different
+  values on different paths, and an override calling `self._value_core` recursed.
+  Rename the method to its core; call `super()._value_core(x)` to extend a parent.
+- Objects pickled with 0.5.1 that contain a scaled operator or functional (for example
+  `b * F`, `b - F` or `(b * F) + 1`) fail in this version when evaluated, with an
+  `AttributeError` naming `_child`. Rebuild them from their coefficients instead of
+  unpickling. Plain shifts such as `F + b` and `F - b` load correctly.
+- An array weight is now a live scaling, not a constant: `ctx.asarray(0.) * A` has the
+  Hermiticity of `A`, so `LinOpQuadraticForm` rejects it for a non-Hermitian `A`. Use the
+  number `0`, or `ZeroLinOp`, for a constant zero.
+
+### Added
+
+- `Space.element(data)`, the checked element factory, on every space.
+- `SpaceTree`: every space holds the tree of its leaf spaces, and an atomic space is a
+  tree with one leaf.
+- `HermitianSpace.densify` and `Factors`.
+- `Space.convert_element(x, ctx)` on every space. A factored member stays factored, also
+  as a leaf of a tree.
+
+### Fixed
+
+- An operator compares equal to itself without comparing arrays, so `torch.compile` traces a
+  Gram operator such as `A.H @ A`, which compared its shared operand with `aten.allclose`.
+- A `TreeSpace` whose leaf is itself a tree supports spectral decomposition, spectra and
+  reconstruction: a child tree keeps its structured eigenvalues and frames, and only the
+  flat `spectrum` view collapses stacked axes. It raised `TypeError` before.
+- `TorchOps.kron` accepts a transposed (non-contiguous) factor; Torch's native product
+  failed for a transposed factor paired with an identity, as in a complex adjoint view.
+- `TorchOps.maximum` and `minimum` accept a Python scalar for either argument, as the
+  other backends do; Torch rejected `ops.maximum(tensor, 0.0)`. The scalar keeps the
+  tensor's device and floating dtype.
+- A `TreeSpace` built from an insertion-ordered optree spec keeps its leaf order when
+  compiled. Under `torch.compile` 0.5.1 returned the leaves in sorted key order, so
+  `unflatten` put values under the wrong keys; under `jax.jit` it raised a structure
+  mismatch, because JAX rebuilds dicts in sorted key order. Dicts now match the spec by key.
+- Two `TreeSpace` layouts with the same keys but a different leaf order no longer compare equal.
+- Operators read their coefficients live. `DenseLinOp`, `DiagonalLinOp` and `SparseLinOp`
+  (SciPy and JAX) no longer keep transposed, conjugated, weighted or reshaped copies made
+  at construction. In 0.5.1 an in-place coefficient update, for example an optimizer step,
+  or a pickle round trip could leave the adjoint, `to_matrix`, `A` or the Hermiticity
+  verdict on the old values. A Torch operator whose coefficients require grad could also
+  fail a second independent backward pass.
+- Scaling an operator or functional and shifting a functional keep tensor coefficients
+  live. `w * (3 * f)`, `3 * (w * A)`, `f + w` and `f - w` no longer multiply or negate
+  tensor coefficients at construction, so in-place updates are seen and repeated
+  gradients work; a zero trainable offset keeps its gradient. Only Python numbers are folded.
+- A 0-D NumPy array on the left of `*`, `+`, `-` or in `np.multiply` stays live. NumPy
+  used to turn it into a Python number before SpaceCore saw it, freezing its value.
+
 ## [0.5.1] — 2026-12-11
 
 ### Migration

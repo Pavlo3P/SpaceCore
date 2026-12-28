@@ -24,22 +24,21 @@ from tests._helpers import to_numpy
 
 
 def _spy_member_checks(space):
-    """Count every ``_check_member`` call on ``space``; return the counter list.
+    """Count ownership checks on input and payload checks on output separately."""
+    counter = [0, 0]
+    unwrap, check_member = space._unwrap, space._check_member
 
-    ``_check_member`` is the single hot-path validator ``checked_method`` invokes
-    for both input and output checks, so counting it measures exactly how many
-    membership validations an apply performs. The instance method is patched
-    (not the class) so ``type(space)`` is unchanged — the built-in fast paths
-    that key on exact space type (e.g. ``SumLinOp``'s raw add) still apply.
-    """
-    counter = [0]
-    original = space._check_member
-
-    def counting(x):
+    def counting_unwrap(x, check=None, batched=False):
+        assert check
         counter[0] += 1
-        return original(x)
+        return unwrap(x, check, batched)
 
-    space._check_member = counting
+    def counting_check(x):
+        counter[1] += 1
+        return check_member(x)
+
+    space._unwrap = counting_unwrap
+    space._check_member = counting_check
     return counter
 
 
@@ -115,25 +114,25 @@ def test_balanced_composition_also_flattens(ctx):
 def test_fused_apply_matches_sequential_reference(ctx):
     X = sc.DenseCoordinateSpace((4,), ctx)
     chain, ops = _endo_chain(ctx, X, range(5))
-    x = ctx.asarray(np.arange(1.0, 5.0))
+    x = X.element(ctx.asarray(np.arange(1.0, 5.0)))
 
     ref = x
     for op in reversed(ops):  # right-most applied first
         ref = op.apply(ref)
 
-    np.testing.assert_allclose(to_numpy(chain.apply(x)), to_numpy(ref))
+    np.testing.assert_allclose(to_numpy(chain.apply(x).value), to_numpy(ref.value))
 
 
 def test_fused_rapply_matches_sequential_reference(ctx):
     X = sc.DenseCoordinateSpace((4,), ctx)
     chain, ops = _endo_chain(ctx, X, range(5))
-    z = ctx.asarray(np.linspace(-1.0, 1.0, 4))
+    z = X.element(ctx.asarray(np.linspace(-1.0, 1.0, 4)))
 
     ref = z
     for op in ops:  # adjoint applies left-most first
         ref = op.rapply(ref)
 
-    np.testing.assert_allclose(to_numpy(chain.rapply(z)), to_numpy(ref))
+    np.testing.assert_allclose(to_numpy(chain.rapply(z).value), to_numpy(ref.value))
 
 
 def test_scaled_composed_adjoint_mix_matches_reference(ctx):
@@ -141,10 +140,10 @@ def test_scaled_composed_adjoint_mix_matches_reference(ctx):
     A = _dense(ctx, X, X, 1)
     B = _dense(ctx, X, X, 2)
     op = 2.5 * (A.H @ B)
-    x = ctx.asarray(np.asarray([1.0, -2.0, 3.0]))
+    x = X.element(ctx.asarray(np.asarray([1.0, -2.0, 3.0])))
 
     expected = 2.5 * A.rapply(B.apply(x))
-    np.testing.assert_allclose(to_numpy(op.apply(x)), to_numpy(expected))
+    np.testing.assert_allclose(to_numpy(op.apply(x).value), to_numpy(expected.value))
 
 
 # ---------------------------------------------------------------------------
@@ -161,22 +160,22 @@ def test_composition_adds_no_wrapper_checks_with_depth(ctx, depth):
     X = sc.DenseCoordinateSpace((3,), ctx)
     counter = _spy_member_checks(X)
     chain, _ = _free_chain(ctx, X, range(depth))
-    x = ctx.asarray(np.asarray([1.0, 2.0, 3.0]))
+    x = X.element(ctx.asarray(np.asarray([1.0, 2.0, 3.0])))
 
-    counter[0] = 0
+    counter[:] = [0, 0]
     chain.apply(x)
-    assert counter[0] == 2, f"depth={depth} re-validated intermediates"
+    assert counter == [1, 1], f"depth={depth} re-validated intermediates"
 
 
 def test_scaled_of_composed_validates_once(ctx):
     X = sc.DenseCoordinateSpace((3,), ctx)
     counter = _spy_member_checks(X)
     op = 3.0 * (_free(ctx, X, 1) @ _free(ctx, X, 2))
-    x = ctx.asarray(np.asarray([1.0, 0.0, -1.0]))
+    x = X.element(ctx.asarray(np.asarray([1.0, 0.0, -1.0])))
 
-    counter[0] = 0
+    counter[:] = [0, 0]
     op.apply(x)
-    assert counter[0] == 2
+    assert counter == [1, 1]
 
 
 def test_normal_equations_adjoint_validates_once(ctx):
@@ -185,11 +184,11 @@ def test_normal_equations_adjoint_validates_once(ctx):
     counter = _spy_member_checks(X)
     A = _free(ctx, X, 7)
     op = A.H @ A
-    x = ctx.asarray(np.asarray([2.0, -1.0, 0.5]))
+    x = X.element(ctx.asarray(np.asarray([2.0, -1.0, 0.5])))
 
-    counter[0] = 0
+    counter[:] = [0, 0]
     op.apply(x)
-    assert counter[0] == 2
+    assert counter == [1, 1]
 
 
 def test_identity_term_in_sum_does_not_recheck(ctx):
@@ -198,14 +197,14 @@ def test_identity_term_in_sum_does_not_recheck(ctx):
     counter = _spy_member_checks(X)
     A = _free(ctx, X, 3)
     op = A + sc.IdentityLinOp(X, ctx)
-    x = ctx.asarray(np.asarray([1.0, 2.0, 3.0]))
+    x = X.element(ctx.asarray(np.asarray([1.0, 2.0, 3.0])))
 
     expected = A.apply(x) + x
-    counter[0] = 0
+    counter[:] = [0, 0]
     y = op.apply(x)
     # Boundary check only: one input + one output for the sum.
-    assert counter[0] == 2
-    np.testing.assert_allclose(to_numpy(y), to_numpy(expected))
+    assert counter == [1, 1]
+    np.testing.assert_allclose(to_numpy(y.value), to_numpy(expected.value))
 
 
 # ---------------------------------------------------------------------------
@@ -220,8 +219,8 @@ def test_composed_chain_is_jit_safe():
         X = sc.DenseCoordinateSpace((3,), jctx)
         chain, ops = _endo_chain(jctx, X, range(4))
     assert chain.check_level == "none"
-    x = jctx.asarray(np.asarray([1.0, 2.0, 3.0], dtype=np.float32))
+    x = X.element(jctx.asarray(np.asarray([1.0, 2.0, 3.0], dtype=np.float32)))
 
     jitted = jax.jit(lambda op, v: op.apply(v))
     out = jitted(chain, x)
-    np.testing.assert_allclose(to_numpy(out), to_numpy(chain.apply(x)), rtol=1e-5)
+    np.testing.assert_allclose(to_numpy(out.value), to_numpy(chain.apply(x).value), rtol=1e-5)

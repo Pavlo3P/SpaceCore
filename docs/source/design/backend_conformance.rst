@@ -114,13 +114,14 @@ This dense-only backend uses NumPy.
    ctx = sc.Context("npdense", dtype=np.float64)
    X = sc.DenseCoordinateSpace((3,), ctx)
    A = sc.DenseLinOp(ctx.asarray(np.diag([1.0, 2.0, 4.0])), X, X, ctx)
-   b = ctx.asarray([1.0, 1.0, 1.0])
+   b = X.element(ctx.asarray([1.0, 1.0, 1.0]))
    x = sc.cg(A, b).x
    assert ctx.ops.family == "npdense"
-   np.testing.assert_allclose(x, [1.0, 0.5, 0.25])
+   np.testing.assert_allclose(x.value, [1.0, 0.5, 0.25])
 
    A_np = A.convert(sc.Context(sc.NumpyOps(), dtype=np.float64))   # move to another backend
-   np.testing.assert_allclose(A_np.apply(b), A.apply(b))
+   b_np = A_np.domain.element(A_np.ctx.asarray(b.value))
+   np.testing.assert_allclose(A_np.apply(b_np).value, A.apply(b).value)
 
 Control flow
 ------------

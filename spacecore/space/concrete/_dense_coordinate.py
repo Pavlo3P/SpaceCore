@@ -3,7 +3,7 @@ from __future__ import annotations
 from math import prod
 from typing import TYPE_CHECKING, Any, Callable, Tuple
 
-from ..base import CoordinateSpace, EuclideanInnerProduct, InnerProduct, InnerProductSpace
+from ..base import CoordinateSpace, Element, EuclideanInnerProduct, InnerProduct, InnerProductSpace
 from ..checks import BackendCheck, DTypeCheck, FieldCheck, ShapeCheck, SpaceCheck
 from ..._checks import CheckLevel
 from ...contextual import Context
@@ -29,10 +29,9 @@ class DenseCoordinateSpace(CoordinateSpace, InnerProductSpace):
 
     if TYPE_CHECKING:
         # Typing only: the checked public methods are inherited; these narrow their results.
-        def add(self, x: DenseArray, y: DenseArray) -> DenseArray: ...
-        def scale(self, a: Any, x: DenseArray) -> DenseArray: ...
-        def axpy(self, a: Any, x: DenseArray, y: DenseArray) -> DenseArray: ...
-
+        def add(self, x: Element, y: Element) -> Element: ...
+        def scale(self, a: Any, x: Element) -> Element: ...
+        def axpy(self, a: Any, x: Element, y: Element) -> Element: ...
 
     _fields = ("shape", "ctx", "geometry")
 
@@ -75,9 +74,13 @@ class DenseCoordinateSpace(CoordinateSpace, InnerProductSpace):
         """Return membership checks local to dense coordinate spaces."""
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
 
-    def zeros(self) -> DenseArray:
+    def _zeros_core(self) -> DenseArray:
         """Return the zero vector in this space."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
+
+    def _ones_core(self) -> DenseArray:
+        """Return the member with every entry one."""
+        return self.ops.ones(self.shape, dtype=self.dtype)
 
     def _add_core(self, x: Any, y: Any) -> DenseArray:
         """Return ``x + y`` without membership checks."""

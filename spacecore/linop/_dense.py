@@ -6,7 +6,7 @@ from enum import Enum, auto
 from math import prod
 from typing import Any, cast
 
-from ._base import Codomain, Domain, LinOp, _output_checked_rvapply
+from ._base import Codomain, Domain, LinOp
 from .._checks import CheckLevel
 from ._metric import (
     _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
@@ -59,15 +59,21 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 3.0]]), X, X, ctx)
-    >>> A.apply(ctx.asarray([1.0, 2.0]))
+    >>> x = X.element(ctx.asarray([1.0, 2.0]))
+    >>> A.apply(x).value
     array([2., 6.])
     """
 
     _fields = ("A", "dom", "cod", "ctx")
     _dynamic = ("A",)
 
-    # A view made per call, not stored: a torch.compile loop body that captures two stored
-    # views of one buffer is rejected as input-to-input aliasing.
+    # Views made per call from the stored tensor, never stored themselves: a stored copy goes
+    # stale after an in-place update or a pickle round trip, and keeps an autograd graph that
+    # a first backward frees; torch.compile also rejects two stored views of one buffer.
+    @property
+    def _A2(self) -> Any:
+        return self._A.reshape(self._matrix_shape)
+
     @property
     def _A2H(self) -> Any:
         return self._A2.T.conj() if self._is_complex else self._A2.T
@@ -94,11 +100,11 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         return self.cod._unflatten_core(y1)
 
     def _rapply_core(self, y: Any) -> Any:
-        # Euclidean: A^H. Fused: the precomputed weighted adjoint. Else wrap A^H with the metrics.
+        # Euclidean: A^H. Diagonal weights: W_X^{-1} A^H W_Y y. Else wrap A^H with the metrics.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rapply_core(y)
         if self._mode is _DenseMode.WEIGHTED_FUSED:
-            return self.ops._matvec(self._weighted_A2H, y)
+            return self._adjoint_rows(y * self.cod.geometry.weights) / self.dom.geometry.weights
         return metric_rapply(
             self.domain, self.codomain, self._euclidean_rapply_core, y
         )
@@ -121,7 +127,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rvapply_core(ys)
         if self._mode is _DenseMode.WEIGHTED_FUSED:
-            return ys @ self._weighted_A2H.T
+            return self._adjoint_rows(ys * self.cod.geometry.weights) / self.dom.geometry.weights
         return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
 
     def _euclidean_rapply_core(self, y: Any) -> Any:
@@ -196,19 +202,11 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         self._cod_size = prod(self.cod.shape)
         self._dom_size = prod(self.dom.shape)
         self._matrix_shape = (self._cod_size, self._dom_size)
-        self._A2 = self.A.reshape(self._matrix_shape)
         self._is_complex = self.ops.is_complex_dtype(self.ops.get_dtype(self.A))
         self._dom_is_flat = tuple(self.dom.shape) == (self._dom_size,)
         self._cod_is_flat = tuple(self.cod.shape) == (self._cod_size,)
-        # Pick the apply strategy once; weighted spaces get a pre-scaled adjoint.
+        # Pick the apply strategy once.
         self._mode = self._select_mode()
-        if self._mode is _DenseMode.WEIGHTED_FUSED:
-            # Weights may be stored at any shape that broadcasts to the space's.
-            self._dom_weights = self.ops.broadcast_to(self.dom.geometry.weights, tuple(self.dom.shape))
-            self._cod_weights = self.ops.broadcast_to(self.cod.geometry.weights, tuple(self.cod.shape))
-            self._weighted_A2H = (
-                self._A2H * self._cod_weights.reshape((1, self._cod_size))
-            ) / self._dom_weights.reshape((self._dom_size, 1))
 
     def _select_mode(self) -> _DenseMode:
         """Select the dense computation mode once for this operator."""
@@ -246,7 +244,6 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         """
         return self._A
 
-    rvapply = _output_checked_rvapply
 
     def to_dense(self) -> DenseArray:
         """

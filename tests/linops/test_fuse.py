@@ -34,8 +34,8 @@ class TestFuseComposed:
         fused = lazy.fuse()
 
         assert isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
         # The fused matrix is the matrix product.
         np.testing.assert_allclose(to_numpy(fused.to_matrix()), A_mat @ B_mat, rtol=1e-10, atol=1e-12)
 
@@ -50,8 +50,8 @@ class TestFuseComposed:
         fused = lazy.fuse()
 
         assert isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
     def test_rectangular_composition_preserves_domain_codomain(self, numpy_ctx):
         """B: X->Y, A: Y->Z fuses to a single DenseLinOp X->Z with the right shapes."""
@@ -66,8 +66,8 @@ class TestFuseComposed:
 
         assert isinstance(fused, sc.DenseLinOp)
         assert fused.domain == X and fused.codomain == Z
-        x = numpy_ctx.asarray(rng.standard_normal(5))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(5)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
     def test_leaf_fuse_returns_self(self, numpy_ctx):
         """A dense leaf is already fused; fuse() returns it unchanged."""
@@ -95,8 +95,8 @@ class TestFuseMatrixFreeRail:
 
         # The matrix-free operand must NOT be materialized into a dense operator.
         assert not isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
     def test_dense_pair_around_matrix_free_fuses_only_the_dense_neighbours(self, numpy_ctx):
         """A @ B with both dense fuses even when an unrelated matrix-free op exists."""
@@ -110,8 +110,8 @@ class TestFuseMatrixFreeRail:
         fused = lazy.fuse()
         # Outer composition keeps M lazy, but A @ B inside is collapsed.
         assert not isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseScaled:
@@ -124,10 +124,10 @@ class TestFuseScaled:
         lazy = 3.0 * A
         fused = lazy.fuse()
         assert isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        y = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(fused.rapply(y)), to_numpy(lazy.rapply(y)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        y = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
+        np.testing.assert_allclose(fused.rapply(y).value, lazy.rapply(y).value, rtol=1e-10, atol=1e-12)
 
     def test_complex_scalar_adjoint_uses_conjugate(self, numpy_ctx):
         """A complex scalar folds with a conjugated coefficient in the adjoint."""
@@ -140,10 +140,10 @@ class TestFuseScaled:
         lazy = (2.0 + 1.0j) * A
         fused = lazy.fuse()
         assert isinstance(fused, sc.DenseLinOp)
-        x = ctx.asarray(rng.standard_normal(n) + 1j * rng.standard_normal(n))
-        y = ctx.asarray(rng.standard_normal(n) + 1j * rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(fused.rapply(y)), to_numpy(lazy.rapply(y)), rtol=1e-10, atol=1e-12)
+        x = X.element(ctx.asarray(rng.standard_normal(n) + 1j * rng.standard_normal(n)))
+        y = X.element(ctx.asarray(rng.standard_normal(n) + 1j * rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
+        np.testing.assert_allclose(fused.rapply(y).value, lazy.rapply(y).value, rtol=1e-10, atol=1e-12)
 
     def test_scaled_matrix_free_is_not_densified(self, numpy_ctx):
         rng = np.random.default_rng(35)
@@ -152,8 +152,8 @@ class TestFuseScaled:
         M = sc.MatrixFreeLinOp(lambda x: 2.0 * x, lambda y: 2.0 * y, X, X, numpy_ctx)
         fused = (4.0 * M).fuse()
         assert not isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), 8.0 * to_numpy(x), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, 8.0 * x.value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseSum:
@@ -165,10 +165,10 @@ class TestFuseSum:
         lazy = A + B + C
         fused = lazy.fuse()
         assert isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        y = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(fused.rapply(y)), to_numpy(lazy.rapply(y)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        y = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
+        np.testing.assert_allclose(fused.rapply(y).value, lazy.rapply(y).value, rtol=1e-10, atol=1e-12)
 
     def test_sum_combines_dense_and_keeps_matrix_free_lazy(self, numpy_ctx):
         rng = np.random.default_rng(43)
@@ -181,8 +181,8 @@ class TestFuseSum:
         fused = lazy.fuse()
         # Two dense terms combine; the matrix-free term stays lazy.
         assert not isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseAdjoint:
@@ -194,16 +194,13 @@ class TestFuseAdjoint:
         B = _dense(numpy_ctx, X, X, rng.standard_normal((n, n)))
         lazy = (A @ B).H
         fused = lazy.fuse()
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        y = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(y)), to_numpy(lazy.apply(y)), rtol=1e-10, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(fused.rapply(x)), to_numpy(lazy.rapply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        y = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(y).value, lazy.apply(y).value, rtol=1e-10, atol=1e-12)
+        np.testing.assert_allclose(fused.rapply(x).value, lazy.rapply(x).value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseTreeOperators:
-    def _components(self, space, value):
-        return space._components(value)
-
     def test_block_diagonal_fuses_each_block(self, numpy_ctx):
         """A composed-dense block collapses to one DenseLinOp; the operator stays correct."""
         rng = np.random.default_rng(61)
@@ -219,11 +216,11 @@ class TestFuseTreeOperators:
         # the block-diagonal dispatch spec).
         assert isinstance(fused.parts[0], sc.DenseLinOp)
         assert isinstance(fused.parts[1], sc.DenseLinOp)
-        x = bd.domain._from_components(
+        x = bd.domain.element(
             (numpy_ctx.asarray(rng.standard_normal(n)), numpy_ctx.asarray(rng.standard_normal(n)))
         )
-        f = self._components(fused.codomain, fused.apply(x))
-        g = self._components(bd.codomain, bd.apply(x))
+        f = fused.apply(x).value
+        g = bd.apply(x).value
         for fi, gi in zip(f, g):
             np.testing.assert_allclose(to_numpy(fi), to_numpy(gi), rtol=1e-10, atol=1e-12)
 
@@ -235,9 +232,9 @@ class TestFuseTreeOperators:
         S = sc.BlockMatrixLinOp.stack(tuple(comps))
         fused = S.fuse()
         assert all(isinstance(p, sc.DenseLinOp) for p in fused.parts)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        f = self._components(fused.codomain, fused.apply(x))
-        g = self._components(S.codomain, S.apply(x))
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        f = fused.apply(x).value
+        g = S.apply(x).value
         for fi, gi in zip(f, g):
             np.testing.assert_allclose(to_numpy(fi), to_numpy(gi), rtol=1e-10, atol=1e-12)
 
@@ -249,8 +246,8 @@ class TestFuseTreeOperators:
         T = sc.BlockMatrixLinOp.from_operators(tuple(comps))
         fused = T.fuse()
         assert all(isinstance(p, sc.DenseLinOp) for p in fused.parts)
-        x = T.domain._from_components(tuple(numpy_ctx.asarray(rng.standard_normal(n)) for _ in range(3)))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(T.apply(x)), rtol=1e-10, atol=1e-12)
+        x = T.domain.element(tuple(numpy_ctx.asarray(rng.standard_normal(n)) for _ in range(3)))
+        np.testing.assert_allclose(fused.apply(x).value, T.apply(x).value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseMaterializeOptIn:
@@ -295,8 +292,8 @@ class TestFuseMaterializeOptIn:
         assert not isinstance(lazy.fuse(), sc.DenseLinOp)
         fused = lazy.fuse(materialize=True)
         assert isinstance(fused, sc.DenseLinOp)
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
+        x = X.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
 
 
 class TestFuseMetricAdjoint:
@@ -317,10 +314,10 @@ class TestFuseMetricAdjoint:
         fused = lazy.fuse()
         assert isinstance(fused, sc.DenseLinOp)
 
-        x = numpy_ctx.asarray(rng.standard_normal(n))
-        y = numpy_ctx.asarray(rng.standard_normal(n))
-        np.testing.assert_allclose(to_numpy(fused.apply(x)), to_numpy(lazy.apply(x)), rtol=1e-10, atol=1e-12)
-        np.testing.assert_allclose(to_numpy(fused.rapply(y)), to_numpy(lazy.rapply(y)), rtol=1e-10, atol=1e-12)
+        x = W.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        y = W.element(numpy_ctx.asarray(rng.standard_normal(n)))
+        np.testing.assert_allclose(fused.apply(x).value, lazy.apply(x).value, rtol=1e-10, atol=1e-12)
+        np.testing.assert_allclose(fused.rapply(y).value, lazy.rapply(y).value, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.regression("fusion-projection")
@@ -336,9 +333,9 @@ def test_fusion_preserves_intermediate_hermitian_projection(numpy_complex_ctx):
     expected = (x + x.conj().T) / 2
     fused = (include @ project).fuse()
     for evaluate in (fused.apply, fused.rapply):
-        np.testing.assert_allclose(evaluate(x), expected)
+        np.testing.assert_allclose(evaluate(X.element(x)).value, expected)
     for evaluate in (fused.vapply, fused.rvapply):
-        np.testing.assert_allclose(evaluate(x[None]), expected[None])
+        np.testing.assert_allclose(evaluate(X.stacked(1).element(x[None])).value, expected[None])
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -359,7 +356,7 @@ def test_materialize_imaginary_hermitian_directions(backend):
     proj = sc.MatrixFreeLinOp(H.symmetrize, lambda h: h, X, H)
     np.testing.assert_allclose(to_numpy(conj.to_matrix()) @ to_numpy(h).ravel(),
                                to_numpy(h).conj().ravel())
-    np.testing.assert_allclose(to_numpy(proj.fuse(materialize=True).apply(x)), expected)
+    np.testing.assert_allclose(to_numpy(proj.fuse(materialize=True).apply(X.element(x)).value), expected)
 
 
 @pytest.mark.regression("conjugation-materialization")

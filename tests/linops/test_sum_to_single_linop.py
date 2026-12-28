@@ -6,8 +6,7 @@ Checklist item 18:
 * ``apply(x)`` sums component actions: ``Σ_i parts[i].apply(x[i])``.
 * ``rapply(y)`` splits adjoint across the tree leaves.
 * Batched ``vapply`` / ``rvapply`` preserve the same shape semantics.
-* The legacy 4-arg ``(dom, cod, parts, ctx)`` constructor accepts a structured
-  (NamedTuple-templated) domain and round-trips it through the adjoint.
+* The adjoint preserves the named tuple layout of the domain.
 * Weighted/Euclidean adjoint dot-test ``<Ax, y>_cod == <x, A^H y>_dom``.
 * ``vapply`` accumulates via the shared-codomain ``add_batch`` helper.
 * Wrong-tuple-layout batched inputs are rejected.
@@ -57,7 +56,7 @@ def _sum_parts(ctx):
 # ===========================================================================
 class TestConstruction:
     def test_from_empty_operators_raises(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError):
             sc.BlockMatrixLinOp.from_operators(())
 
     def test_from_operators_builds_tree_domain(self, numpy_ctx):
@@ -75,11 +74,11 @@ class TestApply:
     def test_apply_sums_components(self, numpy_ctx):
         A1, A2 = _sum_parts(numpy_ctx)
         op = sc.BlockMatrixLinOp.from_operators((A1, A2))
-        y = op.apply(
-            (numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([1.0, 2.0, 3.0]))
-        )
+        data = (numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        y = op.apply(op.domain.element(data))
+        assert y.space == op.codomain
         # A1 [10, 20] + A2 [1, 2, 3] = [50, 110] + [38, 56] = [88, 166]
-        np.testing.assert_allclose(to_numpy(y), [88.0, 166.0])
+        np.testing.assert_allclose(to_numpy(y.value), [88.0, 166.0])
 
 
 # ===========================================================================
@@ -89,10 +88,10 @@ class TestRapply:
     def test_rapply_splits_to_tree_components(self, numpy_ctx):
         A1, A2 = _sum_parts(numpy_ctx)
         op = sc.BlockMatrixLinOp.from_operators((A1, A2))
-        x = op.rapply(numpy_ctx.asarray([2.0, -1.0]))
+        x = op.rapply(op.codomain.element(numpy_ctx.asarray([2.0, -1.0])))
         # A1^T [2, -1] = [2-3, 4-4] = [-1, 0]; A2^T [2, -1] = [10-8, 12-9, 14-10] = [2, 3, 4]
-        np.testing.assert_allclose(to_numpy(x[0]), [-1.0, 0.0])
-        np.testing.assert_allclose(to_numpy(x[1]), [2.0, 3.0, 4.0])
+        np.testing.assert_allclose(to_numpy(x.value[0]), [-1.0, 0.0])
+        np.testing.assert_allclose(to_numpy(x.value[1]), [2.0, 3.0, 4.0])
 
 
 # ===========================================================================
@@ -106,10 +105,11 @@ class TestBatched:
             numpy_ctx.asarray([[10.0, 20.0], [1.0, -1.0]]),
             numpy_ctx.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
         )
-        ys = op.vapply(xs)
+        ys = op.vapply(op.domain.stacked(2).element(xs))
+        assert ys.space == op.codomain.stacked(2)
         for i in range(2):
-            ref = op.apply((xs[0][i], xs[1][i]))
-            np.testing.assert_allclose(to_numpy(ys)[i], to_numpy(ref))
+            ref = op.apply(op.domain.element((xs[0][i], xs[1][i])))
+            np.testing.assert_allclose(to_numpy(ys.value)[i], to_numpy(ref.value))
 
     def test_vapply_uses_shared_codomain_add_batch(self, numpy_ctx):
         # Folded from tests/linops/test_tree_linop_batching.py
@@ -135,7 +135,7 @@ class TestBatched:
         op = sc.BlockMatrixLinOp.from_operators((B1, B2))
         xs = (numpy_ctx.asarray([[1.0], [2.0]]), numpy_ctx.asarray([[3.0], [4.0]]))
 
-        op.vapply(xs)
+        op.vapply(op.domain.stacked(2).element(xs))
         assert counter["calls"] == 1
 
     def test_wrong_tuple_layout_is_rejected(self, numpy_ctx):
@@ -144,15 +144,12 @@ class TestBatched:
         # the sum-to-single domain product structure.
         A1, A2 = _sum_parts(numpy_ctx)
         op = sc.BlockMatrixLinOp.from_operators((A1, A2))
-        with pytest.raises(ValueError, match="structure"):
-            op.vapply((numpy_ctx.asarray([[10.0, 20.0], [1.0, -1.0]]),))
-        with pytest.raises(ValueError, match="trailing shape"):
-            op.vapply(
-                (
-                    numpy_ctx.asarray([[10.0, 20.0], [1.0, -1.0]]),
-                    numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]),
-                )
-            )
+        batch = op.domain.stacked(2)
+        left = numpy_ctx.asarray([[10.0, 20.0], [1.0, -1.0]])
+        with pytest.raises(sc.SpaceValidationError):
+            batch.element((left,))
+        with pytest.raises(sc.SpaceValidationError, match="shape"):
+            batch.element((left, numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]])))
 
 
 # ===========================================================================
@@ -163,8 +160,8 @@ class TestAdjointIdentity:
         # Folded from tests/linops/test_tree_structure.py adjoint flow.
         A1, A2 = _sum_parts(numpy_ctx)
         op = sc.BlockMatrixLinOp.from_operators((A1, A2))
-        x = (numpy_ctx.asarray([0.25, -1.5]), numpy_ctx.asarray([2.0, -0.5, 1.25]))
-        y = numpy_ctx.asarray([1.0, -2.0])
+        x = op.domain.element((numpy_ctx.asarray([0.25, -1.5]), numpy_ctx.asarray([2.0, -0.5, 1.25])))
+        y = op.codomain.element(numpy_ctx.asarray([1.0, -2.0]))
         lhs = op.codomain.inner(op.apply(x), y)
         rhs = op.domain.inner(x, op.rapply(y))
         np.testing.assert_allclose(to_numpy(lhs), to_numpy(rhs), rtol=1e-6, atol=1e-6)
@@ -178,8 +175,8 @@ class TestAdjointIdentity:
         A1 = _dense(numpy_ctx, [[1.0, 2.0], [3.0, -1.0]], dom1, cod)
         A2 = _dense(numpy_ctx, [[0.5], [4.0]], dom2, cod)
         op = sc.BlockMatrixLinOp.from_operators((A1, A2))
-        x = (numpy_ctx.asarray([1.0, -2.0]), numpy_ctx.asarray([3.0]))
-        y = numpy_ctx.asarray([0.5, 3.0])
+        x = op.domain.element((numpy_ctx.asarray([1.0, -2.0]), numpy_ctx.asarray([3.0])))
+        y = op.codomain.element(numpy_ctx.asarray([0.5, 3.0]))
         lhs = op.codomain.inner(op.apply(x), y)
         rhs = op.domain.inner(x, op.rapply(y))
         np.testing.assert_allclose(to_numpy(lhs), to_numpy(rhs), rtol=1e-6, atol=1e-6)
@@ -197,9 +194,10 @@ class TestAdjointIdentity:
             numpy_ctx.asarray([[1.0, -2.0], [0.5, 4.0]]),
             numpy_ctx.asarray([[3.0], [-1.0]]),
         )
-        rows = tuple(op.apply((xs[0][i], xs[1][i])) for i in range(2))
-        expected = np.stack([to_numpy(r) for r in rows], axis=0)
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), expected)
+        rows = [op.apply(op.domain.element(row)).value for row in zip(*xs)]
+        result = op.vapply(op.domain.stacked(2).element(xs))
+        assert result.space == op.codomain.stacked(2)
+        np.testing.assert_allclose(to_numpy(result.value), np.stack(rows))
 
 
 # ===========================================================================
@@ -213,15 +211,15 @@ class TestStructuredTree:
         op = sc.BlockMatrixLinOp((_State(A1, A2),))
 
         x = _State(numpy_ctx.asarray([10.0, 20.0]), numpy_ctx.asarray([1.0, 2.0, 3.0]))
-        y = op.apply(x)
-        np.testing.assert_allclose(to_numpy(y), [88.0, 166.0])
+        y = op.apply(op.domain.element(x))
+        np.testing.assert_allclose(to_numpy(y.value), [88.0, 166.0])
 
-        xr = op.rapply(numpy_ctx.asarray([2.0, -1.0]))
+        xr = op.rapply(op.codomain.element(numpy_ctx.asarray([2.0, -1.0]))).value
         assert isinstance(xr, _State)
         np.testing.assert_allclose(to_numpy(xr.a), [-1.0, 0.0])
         np.testing.assert_allclose(to_numpy(xr.b), [2.0, 3.0, 4.0])
 
-        adj = op.H.apply(y)
+        adj = op.H.apply(y).value
         assert isinstance(adj, _State)
         np.testing.assert_allclose(to_numpy(adj.a), [586.0, 840.0])
         np.testing.assert_allclose(to_numpy(adj.b), [1768.0, 2022.0, 2276.0])
@@ -237,10 +235,11 @@ class TestStructuredTree:
             numpy_ctx.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
         )
         np.testing.assert_allclose(
-            to_numpy(op.vapply(xb)), [[88.0, 166.0], [97.0, 148.0]]
+            to_numpy(op.vapply(op.domain.stacked(2).element(xb)).value), [[88.0, 166.0], [97.0, 148.0]]
         )
 
-        xr = op.rvapply(numpy_ctx.asarray([[2.0, -1.0], [1.0, 2.0]]))
+        yb = op.codomain.stacked(2).element(numpy_ctx.asarray([[2.0, -1.0], [1.0, 2.0]]))
+        xr = op.rvapply(yb).value
         assert isinstance(xr, _State)
         np.testing.assert_allclose(to_numpy(xr.a), [[-1.0, 0.0], [7.0, 10.0]])
         np.testing.assert_allclose(to_numpy(xr.b), [[2.0, 3.0, 4.0], [21.0, 24.0, 27.0]])
@@ -273,10 +272,12 @@ class TestJit:
         assert op.check_level == "none"
         x = ctx.asarray([7.0, 8.0])
 
-        sum_apply = jax.jit(lambda Aop, a, b: Aop.apply((a, b)))
+        sum_apply = jax.jit(lambda Aop, z: Aop.apply(z))
         sum_rapply = jax.jit(lambda Aop, z: Aop.rapply(z))
 
-        np.testing.assert_allclose(to_numpy(sum_apply(op, x, x)), [46.0, 106.0])
-        yr = sum_rapply(op, ctx.asarray([1.0, -1.0]))
-        np.testing.assert_allclose(to_numpy(yr[0]), [-2.0, -2.0])
-        np.testing.assert_allclose(to_numpy(yr[1]), [-2.0, -2.0])
+        y = sum_apply(op, op.domain.element((x, x)))
+        np.testing.assert_allclose(to_numpy(y.value), [46.0, 106.0])
+        yr = sum_rapply(op, op.codomain.element(ctx.asarray([1.0, -1.0])))
+        assert y.space == op.codomain and yr.space == op.domain
+        np.testing.assert_allclose(to_numpy(yr.value[0]), [-2.0, -2.0])
+        np.testing.assert_allclose(to_numpy(yr.value[1]), [-2.0, -2.0])

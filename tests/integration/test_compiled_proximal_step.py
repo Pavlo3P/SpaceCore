@@ -42,10 +42,12 @@ def test_compiled_step_matches_weighted_coordinate_formula(backend, trace_cap):
 
     x = np.array([.2, -1., .03], dtype=np.float32)
     expected_gradient = (M.T @ (wy * (M @ x))) / wx
+    start = X.element(ctx.asarray(x))
     for step in (.05, .3):
-        value, gradient, iterate = update(ctx.asarray(x), ctx.asarray(step))
+        value, gradient, iterate = update(start, ctx.asarray(step))
+        assert gradient.space == iterate.space == X
         np.testing.assert_allclose(np.asarray(value), .5 * np.sum(wy * (M @ x) ** 2), rtol=2e-6)
         v = x - step * expected_gradient
         expected = np.sign(v) * np.maximum(np.abs(v) - step * .7 / wx, 0.)
-        np.testing.assert_allclose(np.asarray(gradient), expected_gradient, rtol=2e-6)
-        np.testing.assert_allclose(np.asarray(iterate), expected, atol=2e-6)
+        np.testing.assert_allclose(np.asarray(gradient.value), expected_gradient, rtol=2e-6)
+        np.testing.assert_allclose(np.asarray(iterate.value), expected, atol=2e-6)

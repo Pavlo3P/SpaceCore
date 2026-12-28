@@ -28,6 +28,9 @@ Python 3.11+.
 
 ## Example
 
+Use `X.element(data)` to give a vector its space. The element carries the
+space's geometry through the iteration. Read `.value` to get the backend array.
+
 ```python
 import numpy as np
 import spacecore as sc
@@ -35,21 +38,19 @@ import spacecore as sc
 ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
 X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 5.0])))
 A = sc.DenseLinOp(ctx.asarray([[1.0, 2.0], [0.0, 1.0]]), X, X, ctx)
-b = ctx.asarray([1.0, 2.0])
+b = X.element(ctx.asarray([1.0, 2.0]))
 
-print(X.inner(b, b))   # 22.0: the weighted inner product 2*1 + 5*4
-print(A.rapply(b))     # [1.  2.8]: the adjoint in this geometry, not A.T @ b = [1. 4.]
+print(X.inner(b, b))      # 22.0 from the weights 2 and 5
+print(A.rapply(b).value)  # [1.  2.8] from the weighted adjoint
 
 # Weighted lasso, minimize 1/2 ||A x - b||^2 + 0.1 ||x||_1, by proximal gradient.
 f = sc.SquaredL2NormFunctional(X) @ A - sc.InnerProductFunctional(A.rapply(b), X, ctx)
 g = 0.1 * sc.L1NormFunctional(X)
 x, t = X.zeros(), 0.05
 for _ in range(500):
-    x = g.prox(X.axpy(-t, f.grad(x), x), t)
-print(x)               # about [-2.83  1.94]
+    x = g.prox(x - t * f.grad(x), t)
+print(x.value)            # about [-2.83  1.94]
 ```
-
-The loop is the algorithm; the space supplies the geometry it runs in.
 
 ## What is in it
 
@@ -67,9 +68,9 @@ The loop is the algorithm; the space supplies the geometry it runs in.
 ## Extending
 
 A new space, operator or functional implements check-free cores (`_add_core`,
-`_inner_core`, `_apply_core`, `_grad_core`, ...). The public methods (`add`,
-`inner`, `apply`, `grad`, ...) are inherited wrappers that run the checks and call
-the cores, and composites call cores, so each object checks once. See
+`_inner_core`, `_apply_core`, `_grad_core`, ...). The inherited public methods
+check each input element's space and pass its payload to the core. Composites
+call the cores directly. See
 [Extending](https://pavlo3p.github.io/SpaceCore/design/extending.html).
 
 ## Checks

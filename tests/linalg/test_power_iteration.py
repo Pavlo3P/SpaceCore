@@ -50,10 +50,11 @@ class TestDominantEigenpair:
         space = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
 
-        result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-5, maxiter=60)
+        result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-5, maxiter=60)
 
+        assert result.x.space == A.domain
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 5.0, rtol=1e-5, atol=1e-5)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.regression("power-zero-budget")
@@ -61,7 +62,7 @@ class TestDominantEigenpair:
         ctx = make_ctx()
         X = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DiagonalLinOp(ctx.asarray([1., 3.]), X, ctx)
-        result = sc.power_iteration(A, x0=ctx.asarray([1., 1.]), maxiter=0)
+        result = sc.power_iteration(A, x0=X.element(ctx.asarray([1., 1.])), maxiter=0)
         assert result.num_iters == 0
         np.testing.assert_allclose(result.eigenvalue, 2.)
         np.testing.assert_allclose(result.residual_norm, 1.)
@@ -71,17 +72,17 @@ class TestDominantEigenpair:
         ctx = make_ctx()
         X = sc.DenseCoordinateSpace((2,), ctx)
         with pytest.raises(ValueError, match="nonzero"):
-            sc.power_iteration(sc.IdentityLinOp(X), x0=X.zeros())
+            sc.power_iteration(sc.IdentityLinOp(X), x0=X.element(ctx.asarray([0., 0.])))
 
     def test_converges_for_negative_dominant_eigenvalue(self):
         ctx = make_ctx()
         space = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DiagonalLinOp(ctx.asarray([-7.0, 2.0]), space, ctx)
 
-        result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-8, maxiter=60)
+        result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-8, maxiter=60)
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), -7.0, rtol=1e-8, atol=1e-8)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x)), [1.0, 0.0], atol=1e-8)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [1.0, 0.0], atol=1e-8)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.regression("power-kernel-vector")
@@ -90,9 +91,9 @@ class TestDominantEigenpair:
         space = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.DiagonalLinOp(ctx.asarray([0.0, 0.0]), space, ctx)
 
-        result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-8, maxiter=10)
+        result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-8, maxiter=10)
 
-        np.testing.assert_allclose(space.norm(result.x), 1.)
+        np.testing.assert_allclose(np.linalg.norm(result.x.value), 1.)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 0.0, atol=1e-12)
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-12)
         assert bool(to_numpy(result.converged))
@@ -107,17 +108,17 @@ class TestDominantEigenpair:
             operator = sc.MatrixFreeLinOp(lambda x: backend @ x, lambda y: backend.T @ y, space, space, ctx)
         else:
             operator = sc.DenseLinOp(ctx.asarray(matrix), space, space, ctx)
-        x0 = ctx.asarray([1.0, -0.25, 0.5])
+        x0 = space.element(ctx.asarray([1.0, -0.25, 0.5]))
 
         first = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=100)
         second = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=100)
         expected = np.linalg.eigvalsh(matrix)[-1]
-        residual = operator.apply(first.x) - first.eigenvalue * first.x
+        residual = matrix @ first.x.value - first.eigenvalue * first.x.value
 
         np.testing.assert_allclose(to_numpy(first.eigenvalue), expected, rtol=1e-9, atol=1e-9)
-        np.testing.assert_allclose(to_numpy(space.norm(residual)), 0.0, atol=1e-9)
+        np.testing.assert_allclose(np.linalg.norm(residual), 0.0, atol=1e-9)
         np.testing.assert_allclose(to_numpy(first.eigenvalue), to_numpy(second.eigenvalue))
-        np.testing.assert_allclose(to_numpy(first.x), to_numpy(second.x))
+        np.testing.assert_allclose(to_numpy(first.x.value), to_numpy(second.x.value))
         assert int(to_numpy(first.num_iters)) == int(to_numpy(second.num_iters))
         assert bool(to_numpy(first.converged))
 
@@ -137,7 +138,7 @@ class TestApplicationAccounting:
             return matrix @ x
 
         A = sc.MatrixFreeLinOp(apply, apply, space, space, ctx)
-        result = sc.power_iteration(A, x0=ctx.asarray([1.0, 1.0]), tol=1e-4, maxiter=60)
+        result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-4, maxiter=60)
 
         assert calls["apply"] == int(result.num_iters) + 1
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 5.0, rtol=1e-4, atol=1e-4)
@@ -149,7 +150,7 @@ class TestApplicationAccounting:
         A = sc.DiagonalLinOp(ctx.asarray([1.0, 5.0]), space, ctx)
 
         result = sc.power_iteration(
-            A, x0=ctx.asarray([0.0, 1.0]), tol=1e-12, maxiter=65
+            A, x0=space.element(ctx.asarray([0.0, 1.0])), tol=1e-12, maxiter=65
         )
 
         assert int(to_numpy(result.num_iters)) == 1
@@ -165,17 +166,18 @@ class TestWeightedGeometry:
         space = _weighted_space(ctx)
         matrix = _metric_spd_matrix(ctx)
         A = sc.DenseLinOp(matrix, space, space, ctx)
-        x0 = ctx.asarray([1.0, 0.25, -0.5])
+        x0 = space.element(ctx.asarray([1.0, 0.25, -0.5]))
 
         result = sc.power_iteration(A, x0=x0, tol=1e-10, maxiter=80)
-        Ax = A.apply(result.x)
-        rayleigh = space.inner(result.x, Ax) / space.inner(result.x, result.x)
-        residual = space.add(Ax, space.scale(-result.eigenvalue, result.x))
+        x = result.x.value
+        Ax = matrix @ x
+        rayleigh = space._inner_core(x, Ax) / space._inner_core(x, x)
+        residual = Ax - result.eigenvalue * x
         expected = max(np.linalg.eigvals(to_numpy(matrix)).real)
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), to_numpy(rayleigh), rtol=1e-10, atol=1e-10)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-8, atol=1e-8)
-        np.testing.assert_allclose(to_numpy(result.residual_norm), to_numpy(space.norm(residual)), atol=1e-12)
+        np.testing.assert_allclose(to_numpy(result.residual_norm), space._norm_core(residual), atol=1e-12)
         assert bool(result.converged)
 
 
@@ -188,14 +190,14 @@ class TestQuadraticForm:
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
         q = sc.LinOpQuadraticForm(op, ctx=ctx)
-        x0 = ctx.asarray([1.0, 1.0])
+        x0 = space.element(ctx.asarray([1.0, 1.0]))
 
         op_result = sc.power_iteration(op, x0=x0, tol=1e-5, maxiter=60)
         q_result = sc.power_iteration(q, x0=x0, tol=1e-5, maxiter=60)
 
         np.testing.assert_allclose(to_numpy(q_result.eigenvalue), to_numpy(op_result.eigenvalue))
         np.testing.assert_allclose(
-            np.abs(to_numpy(q_result.x)), np.abs(to_numpy(op_result.x)), rtol=1e-6, atol=1e-6
+            np.abs(to_numpy(q_result.x.value)), np.abs(to_numpy(op_result.x.value)), rtol=1e-6, atol=1e-6
         )
 
     def test_uses_fast_scalar_diagnostics_when_available(self):
@@ -208,13 +210,13 @@ class TestQuadraticForm:
                 self.diagonal = ctx.asarray([2.0, 5.0])
                 self.calls = {"hess_apply": 0, "hess_quad": 0, "hess_residual_norm": 0}
 
-            def value(self, x):
-                return 0.5 * self.domain.inner(x, self.hess_apply(x))
+            def _value_core(self, x):
+                return 0.5 * self.domain._inner_core(x, self._hess_apply_core(x))
 
-            def grad(self, x):
-                return self.hess_apply(x)
+            def _grad_core(self, x):
+                return self._hess_apply_core(x)
 
-            def hess_apply(self, x):
+            def _hess_apply_core(self, x):
                 self.calls["hess_apply"] += 1
                 return self.diagonal * x
 
@@ -223,11 +225,11 @@ class TestQuadraticForm:
                 if Hx is None:
                     Hx = self.diagonal * x
                 np.testing.assert_allclose(to_numpy(Hx), to_numpy(self.diagonal * x))
-                return self.domain.inner(x, Hx)
+                return self.domain._inner_core(x, Hx)
 
             def hess_residual_norm(self, x, Hx, eigenvalue):
                 self.calls["hess_residual_norm"] += 1
-                return self.domain.norm(Hx - eigenvalue * x)
+                return self.domain._norm_core(Hx - eigenvalue * x)
 
             def tree_flatten(self):
                 return (), ()
@@ -237,7 +239,7 @@ class TestQuadraticForm:
                 return cls()
 
         q = CountingQuadraticForm()
-        result = sc.power_iteration(q, x0=ctx.asarray([1.0, 1.0]), tol=1e-4, maxiter=60)
+        result = sc.power_iteration(q, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-4, maxiter=60)
 
         assert q.calls["hess_apply"] == int(result.num_iters) + 1
         assert q.calls["hess_quad"] == int(result.num_iters)
@@ -270,13 +272,13 @@ class TestQuadraticForm:
                 self.diagonal = ctx.asarray([2.0, 5.0])
                 self.hess_apply_calls = 0
 
-            def value(self, x):
-                return 0.5 * self.domain.inner(x, self.hess_apply(x))
+            def _value_core(self, x):
+                return 0.5 * self.domain._inner_core(x, self._hess_apply_core(x))
 
-            def grad(self, x):
-                return self.hess_apply(x)
+            def _grad_core(self, x):
+                return self._hess_apply_core(x)
 
-            def hess_apply(self, x):
+            def _hess_apply_core(self, x):
                 self.hess_apply_calls += 1
                 return self.diagonal * x
 
@@ -288,7 +290,7 @@ class TestQuadraticForm:
                 return cls()
 
         q = FallbackQuadraticForm()
-        result = sc.power_iteration(q, x0=ctx.asarray([1.0, 1.0]), tol=1e-4, maxiter=60)
+        result = sc.power_iteration(q, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-4, maxiter=60)
 
         assert q.hess_apply_calls == int(result.num_iters) + 1
         assert q.domain.inner_calls >= int(result.num_iters)
@@ -304,7 +306,7 @@ class TestDispatch:
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
         q = sc.LinOpQuadraticForm(op, ctx=ctx)
-        x0 = ctx.asarray([1.0, 0.0])
+        x0 = space.element(ctx.asarray([1.0, 0.0]))
         captured = {}
 
         def fake_core(action, x, tol, maxiter):
@@ -315,7 +317,8 @@ class TestDispatch:
         monkeypatch.setattr(power_mod, "_power_iteration_core", fake_core)
         result = power_mod.power_iteration(q, x0=x0, maxiter=1)
 
-        assert result.x is x0
+        assert captured["x"] is x0.value
+        assert result.x.space == q.domain and result.x.value is x0.value
         action = captured["action"]
         assert isinstance(action, power_mod._SelfAdjointAction)
         assert action.domain == q.domain
@@ -323,7 +326,7 @@ class TestDispatch:
         assert action.ops is ctx.ops
         assert action.dtype == ctx.dtype
         probe = ctx.asarray([1.0, 2.0])
-        np.testing.assert_allclose(action.apply(probe), q.hess_apply(probe))
+        np.testing.assert_allclose(action.apply(probe), op.A @ probe)
 
     def test_core_has_no_dispatch_logic(self):
         source = inspect.getsource(power_mod._power_iteration_core)
@@ -338,6 +341,14 @@ class TestDispatch:
 # Rejections
 # ===========================================================================
 class TestRejections:
+    def test_requires_an_element_of_the_domain(self):
+        ctx = make_ctx(check_level="standard")
+        space = sc.DenseCoordinateSpace((3,), ctx)
+        data = ctx.asarray([1., 2., 3.])
+        for invalid in (data, _weighted_space(ctx).element(data)):
+            with pytest.raises(sc.SpaceValidationError):
+                sc.power_iteration(sc.IdentityLinOp(space), x0=invalid)
+
     def test_rejects_known_non_hermitian_operator(self):
         ctx = make_ctx(check_level="standard")
         space = sc.DenseCoordinateSpace((2,), ctx)
@@ -370,7 +381,7 @@ class TestJit:
         ctx = make_ctx("jax", jax_real_dtype())
         X = sc.DenseCoordinateSpace((2,), ctx)
         A = sc.IdentityLinOp(X)
-        result = jax.jit(lambda x: sc.power_iteration(A, x0=x))(X.zeros())
+        result = jax.jit(lambda x: sc.power_iteration(A, x0=x))(X.element(ctx.asarray([0., 0.])))
         assert not bool(result.converged)
         assert np.isnan(result.eigenvalue)
 
@@ -381,8 +392,11 @@ class TestJit:
         space = sc.DenseCoordinateSpace((2,), ctx)
         op = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 5.0]]), space, space, ctx)
 
-        run = jax.jit(lambda A, x: sc.power_iteration(A, x0=x, maxiter=60).eigenvalue)
-        np.testing.assert_allclose(to_numpy(run(op, ctx.asarray([1.0, 1.0]))), 5.0, rtol=1e-5, atol=1e-5)
+        run = jax.jit(lambda A, x: sc.power_iteration(A, x0=x, maxiter=60))
+        x0 = space.element(ctx.asarray([1.0, 1.0]))
+        result = run(op, x0)
+        assert result.x.space == space
+        np.testing.assert_allclose(to_numpy(result.eigenvalue), 5.0, rtol=1e-5, atol=1e-5)
 
     def test_jit_compiles_with_quadratic_form_argument(self):
         import jax
@@ -393,7 +407,8 @@ class TestJit:
         q = sc.LinOpQuadraticForm(op, ctx=ctx)
 
         run = jax.jit(lambda quad, x: sc.power_iteration(quad, x0=x, maxiter=60).eigenvalue)
-        np.testing.assert_allclose(to_numpy(run(q, ctx.asarray([1.0, 1.0]))), 5.0, rtol=1e-5, atol=1e-5)
+        x0 = space.element(ctx.asarray([1.0, 1.0]))
+        np.testing.assert_allclose(to_numpy(run(q, x0)), 5.0, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.regression("power-default-start-in-kernel")

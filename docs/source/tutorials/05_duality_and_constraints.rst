@@ -18,8 +18,10 @@ The transport problem is
    \quad\text{subject to}\quad A(P)=(P\mathbf1,P^\top\mathbf1)=r.
 
 The adjoint adds a source price and a destination price for each route.
-A tree element keeps those two sets of prices in named blocks. A dot-product
-check exercises both directions.
+A tree element keeps those two sets of prices in named blocks. The two
+``MatrixFreeLinOp`` callbacks work directly with the plan array and the
+dictionary of price arrays. The operator binds their results to ``Y`` and
+``X`` respectively. A dot-product check exercises both directions.
 
 .. code:: python
 
@@ -34,19 +36,20 @@ check exercises both directions.
     C = (source[:, None] - target[None, :])**2
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace(C.shape, ctx)
+    c = X.element(C)
     U, V = sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx)
-    Y = sc.TreeSpace.from_template({"source": 0, "target": 0}, (U, V))
+    Y = sc.TreeSpace({"source": U, "target": V})
     r = Y.element({"source": a, "target": b})
 
     def marginals(p):
-        return Y.element({"source": p.sum(axis=1), "target": p.sum(axis=0)})
+        return {"source": p.sum(axis=1), "target": p.sum(axis=0)}
 
     def prices(y):
         return y["source"][:, None] + y["target"][None, :]
 
     A = sc.MatrixFreeLinOp(marginals, prices, X, Y)
     cone = sc.NonnegativeOrthant(X)
-    np.testing.assert_allclose(Y.inner(A(C), r), X.inner(C, A.H(r)))
+    np.testing.assert_allclose(Y.inner(A(c), r), X.inner(c, A.H(r)))
 
 Write a primal–dual loop
 ------------------------
@@ -70,28 +73,28 @@ and the objective difference.
 
 .. code:: python
 
-    cost = sc.InnerProductFunctional(C, X)
+    cost = sc.InnerProductFunctional(c, X)
     mass = sc.InnerProductFunctional(r, Y)
     tau = sigma = float(.95 / np.sqrt(n + m))
-    def pdhg_step(A, cone, C, r, p, y):
-        next_p = cone.project(p - tau * (C - A.H(y)))
+    def pdhg_step(A, cone, c, r, p, y):
+        next_p = cone.project(p - tau * (c - A.H(y)))
         return next_p, y + sigma * (r - A(2*next_p - p))
 
-    p, y = X.zeros(), Y.element(Y.zeros())
+    p, y = X.zeros(), Y.zeros()
     errors = []
     for _ in range(6000):
-        p, y = pdhg_step(A, cone, C, r, p, y)
-        violation = max(Y.norm(A(p) - r), np.maximum(A.H(y) - C, 0).max(),
+        p, y = pdhg_step(A, cone, c, r, p, y)
+        violation = max(Y.norm(A(p) - r), np.maximum((A.H(y) - c).value, 0).max(),
                         abs(cost(p) - mass(y)))
         errors.append(violation)
         if violation < 1e-9:
             break
 
     basis = np.eye(n*m).reshape(n*m, n, m)
-    matrix = np.column_stack([Y.flatten(marginals(e)) for e in basis])
+    matrix = np.column_stack([Y.flatten(A(X.element(e))) for e in basis])
     assert tau*sigma*np.linalg.norm(matrix, 2)**2 < 1
     reference = linprog(C.ravel(), A_eq=matrix, b_eq=Y.flatten(r), bounds=(0, None))
-    assert isinstance(y, sc.TreeElement) and y.space == Y
+    assert isinstance(y, sc.Element) and y.space == Y
     assert reference.success and errors[-1] < 1e-9
     np.testing.assert_allclose(cost(p), reference.fun, atol=3e-9)
 
@@ -108,7 +111,8 @@ to the objective, taking the contribution at zero to be zero. Maximizing
 
 gives prices :math:`z\in\mathbb R^n\times\mathbb R^m` for the regularized problem.
 The dual gradient is the mismatch between the prescribed marginals and
-those of the Gibbs plan. Write the two scalar-functional terms directly.
+those of the Gibbs plan. The gradient core takes the price array and
+returns the plan array. The public ``E.grad`` binds its output to ``X``.
 
 .. code:: python
 
@@ -143,8 +147,9 @@ positive kernel is small enough to represent directly in this example.
         v = b / (kernel.T @ u)
     z = Y.element({"source": epsilon*np.log(u), "target": epsilon*np.log(v)})
     regularized = E.grad(A.H(z))
-    np.testing.assert_allclose(Y.flatten(marginals(regularized)), Y.flatten(r), atol=1e-10)
-    primal = cost(regularized) + epsilon * np.sum(regularized*(np.log(regularized) - 1))
+    np.testing.assert_allclose(Y.flatten(A(regularized)), Y.flatten(r), atol=1e-10)
+    plan = regularized.value
+    primal = cost(regularized) + epsilon * np.sum(plan * (np.log(plan) - 1))
     np.testing.assert_allclose(primal, dual(z), atol=2e-10)
 
 .. code:: python
@@ -154,8 +159,8 @@ positive kernel is small enough to represent directly in this example.
     fig, axes = plt.subplots(1, 3, layout="constrained")
     axes[0].semilogy(np.arange(1, len(errors)+1), errors, color="C0")
     axes[0].set(xlabel=r"PDHG iteration $k$", ylabel="Largest KKT violation")
-    vmax = max(p.max(), regularized.max())
-    for ax, plan, title in zip(axes[1:], (p, regularized), ("Linear program", "With entropy")):
+    vmax = max(p.value.max(), regularized.value.max())
+    for ax, plan, title in zip(axes[1:], (p.value, regularized.value), ("Linear program", "With entropy")):
         ax.grid(False)  # Route masses occupy whole cells.
         im = ax.imshow(plan, vmin=0, vmax=vmax, cmap="viridis", aspect="auto")
         ax.set(title=title, xlabel=r"Destination $j$", ylabel=r"Source $i$",
@@ -178,8 +183,8 @@ Compare backends
 Compare the linear-program PDHG solve using the number of updates needed for
 the certificate above. Construct the marginal map with the target backend's
 price space so that its named elements belong to that space.
-Checks are off in the timed runs: each backend builds its objects inside
-``sc.use_check_level("none")``, so the times measure only the arithmetic.
+Building the spaces inside ``sc.use_check_level("none")`` skips validation
+in the timed runs. The solver still passes elements between operations.
 
 .. code:: python
 
@@ -202,21 +207,21 @@ Checks are off in the timed runs: each backend builds its objects inside
 
     def make(ctx):
         plans = sc.DenseCoordinateSpace(C.shape, ctx)
-        parts = (sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx))
-        duals = sc.TreeSpace.from_template({"source": 0, "target": 0}, parts)
+        duals = sc.TreeSpace({
+            "source": sc.DenseCoordinateSpace(a.shape, ctx),
+            "target": sc.DenseCoordinateSpace(b.shape, ctx),
+        })
         rhs = duals.element({"source": ctx.asarray(a), "target": ctx.asarray(b)})
 
-        def sums(plan):
-            return duals.element({"source": plan.sum(axis=1), "target": plan.sum(axis=0)})
-
-        operator = sc.MatrixFreeLinOp(sums, prices, plans, duals)
+        operator = sc.MatrixFreeLinOp(marginals, prices, plans, duals)
         nonnegative = sc.NonnegativeOrthant(plans)
 
         def solve(data):
+            c = plans.element(data)
             def step(_, state):
-                return pdhg_step(operator, nonnegative, data, rhs, *state)
-            start = (plans.zeros(), duals.element(duals.zeros()))
-            return ctx.ops.fori_loop(0, steps, step, start)[0]
+                return pdhg_step(operator, nonnegative, c, rhs, *state)
+            start = (plans.zeros(), duals.zeros())
+            return ctx.ops.fori_loop(0, steps, step, start)[0].value
         return solve
 
     answers, timing = {}, {}

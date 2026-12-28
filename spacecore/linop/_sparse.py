@@ -4,7 +4,7 @@ from enum import Enum, auto
 from math import prod
 from typing import Any, cast
 
-from ._base import LinOp, _output_checked_rvapply
+from ._base import LinOp
 from ._metric import (
     _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
@@ -44,7 +44,9 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     on Euclidean spaces and ``R_X^{-1} A^dagger R_Y`` otherwise. The matrix is used as
     given. Construct a Torch operator before entering a compiled function. Its forward
     and adjoint use dense index and value arrays within the graph, with sparse storage
-    throughout. Rebuild the operator if the sparsity pattern changes.
+    throughout. Rebuild the operator if the sparsity pattern changes. Set
+    ``requires_grad`` on a Torch matrix before construction: an operator built from a
+    frozen matrix may omit its gradient, so rebuild it after enabling gradients.
 
     Parameters
     ----------
@@ -67,7 +69,8 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.SparseLinOp(ctx.assparse(sps.eye(2)), X, X, ctx)
-    >>> A.apply(ctx.asarray([1.0, 2.0]))
+    >>> x = X.element(ctx.asarray([1.0, 2.0]))
+    >>> A.apply(x).value
     array([1., 2.])
     """
 
@@ -89,7 +92,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rapply_core(y)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return self._adjoint(self._cod_weights * y) / self._dom_weights
+            return self._adjoint(self.cod.geometry.weights * y) / self.dom.geometry.weights
         return metric_rapply(
             self.domain, self.codomain, self._euclidean_rapply_core, y
         )
@@ -112,7 +115,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
             return self._euclidean_rvapply_core(ys)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
-            return self._adjoint((ys * self._cod_weights).T).T / self._dom_weights
+            return self._adjoint((ys * self.cod.geometry.weights).T).T / self.dom.geometry.weights
         return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
 
     def _euclidean_rapply_core(self, y: Any) -> Any:
@@ -163,30 +166,24 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
                 f"Expected A.shape == (prod(cod.shape), prod(dom.shape)) == {expected}, got {A.shape}"
             )
 
-        # Cache A^T and A^H once, and note which spaces are plain dense arrays.
+        # Store A only: its products read it live, so in-place updates reach both directions.
         self._A = A  # No dtype conversion
         self._cod_size = expected[0]
         self._dom_size = expected[1]
         dtype = self.ops.get_dtype(self.A)
         self._A_is_complex = self.ops.is_complex_dtype(dtype)
-        self._AT = self.ops._sparse_transpose(self.A)
-        self._AH = self._sparse_conj(self._AT) if self._A_is_complex else self._AT
-        self._forward, self._adjoint = self.ops._sparse_actions(A, self._AH)
+        self._forward, self._adjoint = self.ops._sparse_actions(A)
         self._dom_dense_array = type(self.dom) in _VECTOR_SPACES
         self._cod_dense_array = type(self.cod) in _VECTOR_SPACES
         self._dom_is_flat = self._dom_dense_array and tuple(self.dom.shape) == (self._dom_size,)
         self._cod_is_flat = self._cod_dense_array and tuple(self.cod.shape) == (self._cod_size,)
         # Pick the apply strategy once.
         self._mode = self._select_mode()
-        if self._mode is _SparseMode.WEIGHTED_FUSED:
-            # Weights may be stored at any shape that broadcasts to the space's.
-            self._dom_weights = self.ops.broadcast_to(self.dom.geometry.weights, tuple(self.dom.shape))
-            self._cod_weights = self.ops.broadcast_to(self.cod.geometry.weights, tuple(self.cod.shape))
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
         # Rebuild derived actions from the restored storage, including pre-action pickles.
-        self._forward, self._adjoint = self.ops._sparse_actions(self._A, self._AH)
+        self._forward, self._adjoint = self.ops._sparse_actions(self._A)
 
     def __getstate__(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items() if k not in ("_forward", "_adjoint")}
@@ -241,7 +238,6 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         """
         return self._A
 
-    rvapply = _output_checked_rvapply
 
     def to_sparse(self) -> SparseArray:
         """

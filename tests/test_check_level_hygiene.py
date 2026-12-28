@@ -23,10 +23,10 @@ def test_scalar_weights_broadcast(ctx):
     scalar = sc.DenseCoordinateSpace((3,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray(2.0)))
     full = sc.DenseCoordinateSpace((3,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 2.0, 2.0])))
     x, y = np.arange(1.0, 4.0), np.array([1.0, -1.0, 0.5])
-    np.testing.assert_allclose(scalar.inner(x, y), 2 * x @ y)
+    np.testing.assert_allclose(scalar.inner(scalar.element(x), scalar.element(y)), 2 * x @ y)
     A = np.random.default_rng(0).standard_normal((3, 3))
-    np.testing.assert_allclose(sc.DenseLinOp(ctx.asarray(A), scalar, scalar, ctx).rapply(y),
-                               sc.DenseLinOp(ctx.asarray(A), full, full, ctx).rapply(y))
+    np.testing.assert_allclose(sc.DenseLinOp(ctx.asarray(A), scalar, scalar, ctx).rapply(scalar.element(y)).value,
+                               sc.DenseLinOp(ctx.asarray(A), full, full, ctx).rapply(full.element(y)).value)
     assert scalar == full
 
 
@@ -37,7 +37,7 @@ def test_traced_weights_under_jit():
 
     def norm(w):
         X = sc.DenseCoordinateSpace((3,), ctx, geometry=sc.WeightedInnerProduct(w), check_level="none")
-        return X.norm(x)
+        return X.norm(X.element(x))
 
     w = ctx.asarray([1.0, 4.0, 9.0])
     np.testing.assert_allclose(jax.jit(norm)(w), np.sqrt(1 + 16 + 81), rtol=1e-5)
@@ -47,8 +47,8 @@ def test_solver_self_adjointness_probe_follows_check_level(ctx):
     X = sc.DenseCoordinateSpace((2,), ctx)
     upper = ctx.asarray([[2.0, 1.0], [0.0, 3.0]])
     with pytest.raises(ValueError, match="Hermitian"):
-        sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="standard"), ctx.asarray([1.0, 1.0]))
-    sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="none"), ctx.asarray([1.0, 1.0]), maxiter=2)
+        sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="standard"), X.element(ctx.asarray([1.0, 1.0])))
+    sc.cg(sc.DenseLinOp(upper, X, X, ctx, check_level="none"), X.element(ctx.asarray([1.0, 1.0])), maxiter=2)
 
 
 def test_structural_self_adjointness(ctx):

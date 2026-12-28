@@ -33,21 +33,31 @@ class _TorchTree:
         return _pytree.tree_unflatten(list(leaves), structure)
 
 
-class _UncoalescedValues(torch.autograd.Function):
-    """A live COO values view with the sparse-matrix derivative at duplicate coordinates."""
+class _SparseValues(torch.autograd.Function):
+    """Expose live storage to Dynamo. Only the fixed index pattern survives a backward pass."""
 
     @staticmethod
     def forward(ctx, matrix):
-        ctx.shape = matrix.shape
-        ctx.save_for_backward(matrix._indices())
-        return matrix._values()
+        # Native values() saves a graph that the first backward frees. The derivative
+        # of this storage alias needs only indices, never a saved coefficient tensor.
+        ctx.shape, ctx.layout = matrix.shape, matrix.layout
+        if matrix.layout == torch.sparse_coo:
+            ctx.indices, ctx.coalesced = matrix._indices(), matrix.is_coalesced()
+            return matrix._values()
+        if matrix.layout in (torch.sparse_csr, torch.sparse_bsr):
+            ctx.indices = matrix.crow_indices(), matrix.col_indices()
+        else:
+            ctx.indices = matrix.ccol_indices(), matrix.row_indices()
+        return matrix.values().detach()  # Dynamo cannot wrap a view with a sparse base.
 
     @staticmethod
     def backward(ctx, grad):
-        # A matrix product gives equal derivatives to all occurrences of one coordinate.
-        # Sparse gradients store that derivative once, including when the input has duplicates.
-        (indices,) = ctx.saved_tensors
-        coords, groups = indices.unique(dim=1, return_inverse=True)
+        if ctx.layout != torch.sparse_coo:
+            return torch.sparse_compressed_tensor(*ctx.indices, grad, ctx.shape, layout=ctx.layout)
+        if ctx.coalesced:
+            return torch.sparse_coo_tensor(ctx.indices, grad, ctx.shape, is_coalesced=True)
+        # A product gives equal derivatives at duplicate coordinates. Store each only once.
+        coords, groups = ctx.indices.unique(dim=1, return_inverse=True)
         positions = torch.arange(grad.numel(), device=grad.device)
         sample = groups.new_empty(coords.shape[1]).scatter_(0, groups, positions)
         return torch.sparse_coo_tensor(coords, grad[sample], ctx.shape)
@@ -56,18 +66,27 @@ class _UncoalescedValues(torch.autograd.Function):
 class _TorchSparseProduct:
     """Keep native eager multiplication and expose dense storage components to Dynamo."""
 
-    def __init__(self, matrix, row, col, values, adjoint=False):
-        self.matrix, self.row, self.col = matrix, row, col
-        self.values, self.adjoint, self.rows = values, adjoint, matrix.shape[0]
+    def __init__(self, matrix, indices, row, col, values, adjoint=False):
+        # Block multiplication support varies by build. Keep ordinary native forwards.
+        block = matrix.layout in (torch.sparse_bsr, torch.sparse_bsc)
+        self.native = None if adjoint or block else matrix
+        self.values, self.adjoint = values, adjoint
+        self.indices, self.row, self.col = indices, row, col
+        self.shape = matrix.shape[::-1] if adjoint else matrix.shape
 
     def __call__(self, rhs):
+        if not torch.compiler.is_compiling() and self.native is not None:
+            return self.native @ rhs
+        # Flatten here: a transposed BSR/BSC block may require a copy.
+        values = self.values.reshape(-1)
         if not torch.compiler.is_compiling():
-            # Conjugating the input and output lets the cached transpose share live complex values.
-            return (self.matrix @ rhs.conj()).conj_physical() if self.adjoint else self.matrix @ rhs
-        weights = self.values.conj() if self.adjoint else self.values
+            # Rewrap current values without copying them or keeping an old autograd graph.
+            matrix = torch.sparse_coo_tensor(self.indices, values, self.shape)
+            return (matrix @ rhs.conj()).conj_physical() if self.adjoint else matrix @ rhs
+        weights = values.conj() if self.adjoint else values
         if rhs.ndim == 2:
             weights = weights[:, None]
-        return rhs.new_zeros((self.rows, *rhs.shape[1:])).index_add(0, self.row, weights * rhs[self.col])
+        return rhs.new_zeros((self.shape[0], *rhs.shape[1:])).index_add(0, self.row, weights * rhs[self.col])
 
 
 class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
@@ -440,29 +459,18 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         # instead of BLAS: on CPU about 4x slower than eager. A one-column matrix stays on mm.
         return (M @ v[:, None])[:, 0] if self.is_tracing() else M @ v
 
-    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
+    def _sparse_actions(self, matrix: Any) -> tuple[Callable, Callable]:
         torch = self.torch
-        coo = matrix.to_sparse_coo()
-        row, col = coo._indices()
-        if matrix.layout == torch.sparse_coo:
-            if coo.is_coalesced():
-                values = coo.values()
-            elif coo.requires_grad:
-                values = _UncoalescedValues.apply(coo)
-            else:
-                values = coo._values()
-        else:
-            values = matrix.values().reshape(-1)
-        # Drop the sparse view base for Dynamo while retaining values' storage and autograd edge.
-        values = torch.ops.aten._unsafe_view(values, values.shape)
-        # Block sparse matrix multiplication depends on the device and BLAS build.
-        forward = coo if matrix.layout in (torch.sparse_bsr, torch.sparse_bsc) else matrix
-        # Torch's COO transpose can copy values. This transpose shares them across in-place updates.
-        transpose = torch.sparse_coo_tensor(torch.stack((col, row)), values, matrix.shape[::-1])
-        # Solvers lift both coordinates into while_loop. Reuse the transpose storage to avoid aliased inputs.
-        row = transpose._indices()[1]
-        return (_TorchSparseProduct(forward, row, col, values),
-                _TorchSparseProduct(transpose, col, row, values, adjoint=True))
+        # Index conversion is structural. Torch cannot differentiate complex format conversions.
+        indices = matrix.detach().to_sparse_coo()._indices()
+        transpose = indices.flip(0)
+        # Compiled solver loops require independent storage for the two index inputs.
+        row, col = transpose[1], indices[1]
+        # The operator can be constructed under no_grad and differentiated later.
+        with torch.enable_grad():
+            values = _SparseValues.apply(matrix)
+        return (_TorchSparseProduct(matrix, indices, row, col, values),
+                _TorchSparseProduct(matrix, transpose, col, row, values, adjoint=True))
 
     def _sparse_transpose(self, A: SparseArray) -> Any:
         return A.transpose(0, 1)  # CSR/CSC reject .T; transpose(0, 1) keeps the layout
@@ -472,35 +480,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         return value.detach() + (proxy - proxy.detach())  # adds exactly zero to the value
 
     def _tree_leaves(self, layout, value, nested):
+        # Dynamo cannot trace optree's C++ flattening of dicts; match the template in Python.
         if not self.is_tracing():
             return super()._tree_leaves(layout, value, nested)
-        from collections import defaultdict
-        import optree
-        from optree.utils import total_order_sorted
-
-        def parts(node):
-            if type(node) is dict or type(node) is defaultdict:
-                # Flattened here in optree's key order: Dynamo records insertion order in optree's
-                # dict metadata, and Torch 2.15 cannot wrap that metadata object at all.
-                keys = tuple(total_order_sorted(node))
-                return [node[k] for k in keys], (getattr(node, "default_factory", None), keys)
-            children, metadata, _, _ = optree.tree_flatten_one_level(node, **layout.options)
-            return children, metadata
-
-        leaves = []
-
-        def matches(template, node):
-            if optree.tree_is_leaf(template, **layout.options):
-                leaves.append(node)
-                return nested or optree.tree_is_leaf(node, **layout.options)
-            if type(template) is not type(node):
-                return False
-            expected, meta = parts(template)
-            actual, other = parts(node)
-            return ((meta is other or meta == other) and len(expected) == len(actual)
-                    and all(matches(a, b) for a, b in zip(expected, actual)))
-
-        return tuple(leaves) if matches(layout.template, value) else None
+        return self._tree_slots(layout, value, nested)
 
     def _tree_unflatten(self, layout, leaves):
         if not self.is_tracing():
@@ -741,6 +724,23 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
             return cast(NativeArray, out)
         return result
 
+    @staticmethod
+    def _extrema_arg(x: Any, other: Any) -> Any:
+        # Torch extrema require two tensors. Keep Python scalars on the operand's device.
+        if torch.is_tensor(x):
+            return x
+        if not torch.is_tensor(other):
+            return torch.as_tensor(x)
+        # Keep float64 precision while allowing integer data and a floating bound to promote.
+        dtype = other.dtype if other.is_floating_point() else None
+        return torch.as_tensor(x, device=other.device, dtype=dtype)
+
+    def maximum(self, x1: DenseArray | float, x2: DenseArray | float, **kwargs: Any) -> NativeArray:
+        return self.torch.maximum(self._extrema_arg(x1, x2), self._extrema_arg(x2, x1), **kwargs)
+
+    def minimum(self, x1: DenseArray | float, x2: DenseArray | float, **kwargs: Any) -> NativeArray:
+        return self.torch.minimum(self._extrema_arg(x1, x2), self._extrema_arg(x2, x1), **kwargs)
+
     def where(
         self,
         condition: DenseArray | bool,
@@ -752,6 +752,10 @@ class TorchOps(EagerControlFlowMixin, BackendOps[NativeArray]):
         if out is None:
             return self.torch.where(condition, x, y)
         return self.torch.where(condition, x, y, out=out)
+
+    def kron(self, a: DenseArray, b: DenseArray, **kwargs: Any) -> NativeArray:
+        # torch.kron uses a view that fails for a transposed factor paired with an identity.
+        return self.torch.kron(cast(Any, a).contiguous(), cast(Any, b).contiguous(), **kwargs)
 
     def concatenate(
         self,

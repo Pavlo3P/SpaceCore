@@ -125,9 +125,9 @@ class TestSpaceEquality:
 
     def test_tree_treedef_and_leaves(self, ctx):
         leaves = (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((2,), ctx))
-        t1 = sc.TreeSpace((0, 0), leaves, ctx=ctx)
-        t2 = sc.TreeSpace((0, 0), leaves, ctx=ctx)
-        t3 = sc.TreeSpace((0, 0), (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((9,), ctx)), ctx=ctx)
+        t1 = sc.TreeSpace.from_template((0, 0), leaves, ctx=ctx)
+        t2 = sc.TreeSpace.from_template((0, 0), leaves, ctx=ctx)
+        t3 = sc.TreeSpace.from_template((0, 0), (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((9,), ctx)), ctx=ctx)
         assert t1 == t2 and t1 != t3
 
     def test_spaces_hash_consistently_with_equality(self, ctx):
@@ -268,19 +268,19 @@ class TestFunctionalEquality:
         return sc.DenseVectorSpace((n,), ctx)
 
     def test_base_returns_notimplemented(self, ctx):
-        f = sc.InnerProductFunctional(ctx.asarray(np.ones(3)), self._v(ctx), ctx)
+        f = sc.InnerProductFunctional(self._v(ctx).element(ctx.asarray(np.ones(3))), self._v(ctx), ctx)
         assert sc.Functional.__eq__(f, object()) is NotImplemented
 
     def test_inner_product(self, ctx):
         v = self._v(ctx)
-        a = sc.InnerProductFunctional(ctx.asarray(np.ones(3)), v, ctx)
-        assert a == sc.InnerProductFunctional(ctx.asarray(np.ones(3)), v, ctx)
-        assert a != sc.InnerProductFunctional(ctx.asarray(np.arange(3.0)), v, ctx)
+        a = sc.InnerProductFunctional(v.element(ctx.asarray(np.ones(3))), v, ctx)
+        assert a == sc.InnerProductFunctional(v.element(ctx.asarray(np.ones(3))), v, ctx)
+        assert a != sc.InnerProductFunctional(v.element(ctx.asarray(np.arange(3.0))), v, ctx)
 
     def test_quadratic_linear_none_safe(self, ctx):
         v = self._v(ctx)
         Q = sc.DenseLinOp(ctx.asarray(np.eye(3)), v, v, ctx)
-        lin = sc.InnerProductFunctional(ctx.asarray(np.ones(3)), v, ctx)
+        lin = sc.InnerProductFunctional(v.element(ctx.asarray(np.ones(3))), v, ctx)
         q_none = sc.LinOpQuadraticForm(Q, ctx=ctx)
         q_lin = sc.LinOpQuadraticForm(Q, linear=lin, ctx=ctx)
         assert q_none == sc.LinOpQuadraticForm(Q, ctx=ctx)
@@ -327,5 +327,5 @@ def test_distinct_small_coefficients_get_distinct_jax_cache_entries():
     for weight in (1e-10, 1e-12):
         W = sc.DenseCoordinateSpace((1,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([weight])))
         A = sc.DiagonalLinOp(ctx.asarray([weight]), X)
-        np.testing.assert_allclose(riesz_inverse(W, x), [1. / weight], rtol=1e-6)
-        np.testing.assert_allclose(apply(A, x), [weight], rtol=1e-6, atol=0.)
+        np.testing.assert_allclose(riesz_inverse(W, x).value, [1. / weight], rtol=1e-6)
+        np.testing.assert_allclose(apply(A, X.element(x)).value, [weight], rtol=1e-6, atol=0.)

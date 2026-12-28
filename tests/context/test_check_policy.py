@@ -57,8 +57,9 @@ def test_none_skips_optional_space_linop_and_batched_checks():
     invalid_batch = ctx.asarray([[1.0, 2.0, 3.0]])
 
     space.check_member(invalid)
-    assert identity.apply(invalid) is invalid
-    assert identity.vapply(invalid_batch) is invalid_batch
+    # The Element constructor does not check; at "none" the public methods only unwrap and wrap.
+    assert identity.apply(sc.Element(space, invalid)).payload is invalid
+    assert identity.vapply(sc.Element(space.stacked(1), invalid_batch)).payload is invalid_batch
 
 
 def test_cheap_checks_shape_dtype_backend_and_tree_structure_only():
@@ -104,10 +105,21 @@ def test_checked_method_and_batched_validation_follow_cheap_policy():
     space = sc.DenseCoordinateSpace((2,), ctx, check_level="cheap")
     identity = sc.IdentityLinOp(space, ctx, check_level="cheap")
 
+    invalid = ctx.asarray([1.0, 2.0, 3.0])
+    invalid_batch = ctx.asarray([[1.0, 2.0, 3.0]])
+    # Raw data is refused; membership is checked where the element is built and on the output.
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+        identity.apply(invalid)
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element of a stack"):
+        identity.vapply(invalid_batch)
     with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
-        identity.apply(ctx.asarray([1.0, 2.0, 3.0]))
-    with pytest.raises(sc.SpaceValidationError, match="trailing shape"):
-        identity.vapply(ctx.asarray([[1.0, 2.0, 3.0]]))
+        space.element(invalid)
+    with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+        identity.apply(sc.Element(space, invalid))
+    with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+        space.stacked(1).element(invalid_batch)
+    with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+        identity.vapply(sc.Element(space.stacked(1), invalid_batch))
 
 
 def test_functional_scalar_output_shape_is_standard():
@@ -116,14 +128,14 @@ def test_functional_scalar_output_shape_is_standard():
     cheap_functional = sc.MatrixFreeLinearFunctional(
         lambda _x: ctx.asarray([1.0]), cheap_space, ctx, check_level="cheap"
     )
-    assert cheap_functional.value(ctx.asarray([1.0, 2.0])).shape == (1,)
+    assert cheap_functional.value(cheap_space.element(ctx.asarray([1.0, 2.0]))).shape == (1,)
 
     standard_space = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
     standard_functional = sc.MatrixFreeLinearFunctional(
         lambda _x: ctx.asarray([1.0]), standard_space, ctx, check_level="standard"
     )
     with pytest.raises(ValueError, match="scalar output"):
-        standard_functional.value(ctx.asarray([1.0, 2.0]))
+        standard_functional.value(standard_space.element(ctx.asarray([1.0, 2.0])))
 
 
 def test_strict_matrix_free_adjoint_probe_is_strict_only():
@@ -173,8 +185,8 @@ def test_strict_matrix_free_coordinate_adjoint_preserves_non_euclidean_metric():
         ctx,
     )
 
-    y = ctx.asarray([3.0, 4.0])
-    np.testing.assert_allclose(op.rapply(y), ctx.asarray([7.5, 28.0 / 3.0]))
+    y = codomain.element(ctx.asarray([3.0, 4.0]))
+    np.testing.assert_allclose(op.rapply(y).value, ctx.asarray([7.5, 28.0 / 3.0]))
 
 
 def test_linalg_keeps_square_invariant_and_adds_strict_cg_probe():
@@ -183,20 +195,20 @@ def test_linalg_keeps_square_invariant_and_adds_strict_cg_probe():
     codomain = sc.DenseCoordinateSpace((3,), ctx, check_level="none")
     rectangular = sc.ZeroLinOp(domain, codomain, ctx, check_level="none")
     with pytest.raises(ValueError, match="square LinOp"):
-        sc.cg(rectangular, ctx.asarray([1.0, 1.0, 1.0]), maxiter=0)
+        sc.cg(rectangular, codomain.element(ctx.asarray([1.0, 1.0, 1.0])), maxiter=0)
 
     standard_space = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
     standard_negative = sc.DiagonalLinOp(
         ctx.asarray([-1.0, -1.0]), standard_space, ctx, check_level="standard"
     )
-    sc.cg(standard_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+    sc.cg(standard_negative, standard_space.element(ctx.asarray([1.0, 1.0])), maxiter=0)
 
     strict_space = sc.DenseCoordinateSpace((2,), ctx, check_level="strict")
     strict_negative = sc.DiagonalLinOp(
         ctx.asarray([-1.0, -1.0]), strict_space, ctx, check_level="strict"
     )
     with pytest.raises(ValueError, match="positive curvature"):
-        sc.cg(strict_negative, ctx.asarray([1.0, 1.0]), maxiter=0)
+        sc.cg(strict_negative, strict_space.element(ctx.asarray([1.0, 1.0])), maxiter=0)
 
 @pytest.mark.covers("get_traced_check_level", "set_traced_check_level")
 def test_validation_cap_restores_the_previous_policy():
@@ -277,9 +289,9 @@ def test_compiled_pytree_uses_the_original_level(backend):
         rebuilt = type(space).tree_unflatten(aux, children)
         return rebuilt.scale(2 if rebuilt.check_level == "none" else 3, x)
 
-    x = ctx.asarray([1., -2.])
+    x = space.element(ctx.asarray([1., -2.]))
     with sc.use_check_level("standard"):
-        np.testing.assert_allclose(np.asarray(compile_(apply)(space, x)), [2., -4.])
+        np.testing.assert_allclose(np.asarray(compile_(apply)(space, x).value), [2., -4.])
 
 
 @pytest.mark.regression("jax-static-child-check-policy")
@@ -308,16 +320,15 @@ def test_jit_does_not_reuse_a_trace_across_child_check_levels():
             return sc.DenseCoordinateSpace((2,), ctx, check_level=level)
         def tree(level):
             return sc.TreeSpace.from_template((0,), [space(level)])
-        wrong = {sc.DenseElement: jnp.zeros(3), sc.TreeElement: (jnp.zeros(3),)}
-        for make, bind in ((space, sc.DenseElement), (tree, lambda T, v: T.element((v,)))):
+        for make, good, wrong in ((space, jnp.zeros(2), jnp.zeros(3)), (tree, (jnp.zeros(2),), (jnp.zeros(3),))):
 
             @jax.jit
             def use(e):
-                e.space.check_member(wrong[type(e)])  # a valid element; only the traced check differs
+                e.space.check_member(wrong)  # a valid element; only the traced check differs
                 return 0
 
-            use(bind(make("none"), jnp.zeros(2)))
+            use(make("none").element(good))
             with pytest.raises(sc.SpaceValidationError):
-                use(bind(make("strict"), jnp.zeros(2)))
+                use(make("strict").element(good))
     finally:
         sc.set_traced_check_level(previous)

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
-
 from ..linop import LinOp
+from ..space import Element
 from ._lanczos import _KrylovBasis, _lanczos_basis_and_tridiag
 from ._utils import check_interval, require_hermitian_square
-from ._utils import check_input, check_tol
+from ._utils import check_tol, unwrap_input
 from ._utils import LinalgResult
 
 
 def expm_multiply(
     A: LinOp,
-    v: Any,
+    v: Element,
     t: float | complex = 1.0,
     *,
     max_iter: int = 30,
@@ -28,10 +27,10 @@ def expm_multiply(
     A : LinOp
         Square operator, Hermitian in the domain's inner product. Known non-Hermitian
         operators are rejected; unknown ones are trusted.
-    v : array-like
-        Element in ``A.domain``; zero returns zero without applying ``A``.
+    v : Element
+        Input in ``A.domain``. Zero returns zero without applying ``A``.
     t : float or complex, optional
-        Scalar multiplying ``A``; a complex ``t`` needs a complex ``ctx.dtype``.
+        Scalar multiplying ``A``. Non-real time requires a complex scalar field.
     max_iter : int, optional
         Maximum Krylov dimension. Static under ``jax.jit``.
     tol : float, optional
@@ -41,7 +40,7 @@ def expm_multiply(
     Returns
     -------
     LinalgResult
-        ``x`` is the result vector, ``num_iters`` the Krylov dimension reached, and
+        ``x`` belongs to ``A.domain``, ``num_iters`` is the Krylov dimension reached, and
         ``residual_norm`` the normalized projection indicator
         :math:`|t| \beta_m |\phi_{m-1}|` of :math:`t A`, unchanged when ``A`` is scaled
         by ``c`` and ``t`` by ``1/c``. It estimates the local projection residual and is
@@ -70,15 +69,17 @@ def expm_multiply(
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.DiagonalLinOp(ctx.asarray([0.0, 1.0]), X, ctx)
-    >>> v = ctx.asarray([2.0, 3.0])
+    >>> v = X.element(ctx.asarray([2.0, 3.0]))
     >>> result = sc.expm_multiply(A, v, t=0.5, max_iter=5)
-    >>> np.allclose(result.x, [2.0, 3.0 * np.exp(0.5)], atol=1e-10)
+    >>> np.allclose(result.x.value, [2.0, 3.0 * np.exp(0.5)], atol=1e-10)
     True
     """
     # Validate once: square, not provably non-Hermitian, valid parameters.
     A = require_hermitian_square(A, "expm_multiply")
     max_iter = check_interval(max_iter, "max_iter")
-    check_input(A.domain, v)
+    dom = A.domain
+    v = unwrap_input(dom, v)
+    dom.check_scalar(t)
     check_tol(A.ops, tol=tol)
 
     ops = A.ops
@@ -108,12 +109,14 @@ def expm_multiply(
     expT_e1 = ops.where(active_mask, expT_e1, ops.zeros_like(expT_e1))
 
     # exp(t A) v is approximately ||v|| V exp(t T) e1.
-    vectors = _KrylovBasis(A.domain, v, max_iter + 1)
-    result = A.domain.scale(basis.initial_norm, vectors.lincomb(basis.V, expT_e1, m))
+    vectors = _KrylovBasis(dom, v, max_iter + 1)
+    result = dom._scale_core(basis.initial_norm, vectors.lincomb(basis.V, expT_e1, m))
+    if dom._checks_at_least("cheap"):
+        dom._check_member(result)
 
     # Residual estimate |t| beta_m |phi_{m-1}|.
     last_coeff = ops.abs(ops.take(expT_e1, m - 1, axis=0))
     residual_estimate = scale * ops.take(basis.betas, m, axis=0) * last_coeff
     converged = residual_estimate <= tol
 
-    return LinalgResult(result, converged, m, residual_estimate)
+    return LinalgResult(dom._wrap(result), converged, m, residual_estimate)

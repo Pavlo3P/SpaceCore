@@ -55,13 +55,13 @@ class TestCGCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_SPD), space, space, ctx)
         b = ctx.asarray([1.0, -2.0, 3.0])
 
-        result = sc.cg(operator, b, tol=1e-12, maxiter=20, check_every=1)
+        result = sc.cg(operator, space.element(b), tol=1e-12, maxiter=20, check_every=1)
 
         expected = np.linalg.solve(_SPD, np.array([1.0, -2.0, 3.0]))
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(to_numpy(result.x.value), expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(
-            to_numpy(operator.apply(result.x) - b), 0.0, atol=1e-9
+            to_numpy(_SPD @ result.x.value - b), 0.0, atol=1e-9
         )
 
 
@@ -78,13 +78,13 @@ class TestLSQRCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_RECT), domain, codomain, ctx)
         b = ctx.asarray([1.0, 2.0, 3.0, 6.0])
 
-        result = sc.lsqr(operator, b, tol=1e-12, maxiter=50, check_every=1)
+        result = sc.lsqr(operator, codomain.element(b), tol=1e-12, maxiter=50, check_every=1)
 
         expected, *_ = np.linalg.lstsq(
             _RECT, np.array([1.0, 2.0, 3.0, 6.0]), rcond=None
         )
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-8, atol=1e-8)
+        np.testing.assert_allclose(to_numpy(result.x.value), expected, rtol=1e-8, atol=1e-8)
         np.testing.assert_allclose(
             to_numpy(result.normal_residual_norm), 0.0, atol=1e-7
         )
@@ -103,7 +103,7 @@ class TestLanczosCheckLevels:
         initial_vector = ctx.asarray([1.0, 1.0, 1.0])
 
         result = sc.lanczos_smallest(
-            operator, initial_vector, max_iter=20, tol=1e-10, check_every=1
+            operator, space.element(initial_vector), max_iter=20, tol=1e-10, check_every=1
         )
 
         expected = float(np.linalg.eigvalsh(_SPD).min())
@@ -125,7 +125,7 @@ class TestPowerIterationCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_SPD), space, space, ctx)
         x0 = ctx.asarray([1.0, 1.0, 1.0])
 
-        result = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=500)
+        result = sc.power_iteration(operator, x0=space.element(x0), tol=1e-10, maxiter=500)
 
         expected = float(np.linalg.eigvalsh(_SPD).max())
         assert bool(to_numpy(result.converged))

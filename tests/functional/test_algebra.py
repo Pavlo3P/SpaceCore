@@ -23,11 +23,11 @@ class _SumSquares(sc.Functional):
     so the functional is valid on dense *and* tree domains.
     """
 
-    def value(self, x, *args, **kwargs):
-        return self.ops.sum(self.domain.flatten(x) ** 2)
+    def _value_core(self, x, *args, **kwargs):
+        return self.ops.sum(self.domain._flatten_core(x) ** 2)
 
-    def grad(self, x, *args, **kwargs):
-        return self.domain.scale(2.0, x)
+    def _grad_core(self, x, *args, **kwargs):
+        return self.domain._scale_core(2.0, x)
 
     def tree_flatten(self):
         return (), (self.domain, self.ctx)
@@ -43,7 +43,7 @@ class _SumSquares(sc.Functional):
 
 def _dense(ctx):
     X = sc.DenseCoordinateSpace((3,), ctx)
-    return X, _SumSquares(X, ctx), ctx.asarray([1.0, -2.0, 3.0])
+    return X, _SumSquares(X, ctx), X.element(ctx.asarray([1.0, -2.0, 3.0]))
 
 
 def _tree(ctx):
@@ -62,10 +62,10 @@ class TestScaled:
         X, F, x = _dense(numpy_ctx)
         G = 2.0 * F
         np.testing.assert_allclose(to_numpy(G.value(x)), 2.0 * to_numpy(F.value(x)))
-        np.testing.assert_allclose(to_numpy(G.grad(x)), 2.0 * to_numpy(F.grad(x)))
+        np.testing.assert_allclose(to_numpy(G.grad(x).value), 2.0 * to_numpy(F.grad(x).value))
         v, g = G.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(v), 2.0 * to_numpy(F.value(x)))
-        np.testing.assert_allclose(to_numpy(g), 2.0 * to_numpy(F.grad(x)))
+        np.testing.assert_allclose(to_numpy(g.value), 2.0 * to_numpy(F.grad(x).value))
 
     def test_left_and_right_mul_agree(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
@@ -74,7 +74,7 @@ class TestScaled:
     def test_negation(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
         np.testing.assert_allclose(to_numpy((-F).value(x)), -to_numpy(F.value(x)))
-        np.testing.assert_allclose(to_numpy((-F).grad(x)), -to_numpy(F.grad(x)))
+        np.testing.assert_allclose(to_numpy((-F).grad(x).value), -to_numpy(F.grad(x).value))
 
     def test_non_scalar_returns_notimplemented(self, numpy_ctx):
         _, F, _ = _dense(numpy_ctx)
@@ -131,16 +131,16 @@ class TestSum:
         np.testing.assert_allclose(
             to_numpy(S.value(x)), to_numpy(F.value(x)) + to_numpy(G.value(x))
         )
-        np.testing.assert_allclose(to_numpy(S.grad(x)), to_numpy(X.add(F.grad(x), G.grad(x))))
+        np.testing.assert_allclose(to_numpy(S.grad(x).value), to_numpy(X.add(F.grad(x), G.grad(x)).value))
         v, g = S.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(v), to_numpy(F.value(x)) + to_numpy(G.value(x)))
-        np.testing.assert_allclose(to_numpy(g), to_numpy(X.add(F.grad(x), G.grad(x))))
+        np.testing.assert_allclose(to_numpy(g.value), to_numpy(X.add(F.grad(x), G.grad(x)).value))
 
     def test_difference_is_zero_when_equal(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
         G = _SumSquares(X, numpy_ctx)
         np.testing.assert_allclose(to_numpy((F - G).value(x)), 0.0, atol=1e-12)
-        np.testing.assert_allclose(to_numpy((F - G).grad(x)), 0.0, atol=1e-12)
+        np.testing.assert_allclose(to_numpy((F - G).grad(x).value), 0.0, atol=1e-12)
 
     def test_sum_builtin(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
@@ -152,7 +152,7 @@ class TestSum:
         G = _SumSquares(X, numpy_ctx)
         C = 2.0 * F + (-1.0) * G
         expected = X.add(X.scale(2.0, F.grad(x)), X.scale(-1.0, G.grad(x)))
-        np.testing.assert_allclose(to_numpy(C.grad(x)), to_numpy(expected))
+        np.testing.assert_allclose(to_numpy(C.grad(x).value), to_numpy(expected.value))
 
     def test_non_functional_returns_notimplemented(self, numpy_ctx):
         _, F, _ = _dense(numpy_ctx)
@@ -219,14 +219,14 @@ class TestShifted:
         X, F, x = _dense(numpy_ctx)
         A = F + 3.0
         np.testing.assert_allclose(to_numpy(A.value(x)), to_numpy(F.value(x)) + 3.0)
-        np.testing.assert_allclose(to_numpy(A.grad(x)), to_numpy(F.grad(x)))  # shift ⇒ same grad
+        np.testing.assert_allclose(to_numpy(A.grad(x).value), to_numpy(F.grad(x).value))  # shift ⇒ same grad
 
     def test_left_scalar_add_and_scalar_sub(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
         np.testing.assert_allclose(to_numpy((3.0 + F).value(x)), to_numpy((F + 3.0).value(x)))
         np.testing.assert_allclose(to_numpy((F - 2.0).value(x)), to_numpy(F.value(x)) - 2.0)
         np.testing.assert_allclose(to_numpy((10.0 - F).value(x)), 10.0 - to_numpy(F.value(x)))
-        np.testing.assert_allclose(to_numpy((10.0 - F).grad(x)), -to_numpy(F.grad(x)))
+        np.testing.assert_allclose(to_numpy((10.0 - F).grad(x).value), -to_numpy(F.grad(x).value))
 
     @pytest.mark.covers("make_shifted_functional")
     @pytest.mark.covers("SumFunctional.terms")
@@ -237,7 +237,7 @@ class TestShifted:
         assert isinstance(s, sc.SumFunctional) and isinstance(s.terms[-1], sc.ConstantFunctional)
         value, grad = s.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(value), to_numpy(F.value(x)) + 5.0)
-        np.testing.assert_allclose(to_numpy(grad), to_numpy(F.grad(x)))
+        np.testing.assert_allclose(to_numpy(grad.value), to_numpy(F.grad(x).value))
 
     def test_non_scalar_non_functional_notimplemented(self, numpy_ctx):
         _, F, _ = _dense(numpy_ctx)
@@ -252,7 +252,7 @@ class TestZero:
         X, F, x = _dense(numpy_ctx)
         Z = sc.ZeroFunctional(X, numpy_ctx)
         np.testing.assert_allclose(to_numpy(Z.value(x)), 0.0)
-        np.testing.assert_allclose(to_numpy(Z.grad(x)), 0.0)
+        np.testing.assert_allclose(to_numpy(Z.grad(x).value), 0.0)
 
     @pytest.mark.covers("make_scaled_functional")
     def test_zero_scalar_makes_zero(self, numpy_ctx):
@@ -292,16 +292,16 @@ class TestConstant:
         C = sc.ConstantFunctional(X, 2.5, numpy_ctx)
         np.testing.assert_allclose(to_numpy(C.value(x)), 2.5)
         np.testing.assert_allclose(
-            to_numpy(C.value(numpy_ctx.asarray([9.0, 9.0, 9.0]))), 2.5
+            to_numpy(C.value(X.element(numpy_ctx.asarray([9.0, 9.0, 9.0])))), 2.5
         )
 
     def test_gradient_is_zero(self, numpy_ctx):
         X, _, x = _dense(numpy_ctx)
         C = sc.ConstantFunctional(X, 2.5, numpy_ctx)
-        np.testing.assert_allclose(to_numpy(C.grad(x)), 0.0)
+        np.testing.assert_allclose(to_numpy(C.grad(x).value), 0.0)
         v, g = C.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(v), 2.5)
-        np.testing.assert_allclose(to_numpy(g), 0.0)
+        np.testing.assert_allclose(to_numpy(g.value), 0.0)
 
     @pytest.mark.covers("make_constant_functional")
     def test_factory_collapses_zero_to_zero_functional(self, numpy_ctx):
@@ -341,22 +341,22 @@ class TestProduct:
     def test_gradient_follows_the_product_rule(self, numpy_ctx):
         """``grad(F·F) = 2 F(x) grad F(x)`` for a real-valued ``F``."""
         X, F, x = _dense(numpy_ctx)
-        expected = 2.0 * to_numpy(F.value(x)) * to_numpy(F.grad(x))
-        np.testing.assert_allclose(to_numpy((F * F).grad(x)), expected)
+        expected = 2.0 * to_numpy(F.value(x)) * to_numpy(F.grad(x).value)
+        np.testing.assert_allclose(to_numpy((F * F).grad(x).value), expected)
 
     def test_value_and_grad_matches_separate_calls(self, numpy_ctx):
         X, F, x = _dense(numpy_ctx)
         P = F * F
         v, g = P.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(v), to_numpy(P.value(x)))
-        np.testing.assert_allclose(to_numpy(g), to_numpy(P.grad(x)))
+        np.testing.assert_allclose(to_numpy(g.value), to_numpy(P.grad(x).value))
 
     def test_gradient_matches_finite_differences(self, numpy_ctx):
         """Independent check of the product rule on two *different* factors."""
         X, F, x = _dense(numpy_ctx)
-        G = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 0.5, -2.0]), X, numpy_ctx)
+        G = sc.InnerProductFunctional(X.element(numpy_ctx.asarray([1.0, 0.5, -2.0])), X, numpy_ctx)
         P = F * G
-        direction = numpy_ctx.asarray([0.25, -0.5, 0.75])
+        direction = X.element(numpy_ctx.asarray([0.25, -0.5, 0.75]))
         eps = 1e-6
         finite_difference = (
             P.value(X.axpy(eps, direction, x)) - P.value(X.axpy(-eps, direction, x))
@@ -404,7 +404,7 @@ class TestProduct:
         """
         X, F, _ = _dense(numpy_ctx)
         constant_valued = sc.InnerProductFunctional(
-            numpy_ctx.asarray([0.0, 0.0, 0.0]), X, numpy_ctx
+            X.element(numpy_ctx.asarray([0.0, 0.0, 0.0])), X, numpy_ctx
         )
         assert isinstance(F * constant_valued, sc.ProductFunctional)
 
@@ -421,14 +421,14 @@ class TestProduct:
 
     def test_equality_is_structural_and_ordered(self, numpy_ctx):
         X, F, _ = _dense(numpy_ctx)
-        G = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 0.5, -2.0]), X, numpy_ctx)
+        G = sc.InnerProductFunctional(X.element(numpy_ctx.asarray([1.0, 0.5, -2.0])), X, numpy_ctx)
         assert (F * G) == (F * G)
         # Multiplication commutes, but this is expression-tree equality.
         assert (F * G) != (G * F)
 
     def test_pytree_round_trip(self, numpy_ctx):
         X, F, _ = _dense(numpy_ctx)
-        G = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 0.5, -2.0]), X, numpy_ctx)
+        G = sc.InnerProductFunctional(X.element(numpy_ctx.asarray([1.0, 0.5, -2.0])), X, numpy_ctx)
         P = F * G
         children, aux = P.tree_flatten()
         assert sc.ProductFunctional.tree_unflatten(aux, children) == P
@@ -437,10 +437,10 @@ class TestProduct:
         """The real pairing of the product gradient matches the directional derivative."""
         ctx = sc.Context(sc.NumpyOps(), dtype=np.complex128)
         X = sc.DenseCoordinateSpace((3,), ctx, check_level="standard")
-        a = ctx.asarray([1 + 1j, 2 - 0.5j, -1 + 0.3j])
-        b = ctx.asarray([0.5 - 1j, 1 + 0j, 0.25 + 0.75j])
-        x = ctx.asarray([0.5 + 0.25j, -1.0 + 0.75j, 2.0 - 0.5j])
-        h = ctx.asarray([1.0 + 0j, -0.5 + 0.25j, 0.75 - 1j])
+        a = X.element(ctx.asarray([1 + 1j, 2 - 0.5j, -1 + 0.3j]))
+        b = X.element(ctx.asarray([0.5 - 1j, 1 + 0j, 0.25 + 0.75j]))
+        x = X.element(ctx.asarray([0.5 + 0.25j, -1.0 + 0.75j, 2.0 - 0.5j]))
+        h = X.element(ctx.asarray([1.0 + 0j, -0.5 + 0.25j, 0.75 - 1j]))
 
         F = sc.InnerProductFunctional(a, X, ctx)
         G = sc.InnerProductFunctional(b, X, ctx)

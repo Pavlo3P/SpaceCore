@@ -20,9 +20,15 @@ product and the Riesz maps. Algorithms access both through the space.
 Elements, covectors and gradients
 ---------------------------------
 
-In coordinates, an element and a covector each have the shape of the space.
-``X.riesz`` sends an element to the covector ``R x``. ``X.riesz_inverse`` sends
-that covector back to the element.
+For a dense space ``X``, build ``x = X.element(data)`` from a backend array.
+The element records its space and exposes the array as ``x.value``.
+``X.riesz(x)`` returns a raw covector with the same shape as ``x.value``.
+``X.riesz_inverse(xi)`` takes that covector and returns an element of ``X``.
+
+For ``F = InnerProductFunctional(c, X)``, supply the Riesz representer
+``c`` as an element of ``X``. Both ``F.representer`` and ``F.grad(x)``
+are elements of ``X``. For ``F.vgrad(xs)`` or ``X.vpair(xi, xs)``, build
+the batch with ``xs = X.stacked(N).element(data)``.
 
 ==========================  ===================================================
 call                        returns
@@ -57,7 +63,7 @@ Adjoints
 
 ``A.H`` and ``A.rapply`` expose the metric adjoint :math:`A^\sharp`, which satisfies
 :math:`\langle A x, y\rangle_Y = \langle x, A^\sharp y\rangle_X`.
-``A.H.apply`` calls ``A.rapply``, and ``A.H.rapply`` calls ``A.apply``.
+``A.H.apply(y)`` and ``A.rapply(y)`` give the same element of ``X`` for ``y`` in ``Y``.
 
 * ``DenseLinOp``, ``SparseLinOp`` and ``DiagonalLinOp`` compute
   :math:`A^\sharp = R_X^{-1} A^\dagger R_Y` from the coordinate adjoint
@@ -65,7 +71,8 @@ Adjoints
   Their constructors raise ``TypeError`` if a non-Euclidean space lacks the
   necessary Riesz maps.
 * ``MatrixFreeLinOp(apply, rapply, dom, cod)`` treats ``rapply`` as
-  :math:`A^\sharp`. For a coordinate adjoint ``rapply``, set
+  :math:`A^\sharp`. Both callbacks take and return payloads.
+  For a coordinate adjoint ``rapply``, set
   ``euclidean_adjoint=True`` or call ``MatrixFreeLinOp.from_coordinate_adjoint``.
   The wrapper then applies the Riesz maps. On a non-Euclidean space, omitting
   the flag emits a warning. Pass ``euclidean_adjoint=False`` when ``rapply``
@@ -95,26 +102,32 @@ Built-in geometries
    import spacecore as sc
 
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
-   x = ctx.asarray([1.0, 2.0, 3.0])
-   y = ctx.asarray([4.0, 5.0, 6.0])
+   a = ctx.asarray([1.0, 2.0, 3.0])
+   b = ctx.asarray([4.0, 5.0, 6.0])
 
    W = sc.DenseCoordinateSpace((3,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 5.0, 11.0])))
-   print(W.inner(x, y), W.riesz(x))                   # vdot(x, w * y), w * x
+   x, y = W.element(a), W.element(b)
+   F = sc.InnerProductFunctional(x, W)
+   xi = F.differential(y)
+   np.testing.assert_allclose(xi, W.riesz(x))
+   np.testing.assert_allclose(F(y), W.pair(xi, y))
+   np.testing.assert_allclose(F.grad(y).value, F.representer.value)
 
    E = sc.DenseCoordinateSpace((3,), ctx)
    M_matrix = ctx.asarray([[4.0, 1.0, 0.0], [1.0, 3.0, 0.0], [0.0, 0.0, 2.0]])
    M = sc.DenseLinOp(M_matrix, E, E, ctx)
    M_inverse = sc.DenseLinOp(np.linalg.inv(M_matrix), E, E, ctx)
    X = sc.DenseCoordinateSpace((3,), ctx, geometry=sc.OperatorInnerProduct(M, M_inverse))
-   print(np.allclose(X.riesz_inverse(X.riesz(x)), x))
+   u = X.element(a)
+   np.testing.assert_allclose(X.riesz_inverse(X.riesz(u)).value, a)
 
 Custom geometry
 ---------------
 
 Implement ``inner(ops, x, y)``, ``riesz(ops, x)`` and ``riesz_inverse(ops, x)``
-on an ``InnerProduct`` subclass. The space checks arguments at its public
-``inner``, ``riesz`` and ``riesz_inverse`` methods. The geometry receives the
-validated values.
+on an ``InnerProduct`` subclass. The space unwraps element arguments before
+calling the geometry. Its ``riesz`` implementation takes a payload and returns
+a raw covector. Its ``riesz_inverse`` returns a payload.
 
 * The Riesz maps must broadcast over leading batch axes: for ``x`` of shape
   ``(N,) + space.shape``, ``riesz(ops, x)`` returns ``N`` covectors.
@@ -147,7 +160,8 @@ validated values.
 
    S = sc.DenseCoordinateSpace((3,), ctx, geometry=Scaled(4.0))
    A = sc.DenseLinOp(ctx.asarray(np.arange(9.0).reshape(3, 3)), S, S, ctx)
-   print(np.isclose(S.inner(A.apply(x), y), S.inner(x, A.H.apply(y))))
+   x, y = S.element(a), S.element(b)
+   np.testing.assert_allclose(S.inner(A.apply(x), y), S.inner(x, A.H.apply(y)))
 
 For a geometry that stores weights, defines equality and conversion, and
 implements ``validate_for`` on a space with a custom membership check, see

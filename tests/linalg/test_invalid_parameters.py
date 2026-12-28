@@ -8,7 +8,7 @@ import spacecore as sc
 def _identity():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx, check_level="standard")
-    return sc.IdentityLinOp(X), ctx.asarray([1.0, 2.0])
+    return sc.IdentityLinOp(X), X.element(ctx.asarray([1.0, 2.0]))
 
 
 @pytest.mark.regression("solver-invalid-tolerances")
@@ -43,5 +43,5 @@ def test_complex_sign_at_zero_under_strict_errors():
     expected = np.array([0, (1 + 2j) / np.sqrt(5)])
     with np.errstate(all="raise"):
         np.testing.assert_allclose(X.ops.sign(z), expected)
-        np.testing.assert_allclose(sc.L1NormFunctional(X).grad(z), expected)
-        sc.LpNormFunctional(X, 2).grad(z)
+        np.testing.assert_allclose(sc.L1NormFunctional(X).grad(X.element(z)).value, expected)
+        sc.LpNormFunctional(X, 2).grad(X.element(z))

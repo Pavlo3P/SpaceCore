@@ -29,7 +29,7 @@ def _quadratic_problem(ctx):
     """``q(x) = 1/2<x, diag(2,4) x> + <[1,-1], x> + 3``."""
     dom = sc.DenseCoordinateSpace((2,), ctx)
     Q = sc.DenseLinOp(ctx.asarray([[2.0, 0.0], [0.0, 4.0]]), dom, dom, ctx)
-    linear = sc.InnerProductFunctional(ctx.asarray([1.0, -1.0]), dom, ctx)
+    linear = sc.InnerProductFunctional(dom.element(ctx.asarray([1.0, -1.0])), dom, ctx)
     return sc.LinOpQuadraticForm(Q, linear, 3.0, ctx)
 
 
@@ -60,7 +60,7 @@ class TestConstruction:
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
         other = sc.DenseCoordinateSpace((3,), numpy_ctx)
         Q = sc.IdentityLinOp(space, numpy_ctx)
-        linear = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 2.0, 3.0]), other, numpy_ctx)
+        linear = sc.InnerProductFunctional(other.element(numpy_ctx.asarray([1.0, 2.0, 3.0])), other, numpy_ctx)
         with pytest.raises(ValueError, match="linear.domain must match Q.domain"):
             sc.LinOpQuadraticForm(Q, linear, ctx=numpy_ctx)
 
@@ -83,7 +83,7 @@ class TestConstruction:
         Q = sc.DenseLinOp(
             numpy_f32_ctx.asarray([[1.0, 0.0], [0.0, 1.0]]), space, space, numpy_f32_ctx
         )
-        linear = sc.InnerProductFunctional(numpy_f32_ctx.asarray([1.0, 2.0]), space)
+        linear = sc.InnerProductFunctional(space.element(numpy_f32_ctx.asarray([1.0, 2.0])), space)
         q = sc.LinOpQuadraticForm(Q, linear, 0.0, numpy_ctx)
         assert q.ctx == numpy_ctx
         assert q.Q.ctx == numpy_ctx
@@ -97,23 +97,23 @@ class TestValueGradHess:
     @pytest.mark.covers("LinOpQuadraticForm.hess_apply")
     def test_value_grad_hess_match_hand_computation(self, numpy_ctx):
         q = _quadratic_problem(numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = q.domain.element(numpy_ctx.asarray([2.0, -1.0]))
         np.testing.assert_allclose(to_numpy(q.value(x)), 12.0)
-        np.testing.assert_allclose(to_numpy(q.grad(x)), [5.0, -5.0])
-        np.testing.assert_allclose(to_numpy(q.hess_apply(x)), [4.0, -4.0])
+        np.testing.assert_allclose(to_numpy(q.grad(x).value), [5.0, -5.0])
+        np.testing.assert_allclose(to_numpy(q.hess_apply(x).value), [4.0, -4.0])
 
     def test_call_alias_matches_value(self, numpy_ctx):
         q = _quadratic_problem(numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = q.domain.element(numpy_ctx.asarray([2.0, -1.0]))
         np.testing.assert_allclose(to_numpy(q(x)), to_numpy(q.value(x)))
 
     def test_gradient_without_linear_is_operator_action(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
         Q = sc.DenseLinOp(numpy_ctx.asarray([[2.0, 1.0], [1.0, 4.0]]), space, space, numpy_ctx)
         q = sc.LinOpQuadraticForm(Q, ctx=numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0])
-        np.testing.assert_allclose(to_numpy(q.grad(x)), to_numpy(Q.apply(x)))
-        np.testing.assert_allclose(to_numpy(q.hess_apply(x)), to_numpy(Q.apply(x)))
+        x = q.domain.element(numpy_ctx.asarray([2.0, -1.0]))
+        np.testing.assert_allclose(to_numpy(q.grad(x).value), to_numpy(Q.apply(x).value))
+        np.testing.assert_allclose(to_numpy(q.hess_apply(x).value), to_numpy(Q.apply(x).value))
 
 
 # ===========================================================================
@@ -131,8 +131,8 @@ class TestMatrixFreeHermitian:
 
         Q = sc.MatrixFreeLinOp(apply, rapply, space, space, numpy_ctx)
         q = sc.LinOpQuadraticForm(Q, ctx=numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0])
-        np.testing.assert_allclose(to_numpy(q.grad(x)), to_numpy(Q.apply(x)))
+        x = q.domain.element(numpy_ctx.asarray([1.0, 2.0]))
+        np.testing.assert_allclose(to_numpy(q.grad(x).value), to_numpy(Q.apply(x).value))
 
 
 # ===========================================================================
@@ -142,15 +142,16 @@ class TestBatched:
     def test_vvalue_and_vgrad_match_elementwise(self, numpy_ctx):
         q = _quadratic_problem(numpy_ctx)
         xs = numpy_ctx.asarray([[2.0, -1.0], [0.0, 3.0], [1.5, 2.0]])
-        expected_values = q.ops.stack(tuple(q.value(x) for x in xs), axis=0)
-        expected_grads = q.ops.stack(tuple(q.grad(x) for x in xs), axis=0)
-        np.testing.assert_allclose(to_numpy(q.vvalue(xs)), to_numpy(expected_values))
-        np.testing.assert_allclose(to_numpy(q.vgrad(xs)), to_numpy(expected_grads))
+        expected_values = q.ops.stack(tuple(q.value(q.domain.element(x)) for x in xs), axis=0)
+        expected_grads = q.ops.stack(tuple(q.grad(q.domain.element(x)).value for x in xs), axis=0)
+        batch = q.domain.stacked(3).element(xs)
+        np.testing.assert_allclose(to_numpy(q.vvalue(batch)), to_numpy(expected_values))
+        np.testing.assert_allclose(to_numpy(q.vgrad(batch).value), to_numpy(expected_grads))
 
     def test_bad_batch_shape_raises_under_checks(self, numpy_ctx):
         q = _quadratic_problem(numpy_ctx)
-        with pytest.raises(Exception):
-            q.vvalue(numpy_ctx.asarray([[1.0, 2.0, 3.0]]))
+        with pytest.raises(sc.SpaceValidationError):
+            q.vvalue(sc.DenseCoordinateSpace((3,), numpy_ctx).stacked(1).zeros())
 
 
 # ===========================================================================
@@ -179,7 +180,7 @@ class TestPytreeAndConvert:
         q = _quadratic_problem(numpy_ctx)
         children, aux = q.tree_flatten()
         restored = sc.LinOpQuadraticForm.tree_unflatten(aux, children)
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = q.domain.element(numpy_ctx.asarray([2.0, -1.0]))
         assert restored == q
         np.testing.assert_allclose(to_numpy(restored.value(x)), to_numpy(q.value(x)))
 
@@ -188,5 +189,5 @@ class TestPytreeAndConvert:
         g = q.convert(numpy_ctx)
         assert g.ctx == numpy_ctx
         assert g.Q.ctx == numpy_ctx
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = g.domain.element(numpy_ctx.asarray([2.0, -1.0]))
         np.testing.assert_allclose(to_numpy(g.value(x)), 12.0)

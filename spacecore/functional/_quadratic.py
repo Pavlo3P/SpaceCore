@@ -9,7 +9,7 @@ from .._batching import (
     _leading_batch_size,
     _warn_vmap_fallback_once,
 )
-from ._linear import LinearFunctional, InnerProductFunctional
+from ._linear import LinearFunctional
 from .._checks import checked_method
 from .._checks import CheckLevel
 from ..contextual import resolve_context_priority
@@ -51,6 +51,8 @@ class LinOpQuadraticForm(QuadraticForm[Domain]):
 
     Hermiticity is checked where the operator's structure allows; matrix-free ``Q``
     is trusted. For a non-Hermitian ``Q``, pass its Hermitian part ``0.5 * (Q + Q.H)``.
+    The check runs once, at construction: an in-place update of ``Q``'s coefficients
+    must keep it Hermitian, or ``grad`` no longer matches the derivative of ``value``.
     Expanding the quadratic gives ``D(1/2 <x,Qx>)[h] = Re<Qx,h>``; for a
     real-valued objective on a complex space the linear term must also be real.
     Beck, *First-Order Methods in Optimization*, Thm 3.29, with the real pairing.
@@ -85,8 +87,7 @@ class LinOpQuadraticForm(QuadraticForm[Domain]):
         # grad f(x) = Q x + the representer of l.
         grad = self.Q._apply_core(x)
         if self.linear is not None:
-            add = self.domain._add_core
-            grad = add(grad, self.linear.representer)
+            grad = self.domain._add_core(grad, self.linear._grad_core(x))
         return grad
 
     def _vvalue_core(self, xs: Any) -> Any:
@@ -145,9 +146,7 @@ class LinOpQuadraticForm(QuadraticForm[Domain]):
 
     def _derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> LinearFunctional:
         """Differentiate the Hermitian quadratic with the real pairing."""
-        quadratic = InnerProductFunctional(
-            self.Q._apply_core(x), self.domain, self.ctx, check_level=self.check_level,
-        )
+        quadratic = self._derivative_from_gradient(self.Q._apply_core(x))
         return quadratic if self.linear is None else quadratic + self.linear
 
     def _hess_apply_core(self, x: Any) -> Any:

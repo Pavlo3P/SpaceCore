@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from enum import Enum, auto
-from functools import cached_property
 from math import prod
 from typing import Any, cast
 
-from ._base import LinOp, _output_checked_rvapply
+from ._base import LinOp
 from ._metric import (
     _VECTOR_SPACES, _hermitian_from_entries, _requires_euclidean_or_riesz, metric_rapply,
     metric_rvapply,
@@ -55,7 +54,8 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> D = sc.DiagonalLinOp(ctx.asarray([2.0, 3.0]), X, ctx)
-    >>> D.apply(ctx.asarray([4.0, 5.0]))
+    >>> x = X.element(ctx.asarray([4.0, 5.0]))
+    >>> D.apply(x).value
     array([ 8., 15.])
     """
 
@@ -132,16 +132,25 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             raise TypeError(
                 f"Expected diagonal.shape == space.shape == {expected}, got {diagonal.shape}"
             )
-        # Cache flat and conjugated copies for the cores, then pick the strategy.
+        # Only the diagonal is stored; flat and conjugated forms are derived per call below.
         self.diagonal = diagonal
-        self._diag_flat = diagonal.reshape((prod(self.domain.shape),))
-        dtype = self.ops.get_dtype(diagonal)
-        self._diag_adjoint = (
-            self.ops.conj(diagonal) if self.ops.is_complex_dtype(dtype) else diagonal
-        )
-        self._diag_adjoint_flat = self._diag_adjoint.reshape((prod(self.domain.shape),))
+        self._is_complex = self.ops.is_complex_dtype(self.ops.get_dtype(diagonal))
         self._elementwise = type(self.domain) in _VECTOR_SPACES
         self._mode = self._select_mode()
+
+    # Derived per call: a stored copy goes stale after an in-place update or a pickle round trip,
+    # and keeps an autograd graph that a first backward frees.
+    @property
+    def _diag_flat(self) -> Any:
+        return self.diagonal.reshape((prod(self.domain.shape),))
+
+    @property
+    def _diag_adjoint(self) -> Any:
+        return self.ops.conj(self.diagonal) if self._is_complex else self.diagonal
+
+    @property
+    def _diag_adjoint_flat(self) -> Any:
+        return self._diag_adjoint.reshape((prod(self.domain.shape),))
 
     def _select_mode(self) -> _DiagonalMode:
         """Select the diagonal computation mode once for this operator."""
@@ -152,12 +161,11 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
             return _DiagonalMode.WEIGHTED_FUSED
         return _DiagonalMode.GENERAL_METRIC
 
-    @cached_property
+    @property
     def A(self) -> DenseArray:
         """Dense tensor representation of this diagonal operator."""
         return self.to_dense()
 
-    rvapply = _output_checked_rvapply
 
     def to_matrix(self) -> DenseArray:
         """Return the flattened dense diagonal matrix representation."""

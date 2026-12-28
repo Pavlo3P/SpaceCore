@@ -18,7 +18,7 @@ from ._linear import LinearFunctional
 from ..mapping import Scalar, ScaledNode, SumNode, ZeroNode, make_scaled_of, make_sum_of, register
 from .._checks import CheckLevel, minimum_check_level
 from ..contextual import Context
-from ..mapping._lazy_algebra import is_scalar_like, scalar_eq
+from ..mapping._lazy_algebra import is_scalar_like
 
 
 def _require_factors(left: Any, right: Any) -> None:
@@ -55,7 +55,7 @@ class ScaledFunctional(ScaledNode, Functional):
         Validation level; the ambient default when omitted.
     """
 
-    _fields = ("scalar", "functional:operand")
+    _fields = ("scalar:_factor", "functional:_child")
     _dynamic = ("scalar", "functional")
 
     def __init__(self, scalar: Any, functional: Functional, check_level: CheckLevel | None = None) -> None:
@@ -63,8 +63,8 @@ class ScaledFunctional(ScaledNode, Functional):
         self.codomain._check_member(scalar)
 
     def _convert(self, new_ctx: Context) -> "ScaledFunctional":
-        scalar = self.codomain.convert(new_ctx).ctx.asarray(self.scalar)
-        return type(self)(scalar, self.functional.convert(new_ctx), self.check_level)
+        scalar = self.codomain.convert(new_ctx).ctx.asarray(self._factor)
+        return type(self)(scalar, self._child.convert(new_ctx), self.check_level)
 
     @property
     def functional(self) -> Functional:
@@ -155,7 +155,7 @@ class SumFunctional(SumNode, Functional):
         """Return the domain-sum of the term gradients (combined via the domain's add)."""
         # Constant terms have zero gradient and are skipped, so ``F + c`` costs no extra add.
         grads = [term._grad_core(x, *args, **kwargs) for term in self.terms if not isinstance(term, ConstantFunctional)]
-        return reduce(self.domain._add_core, grads) if grads else self.domain.zeros()
+        return reduce(self.domain._add_core, grads) if grads else self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(sum values, domain-sum grads)`` from one fused pass per term."""
@@ -170,7 +170,7 @@ class SumFunctional(SumNode, Functional):
             value, grad = term._value_and_grad_core(x, *args, **kwargs)
             value_total = value if value_total is None else value_total + value
             grad_total = grad if grad_total is None else domain._add_core(grad_total, grad)
-        return value_total, domain.zeros() if grad_total is None else grad_total
+        return value_total, domain._zeros_core() if grad_total is None else grad_total
 
 
     def _derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> LinearFunctional:
@@ -224,11 +224,11 @@ class ZeroFunctional(ZeroNode, Functional):
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Return the domain's zero element."""
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(0, X.zeros())``."""
-        return self._value_core(x, *args, **kwargs), self.domain.zeros()
+        return self._value_core(x, *args, **kwargs), self.domain._zeros_core()
 
 
 class ConstantFunctional(Functional):
@@ -276,11 +276,19 @@ class ConstantFunctional(Functional):
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Return the domain's zero element (a constant has zero derivative)."""
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(constant, X.zeros())``."""
-        return self._value_core(x, *args, **kwargs), self.domain.zeros()
+        return self._value_core(x, *args, **kwargs), self.domain._zeros_core()
+
+
+class _SubtractedConstant(ConstantFunctional):
+    """Keep the supplied offset live and apply its sign at evaluation."""
+
+    def _value_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
+        return -super()._value_core(x, *args, **kwargs)
+
 
 def make_constant_functional(
     dom: Any,
@@ -307,7 +315,7 @@ def make_constant_functional(
     # A zero constant is the additive identity, kept as ZeroFunctional.
     if not is_scalar_like(constant):
         raise TypeError(f"constant must be scalar-like, got {type(constant).__name__}.")
-    if scalar_eq(constant, 0):
+    if isinstance(constant, Number) and constant == 0:
         return ZeroFunctional(dom, ctx)
     return ConstantFunctional(dom, constant, ctx)
 
@@ -328,14 +336,20 @@ def make_shifted_functional(functional: Functional, offset: Any) -> Functional:
     Functional
         The shifted functional.
     """
+    return _shift(functional, offset, ConstantFunctional)
+
+
+def _shift(functional: Functional, offset: Any, kind: type) -> Functional:
     if not isinstance(functional, Functional):
         raise TypeError(f"functional must be a Functional, got {type(functional).__name__}.")
     if not is_scalar_like(offset):
         raise TypeError(f"offset must be scalar-like, got {type(offset).__name__}.")
-    if scalar_eq(offset, 0):
-        return functional
-    constant = ConstantFunctional(functional.domain, offset, functional.ctx,
-                                  check_level=functional.check_level)
+    if isinstance(offset, Number):
+        if offset == 0:
+            return functional
+        if kind is _SubtractedConstant:
+            kind, offset = ConstantFunctional, -offset
+    constant = kind(functional.domain, offset, functional.ctx, check_level=functional.check_level)
     return make_functional_sum((functional, constant))
 
 
@@ -434,13 +448,13 @@ def make_functional_product(left: Functional, right: Functional) -> Functional:
     # Validate BEFORE any collapse, so a mismatch is never swallowed by the shortcuts.
     _require_factors(left, right)
 
-    # Structural shortcuts: a zero factor gives zero, a constant factor gives scaling.
+    # A subtracted constant keeps its sign on the operand so its tensor stays live.
     if isinstance(left, ZeroFunctional) or isinstance(right, ZeroFunctional):
         return ZeroFunctional(left.domain, left.ctx)
     if isinstance(left, ConstantFunctional):
-        return make_scaled_functional(left.constant, right)
+        return make_scaled_functional(left.constant, -right if isinstance(left, _SubtractedConstant) else right)
     if isinstance(right, ConstantFunctional):
-        return make_scaled_functional(right.constant, left)
+        return make_scaled_functional(right.constant, -left if isinstance(right, _SubtractedConstant) else left)
     return ProductFunctional(left, right)
 
 
@@ -448,7 +462,6 @@ class _ScaledLinearFunctional(ScaledFunctional, LinearFunctional):
     """Linear algebra preserves the linear-functional contract."""
 
     _derivative_core = LinearFunctional._derivative_core
-    _grad_core = LinearFunctional._grad_core
     _vgrad_core = LinearFunctional._vgrad_core
     _value_and_grad_core = Functional._value_and_grad_core
     _value_and_derivative_core = Functional._value_and_derivative_core
@@ -462,7 +475,6 @@ class _SumLinearFunctional(SumFunctional, LinearFunctional):
     """Sum evaluated lazily, with a representer only when all terms have one."""
 
     _derivative_core = LinearFunctional._derivative_core
-    _grad_core = LinearFunctional._grad_core
     _vgrad_core = LinearFunctional._vgrad_core
     _value_and_grad_core = Functional._value_and_grad_core
     _value_and_derivative_core = Functional._value_and_derivative_core
@@ -489,6 +501,7 @@ Functional._Sum, Functional._Scaled, Functional._Zero = SumFunctional, ScaledFun
 
 register("add", Functional, Functional, lambda f, g: make_functional_sum((f, g)))
 register("add", Functional, Scalar, make_shifted_functional)
+register("sub", Functional, Scalar, lambda f, s: _shift(f, s, _SubtractedConstant))
 register("add", Scalar, Functional, lambda s, f: make_shifted_functional(f, s))
 register("mul", Scalar, Functional, make_scaled_functional)
 register("mul", Functional, Scalar, lambda f, s: make_scaled_functional(s, f))

@@ -1,4 +1,4 @@
-"""Elements: checked once at the seam, arithmetic closed in the space, representation per subclass."""
+"""Elements: checked once at the seam, arithmetic closed in the space, representation in the payload."""
 import numpy as np
 import pytest
 
@@ -24,69 +24,73 @@ def H():
 
 def test_dense_arithmetic_matches_numpy(H):
     a, b = herm(), herm()
-    x, y = sc.DenseElement(H, a), sc.DenseElement(H, b)
-    assert isinstance(x - 2.0 * y, sc.DenseElement)
-    np.testing.assert_allclose((x - 2.0 * y).array, a - 2.0 * b)
-    np.testing.assert_allclose((-x).array, -a)
-    np.testing.assert_allclose(sum([x, y]).array, a + b)
+    x, y = H.element(a), H.element(b)
+    assert isinstance(x - 2.0 * y, sc.Element)
+    np.testing.assert_allclose((x - 2.0 * y).value, a - 2.0 * b)
+    np.testing.assert_allclose((-x).value, -a)
+    np.testing.assert_allclose(sum([x, y]).value, a + b)
 
 
 def test_low_rank_stays_factored(H):
-    p, q = sc.LowRankElement(H, *factors(1)), sc.LowRankElement(H, *factors(2))
+    p, q = H.element(factors(1)), H.element(factors(2))
     s = p + q
-    assert isinstance(s, sc.LowRankElement) and s.U.shape == (3, 3)
-    np.testing.assert_allclose(s.densify(), p.densify() + q.densify())
-    assert isinstance(3.0 * s, sc.LowRankElement)
-    np.testing.assert_allclose((3.0 * s).densify(), 3.0 * s.densify())
+    assert isinstance(s.payload, sc.Factors) and s.payload.U.shape == (3, 3)
+    np.testing.assert_allclose(H.densify(s).value, H.densify(p).value + H.densify(q).value)
+    assert isinstance((3.0 * s).payload, sc.Factors)
+    np.testing.assert_allclose(H.densify(3.0 * s).value, 3.0 * H.densify(s).value)
 
 
 def test_mixed_representations_fall_back_to_dense(H):
-    a, p = herm(), sc.LowRankElement(H, *factors(2))
-    for s in (sc.DenseElement(H, a) + p, p + sc.DenseElement(H, a)):
-        assert isinstance(s, sc.DenseElement)
-        np.testing.assert_allclose(s.array, a + p.densify())
+    a, p = herm(), H.element(factors(2))
+    for s in (H.element(a) + p, p + H.element(a)):
+        assert not isinstance(s.payload, sc.Factors)
+        np.testing.assert_allclose(s.value, a + H.densify(p).value)
 
 
 def test_scalar_field_guard_and_numpy_scalars(H):
-    assert isinstance(np.float64(2.0) * sc.DenseElement(H, herm()), sc.DenseElement)
-    for x in (sc.DenseElement(H, herm()), sc.LowRankElement(H, *factors(2))):
+    assert isinstance(np.float64(2.0) * H.element(herm()), sc.Element)
+    for x in (H.element(herm()), H.element(factors(2))):
         with pytest.raises(sc.SpaceValidationError):
             1j * x
 
 
 def test_unsupported_operations_raise(H):
-    x = sc.DenseElement(H, herm())
+    x = H.element(herm())
     for undefined in (lambda: x * x, lambda: x + herm(), lambda: x @ x):
         with pytest.raises(TypeError):
             undefined()
     real = sc.HermitianSpace(3, ctx=sc.Context(sc.NumpyOps(), dtype=np.float64))
     with pytest.raises(sc.SpaceValidationError):
-        x + sc.DenseElement(real, np.eye(3))  # a different space
+        x + real.element(np.eye(3))  # a different space
 
 
-def test_membership_checked_at_construction(H):
+def test_membership_checked_by_space_element_not_by_the_constructor(H):
     with pytest.raises(sc.SpaceValidationError):
-        sc.DenseElement(H, rng.standard_normal((3, 3)) + 1j)  # not Hermitian
+        H.element(rng.standard_normal((3, 3)) + 1j)  # not Hermitian
     with pytest.raises(sc.SpaceValidationError):
-        sc.LowRankElement(H, np.ones((3, 1), complex), np.array([1j]))  # complex weights
+        H.element((np.ones((3, 1), complex), np.array([1j])))  # complex weights
     with pytest.raises(sc.SpaceValidationError):
-        sc.LowRankElement(sc.DenseCoordinateSpace((3, 3), H.ctx), *factors(1))
+        sc.DenseCoordinateSpace((3, 3), H.ctx).element(factors(1))
+    assert sc.Element(H, np.ones((3, 2))).space is H  # the constructor does not check
 
 
-def test_context_is_the_space_context(H):
-    x = sc.LowRankElement(H, *factors(2))
-    assert x.ctx == H.ctx and x.check_level == H.check_level
-    y = x.convert(sc.Context(sc.NumpyOps(), dtype=np.complex64))
-    assert y.U.dtype == np.complex64 and y.d.dtype == np.float32  # real weights stay real
-    assert y.space.dtype == np.complex64
+def test_element_refers_to_its_space_and_gives_its_data_back(H):
+    U, d = factors(2)
+    x = H.element((U, d))
+    assert x.space is H and isinstance(x.value, sc.Factors)
+    assert x.payload.U is U and x.payload.d is d
+    a = herm()
+    assert H.element(a).value is a and H.element(a)[0, 1] == a[0, 1]
 
 
 def test_operator_application(H):
     A = sc.DenseLinOp(H.ctx.asarray(2.0 * np.eye(9).reshape(3, 3, 3, 3)), H, H, H.ctx)
-    p = sc.LowRankElement(H, *factors(2))
-    y = A @ p
-    assert isinstance(y, sc.DenseElement) and y.space == H
-    np.testing.assert_allclose(y.array, 2.0 * p.densify())
+    p = H.element(factors(2))
+    with pytest.raises(sc.CapabilityError, match="densify"):
+        A @ p  # nothing densifies implicitly
+    y = A @ H.densify(p)
+    assert isinstance(y, sc.Element) and y.space == H
+    np.testing.assert_allclose(y.value, 2.0 * H.densify(p).value)
 
 
 def test_jit_sees_through_elements():
@@ -96,23 +100,23 @@ def test_jit_sees_through_elements():
     # DenseCoordinateSpace: its checks are structural, so they are trace-safe.
     S = sc.DenseCoordinateSpace((3, 3), ctx=sc.Context(sc.JaxOps(), dtype=jnp.float32))
     a = jnp.asarray(rng.standard_normal((3, 3)), dtype=jnp.float32)
-    y = jax.jit(lambda u, v: (u + v) * 2.0)(sc.DenseElement(S, a), sc.DenseElement(S, a))
-    assert isinstance(y, sc.DenseElement)
-    np.testing.assert_allclose(np.asarray(y.array), 4.0 * np.asarray(a), rtol=1e-6)
+    y = jax.jit(lambda u, v: (u + v) * 2.0)(S.element(a), S.element(a))
+    assert isinstance(y, sc.Element) and y.space == S
+    np.testing.assert_allclose(np.asarray(y.value), 4.0 * np.asarray(a), rtol=1e-6)
 
 
 @pytest.mark.parametrize("shape", [(3,), (2, 3, 1)])
 @pytest.mark.regression("lowrank-validation")
 def test_low_rank_requires_one_matrix(H, shape):
     with pytest.raises(sc.SpaceValidationError, match="Factors"):
-        sc.LowRankElement(H, np.ones(shape), np.ones(1))
+        H.element((np.ones(shape), np.ones(1)))
 
 
 @pytest.mark.regression("lowrank-validation")
 def test_low_rank_respects_real_storage():
     R = sc.HermitianSpace(2, ctx=sc.Context(sc.NumpyOps(), np.float64))
     with pytest.raises(sc.SpaceValidationError):
-        sc.LowRankElement(R, np.array([[1.], [1j]]), np.ones(1))
+        R.element((np.array([[1.], [1j]]), np.ones(1)))
 
 
 @pytest.mark.regression("element-domain-geometry")
@@ -120,12 +124,11 @@ def test_operator_rejects_element_from_different_geometry():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     X = sc.DenseCoordinateSpace((2,), ctx)
     Y = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([1., 2.])))
-    with pytest.raises(sc.SpaceValidationError, match="domain"):
-        sc.IdentityLinOp(X) @ sc.DenseElement(Y, Y.zeros())
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element of"):
+        sc.IdentityLinOp(X) @ Y.zeros()
 
 
 @pytest.mark.regression("lowrank-real-scalar")
-@pytest.mark.covers("LowRankElement.__rmul__")
 def test_lowrank_scaling_by_complex_typed_real_scalar_keeps_real_weights():
     """Regression `lowrank-real-scalar`: (2+0j) * x must stay a valid low-rank element."""
     import numpy as np
@@ -133,11 +136,11 @@ def test_lowrank_scaling_by_complex_typed_real_scalar_keeps_real_weights():
 
     ctx = sc.Context(sc.NumpyOps(), np.complex128)
     H = sc.HermitianSpace(2, ctx=ctx)
-    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), np.ones(1))
+    x = H.element((ctx.asarray([[1], [0]]), np.ones(1)))
     y = (2 + 0j) * x
-    assert not np.iscomplexobj(y.d)
-    sc.LowRankElement(H, y.U, y.d)  # reconstructs: the factors are still valid
-    np.testing.assert_allclose(y.densify(), 2 * x.densify())
+    assert not np.iscomplexobj(y.payload.d)
+    H.element(y.value)  # reconstructs: the factors are still valid
+    np.testing.assert_allclose(H.densify(y).value, 2 * H.densify(x).value)
 
 
 def test_lowrank_unchecked_complex_scaling_is_not_coerced():
@@ -147,8 +150,8 @@ def test_lowrank_unchecked_complex_scaling_is_not_coerced():
 
     ctx = sc.Context(sc.NumpyOps(), np.complex128)
     H = sc.HermitianSpace(2, ctx=ctx, check_level="none")
-    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), np.ones(1))
-    assert ((1 + 2j) * x).d[0] == 1 + 2j
+    x = H.element((ctx.asarray([[1], [0]]), np.ones(1)))
+    assert ((1 + 2j) * x).payload.d[0] == 1 + 2j
 
 
 def test_lowrank_traced_complex_scaling_is_not_coerced():
@@ -160,13 +163,13 @@ def test_lowrank_traced_complex_scaling_is_not_coerced():
     cdtype = np.complex128 if jax.config.read("jax_enable_x64") else np.complex64
     ctx = sc.Context(sc.JaxOps(), cdtype)
     H = sc.HermitianSpace(2, ctx=ctx)
-    x = sc.LowRankElement(H, ctx.asarray([[1], [0]]), jax.numpy.asarray([1.0]))
-    d = jax.jit(lambda s: (s * x).d)(jax.numpy.asarray(1 + 2j))
+    x = H.element((ctx.asarray([[1], [0]]), jax.numpy.asarray([1.0])))
+    d = jax.jit(lambda s: (s * x).payload.d)(jax.numpy.asarray(1 + 2j))
     assert complex(d[0]) == 1 + 2j
 
 
 @pytest.mark.regression("lowrank-validation")
-@pytest.mark.covers("LowRankElement")
+@pytest.mark.covers("Factors")
 @pytest.mark.parametrize("foreign_factor", ["U", "d"])
 def test_low_rank_rejects_a_factor_from_another_backend(H, foreign_factor):
     torch = pytest.importorskip("torch")
@@ -176,7 +179,7 @@ def test_low_rank_rejects_a_factor_from_another_backend(H, foreign_factor):
     else:
         d = torch.as_tensor(d)
     with pytest.raises(sc.SpaceValidationError, match="dense"):
-        sc.LowRankElement(H, U, d)
+        H.element((U, d))
 
 
 def _representation_cases():
@@ -186,33 +189,32 @@ def _representation_cases():
     d = np.array([1.5, -.5])
     matrix = (U * d) @ U.conj().T
     return [
-        GeneratedCase(sc.DenseElement(space, matrix.copy()), {"matrix": matrix}, id="dense"),
-        GeneratedCase(sc.LowRankElement(space, U, d), {"matrix": matrix}, id="signed-factors"),
+        GeneratedCase(space.element(matrix.copy()), {"matrix": matrix}, id="dense"),
+        GeneratedCase(space.element((U, d)), {"matrix": matrix}, id="signed-factors"),
     ]
 
 
 @pytest.mark.parametrize("case", _representation_cases(), ids=lambda case: case.id)
-@pytest.mark.covers("Element", "Element.densify", "Element.convert", "Element.same_math",
-                   "Element.ctx", "Element.dtype", "Element.ops", "Element.check_level",
+@pytest.mark.covers("Element", "Element.value", "Element.__truediv__",
                    "Element.tree_flatten", "Element.tree_unflatten",
+                   "HermitianSpace.element", "HermitianSpace.densify",
                    "Algebraic.__add__", "Algebraic.__radd__", "Algebraic.__sub__", "Algebraic.__rsub__",
                    "Algebraic.__mul__", "Algebraic.__rmul__", "Algebraic.__neg__",
                    "Algebraic.__matmul__", "Algebraic.__rmatmul__")
 def test_stored_representation_obeys_member_and_algebra_contracts(case):
     x, matrix = case.obj, case.reference["matrix"]
-    assert x.ctx == x.space.ctx and x.ops.family == "numpy"
-    assert x.dtype == np.complex128 and x.check_level == "standard"
+    space = x.space
+    assert x.value is x.payload
     children, aux = x.tree_flatten()
     rebuilt = type(x).tree_unflatten(aux, children)
-    assert type(rebuilt) is type(x) and x.same_math(rebuilt)
-    np.testing.assert_allclose(rebuilt.densify(), matrix)
-    converted = x.convert(sc.Context(sc.NumpyOps(), np.complex64))
-    assert converted.dtype == np.complex64 and not x.same_math(converted)
-    np.testing.assert_allclose(converted.densify(), matrix, rtol=1e-6)
+    assert type(rebuilt) is type(x) and rebuilt.space is space and rebuilt.payload is x.payload
+    np.testing.assert_allclose(space.densify(rebuilt).value, matrix)
     assert 0 + x is x
     for result, expected in ((x + x, 2 * matrix), (x - x, np.zeros_like(matrix)),
                              (0 - x, -matrix), (-x, -matrix), (.5 * x, .5 * matrix),
-                             (x * 3, 3 * matrix), (x.__rmatmul__(sc.IdentityLinOp(x.space)), matrix)):
-        np.testing.assert_allclose(result.densify(), expected, atol=1e-12)
+                             (x * 3, 3 * matrix), (x / 2, .5 * matrix),
+                             (x.__rmatmul__(sc.IdentityLinOp(space)), matrix)):
+        assert isinstance(result.payload, sc.Factors) == isinstance(x.payload, sc.Factors)
+        np.testing.assert_allclose(space.densify(result).value, expected, atol=1e-12)
     with pytest.raises(TypeError):
         _ = x @ object()

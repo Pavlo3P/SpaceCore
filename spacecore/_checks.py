@@ -117,121 +117,101 @@ def checked_method(
     arg_positions: int | tuple[int, ...] | None = None,
     in_batched: bool = False,
     out_batched: bool = False,
-    out_batched_scalar: bool = False,
+    check_out: bool = True,
     core: str | None | object = _DEFAULT_CORE,
 ) -> Callable[[_Method], _Method]:
     """
-    Build a decorator that checks a method's inputs and outputs against spaces.
+    Build a decorator that takes elements in, runs the method on their payloads, and returns elements.
 
-    Checks follow ``self.check_level``; at ``"none"`` the wrapper calls the method directly.
+    The selected arguments must be elements of ``in_space``; the method body receives their
+    payloads. A result in ``out_space`` is checked for membership and returned as an element
+    of that space. Checks follow ``self.check_level``; at ``"none"`` only the unwrap and wrap run.
 
     Parameters
     ----------
     in_space : str or None, optional
-        Attribute of ``self`` holding the input space, ``"self"``, or ``None`` for no input check.
+        Attribute of ``self`` holding the input space, ``"self"``, or ``None`` when no argument is an element.
     out_space : str or None, optional
-        Attribute of ``self`` holding the output space, ``"self"``, or ``None`` for no output check.
+        Attribute of ``self`` holding the output space, ``"self"``, or ``None`` when the result is not an element.
     arg_positions : int, tuple of int, or None, optional
-        Positions in ``*args`` checked against ``in_space``; ``(0,)`` by default.
+        Positions in ``*args`` holding elements of ``in_space``; ``(0,)`` by default.
     in_batched : bool, optional
-        Check inputs as leading-axis batches.
+        The inputs are elements of ``in_space.stacked(N)``.
     out_batched : bool, optional
-        Check outputs as leading-axis batches.
-    out_batched_scalar : bool, optional
-        Check the output has shape ``(N,)`` for an input batch of size ``N``; needs ``in_space``.
+        The output is an element of ``out_space.stacked(N)``.
+    check_out : bool, optional
+        Check the result for membership. ``False`` for operations a space is closed under.
     core : str or None, optional
         The check-free core this public method calls, ``_<name>_core`` by default; ``None``
-        when it has none. Recorded for :func:`install_public_checks`.
+        when it has none. A subclass may override a public method only when it has none
+        (:func:`install_public_checks`).
 
     Returns
     -------
     Callable[[_Method], _Method]
         The decorator.
     """
-    if out_batched_scalar and in_space is None:
-        # TypeError, matching ``require_mutually_exclusive``: both are misuse of
-        # the decorator's argument combination, not a bad runtime value.
-        raise TypeError("out_batched_scalar requires in_space to locate the batch size.")
-    # Precompute which arguments to check, so the wrapper stays cheap.
     positions = (
         (0,) if arg_positions is None
         else (arg_positions,) if isinstance(arg_positions, int)
         else tuple(arg_positions)
     )
-    # Resolve positions to a single-element fast path or a tuple iteration.
-    single_pos = positions[0] if len(positions) == 1 else None
-    # The batch size for out_batched_scalar comes from the first checked input.
     batch_pos = positions[0]
     last_pos = max(positions)
 
     def decorate(method: _Method) -> _Method:
-        # Parameter names after ``self``, to find a checked argument passed by keyword.
+        # Parameter names after ``self``, to find an element argument passed by keyword.
         names = tuple(inspect.signature(method).parameters)[1:]
 
         @wraps(method)
         def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-            # Fast path: ``check_level == "none"`` means no validation on either side.
             level: CheckLevel = getattr(self, "check_level", "standard")
-            if level == "none":
-                return method(self, *args, **kwargs)
-            level = effective_check_level(level, getattr(self, "ops", None))
-            if level == "none":
-                return method(self, *args, **kwargs)
-            if len(args) <= last_pos:
-                # A checked argument came by keyword: pass the leading ones positionally.
-                lead = [name for name in names[len(args):last_pos + 1] if name in kwargs]
-                args = args + tuple(kwargs.pop(name) for name in lead)
+            if level != "none":
+                level = effective_check_level(level, getattr(self, "ops", None))
+            checks = level != "none"
 
-            # Check the selected inputs: element membership, or batch membership.
             if in_space is not None:
-                check_target = self if in_space == "self" else getattr(self, in_space)
-                if in_batched:
-                    from ._batching import _check_batched
+                if len(args) <= last_pos:
+                    # An element came by keyword: pass the leading ones positionally.
+                    lead = [name for name in names[len(args):last_pos + 1] if name in kwargs]
+                    args = args + tuple(kwargs.pop(name) for name in lead)
+                in_target = self if in_space == "self" else getattr(self, in_space)
+                payloads = list(args)
+                for pos in positions:
+                    # The payload goes to the core as stored: nothing is converted on the way in.
+                    payloads[pos] = in_target._unwrap(args[pos], checks, in_batched)
+                    # Batched arguments belong to one stack, so no count can broadcast against another.
+                    if checks and in_batched and pos != batch_pos and args[pos].space != args[batch_pos].space:
+                        raise ValueError(
+                            f"Batched arguments belong to different stacks: {args[batch_pos].space!r} and {args[pos].space!r}."
+                        )
+                args = payloads
 
-                    if single_pos is not None:
-                        _check_batched(check_target, args[single_pos])
-                    else:
-                        for pos in positions:
-                            _check_batched(check_target, args[pos])
-                else:
-                    check_member = check_target._check_member
-                    if single_pos is not None:
-                        check_member(args[single_pos])
-                    else:
-                        for pos in positions:
-                            check_member(args[pos])
-
-            # Run the method, then check its output the same way.
             y = method(self, *args, **kwargs)
 
-            if out_space is not None:
-                out_target = self if out_space == "self" else getattr(self, out_space)
-                if out_batched:
-                    from ._batching import _check_batched
+            if out_space is None:
+                return y
+            out_target = self if out_space == "self" else getattr(self, out_space)
+            if out_batched:
+                from ._batching import _leading_batch_size
 
-                    _check_batched(out_target, y)
-                else:
-                    out_target._check_member(y)
+                # The input fixes the count, so a core cannot drop a row or add an axis unnoticed.
+                count = (_leading_batch_size(in_target, args[batch_pos], require_axis=True) if in_batched
+                         else _leading_batch_size(out_target, y, require_axis=True))
+                return out_target._wrap_batch(y, count, level if check_out else "none")
+            if checks and check_out:
+                out_target._check_member(y)
+            return out_target._wrap(y)
 
-            # A batched scalar output must have shape (N,).
-            if out_batched_scalar and check_level_at_least(level, "standard"):
-                from ._batching import _check_scalar_shape, _leading_batch_size
-
-                batch_target = self if in_space == "self" else getattr(self, cast(str, in_space))
-                _check_scalar_shape(y, (_leading_batch_size(batch_target, args[batch_pos]),))
-
-            return y
-
-        mark_checked(wrapper, decorate, f"_{method.__name__}_core" if core is _DEFAULT_CORE else core)
+        mark_checked(wrapper, f"_{method.__name__}_core" if core is _DEFAULT_CORE else core)
         return cast(_Method, wrapper)
 
     return decorate
 
 
-def mark_checked(wrapper: Any, rewrap: Callable[[Any], Any], core: Any) -> None:
-    """Record on a checked public method how to re-check an override and which core it calls."""
+def mark_checked(wrapper: Any, core: Any) -> None:
+    """Record on a checked public method which core it calls."""
     wrapper._spacecore_checked = True
-    wrapper._spacecore_rewrap = rewrap
     wrapper._spacecore_core = core
 
 
@@ -245,48 +225,23 @@ def _call_method_body(owner: Any, name: str, *args: Any) -> Any:
 
 
 def install_public_checks(cls: type) -> None:
-    """Give each public method ``cls`` overrides the checks of the checked method it replaces.
+    """Refuse a subclass that overrides a checked public method: it implements the core.
 
-    Families implement ``_*_core`` methods. A class that overrides a public checked
-    method instead, without decorating it, has that override installed as its core and
-    the public name restored to the base's checked method, so internal paths (which call
-    cores) and public calls both see it. An override that calls ``super().<same name>``
-    cannot be a core (the base method would call it back), so it is re-checked in place; so is one
-    whose class also defines the core, or whose base method has no core. Runs from
-    ``ContextBound.__init_subclass__``, so it covers spaces, operators and functionals.
+    Public methods are checked wrappers over check-free ``_*_core`` methods, and every
+    internal path (batching, sums, scaling, composition) calls the cores. An override of
+    the public method would be seen by direct calls only, so it is rejected at class
+    creation. SpaceCore's own classes may redeclare a public method with
+    ``@checked_method`` to change its checks. Runs from ``ContextBound.__init_subclass__``,
+    so it covers spaces, operators and functionals.
     """
-    for name, method in list(vars(cls).items()):
+    library = cls.__module__.split(".")[0] == "spacecore"
+    for name, method in vars(cls).items():
         if name.startswith("_") or not inspect.isfunction(method):
             continue
-        if getattr(method, "_spacecore_checked", False):
-            _restore_core_of_assigned(cls, name, method)
+        base = next((vars(b)[name] for b in cls.__mro__[1:] if name in vars(b)), None)
+        core = getattr(base, "_spacecore_core", None)
+        if core is None or method is base or (library and getattr(method, "_spacecore_checked", False)):
             continue
-        for base in cls.__mro__[1:]:
-            checked = vars(base).get(name)
-            rewrap = getattr(checked, "_spacecore_rewrap", None)
-            if rewrap is None:
-                continue
-            core = checked._spacecore_core
-            # ``super().<name>(...)`` would reach the base method, which calls the core back.
-            calls_super = "__class__" in method.__code__.co_freevars and name in method.__code__.co_names
-            # Map onto a core only where the base method really delegates to one.
-            if core is None or core in vars(cls) or calls_super or not hasattr(cls, core):
-                setattr(cls, name, rewrap(method))
-            else:
-                setattr(cls, core, method)
-                setattr(cls, name, checked)
-            break
-
-
-def _restore_core_of_assigned(cls: type, name: str, checked: Any) -> None:
-    # ``name = Base.name`` restores Base's behaviour, so it also restores Base's core.
-    core = getattr(checked, "_spacecore_core", None)
-    if core is None or core in vars(cls):
-        return
-    # The defining class, not a subclass that merely re-installed the same wrapper.
-    owner_name = checked.__qualname__.rpartition(".")[0]
-    for base in cls.__mro__[1:]:
-        if base.__qualname__ == owner_name and vars(base).get(name) is checked:
-            if core in vars(base):
-                setattr(cls, core, vars(base)[core])
-            return
+        raise TypeError(
+            f"{cls.__qualname__}.{name} overrides a checked public method; implement {core} instead."
+        )

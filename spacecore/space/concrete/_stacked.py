@@ -162,11 +162,11 @@ class StackedSpace(PyTreeNode, CoordinateSpace):
         """Return membership checks local to stacked dense coordinate spaces."""
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck(), _StackedMembership("copies")
 
-    def zeros(self) -> DenseArray:
+    def _zeros_core(self) -> DenseArray:
         """Return the stacked zero element."""
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
-    def ones(self) -> DenseArray:
+    def _ones_core(self) -> DenseArray:
         """Return the stacked all-ones element."""
         return self.ops.ones(self.shape, dtype=self.dtype)
 
@@ -308,10 +308,10 @@ class _StackedJordanMixin(_StackedHostMixin):
         # Reduce only the copy axis; leading batch axes are preserved.
         return self.ops.prod(dets, axis=-1)
 
-    def unit(self) -> Any:
+    def _unit_core(self) -> Any:
         """Return the stacked identity: ``base.unit()`` replicated across every copy."""
         base = cast(JordanAlgebraSpace, self.base)
-        return self.ops.broadcast_to(base.unit(), self.shape)
+        return self.ops.broadcast_to(base._unit_core(), self.shape)
 
 
 def _guarded_init(self, base, count, ctx=None, check_level=None):
@@ -394,10 +394,10 @@ class _ElementStack(VectorSpace):
         for i in range(self.count):
             self.base.check_member(_copy(x, i))
 
-    def zeros(self) -> Any:
+    def _zeros_core(self) -> Any:
         from ..._batching import _broadcast_space_element
 
-        return _broadcast_space_element(self.base, self.base.zeros(), self.count)
+        return _broadcast_space_element(self.base, self.base._zeros_core(), self.count)
 
     # No copies: eager vmap cannot run an empty batch, and the result is the empty input.
     def _add_core(self, x: Any, y: Any) -> Any:

@@ -39,14 +39,14 @@ class TestFlattenUnflatten:
     def test_unflatten_inverts_flatten(self, numpy_ctx, shape):
         space = sc.DenseCoordinateSpace(shape, numpy_ctx)
         x = numpy_ctx.asarray(np.arange(space.size, dtype=float).reshape(shape))
-        flat = space.flatten(x)
+        flat = space.flatten(space.element(x))
         assert tuple(flat.shape) == (space.size,)
-        np.testing.assert_allclose(space.unflatten(flat), x)
+        np.testing.assert_allclose(space.unflatten(flat).value, x)
 
     def test_flatten_returns_1d_array(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         x = numpy_ctx.asarray(np.arange(6.0).reshape(2, 3))
-        flat = space.flatten(x)
+        flat = space.flatten(space.element(x))
         assert flat.ndim == 1
 
 
@@ -57,7 +57,7 @@ class TestBatchedFlatten:
     def test_flatten_batch_collapses_trailing_shape(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         xs = numpy_ctx.asarray(np.arange(12.0).reshape(2, 2, 3))
-        out = space.flatten_batch(xs)
+        out = space.flatten_batch(space.stacked(2).element(xs))
         # Leading axis preserved; trailing collapsed to size.
         assert out.shape == (2, 6)
         np.testing.assert_allclose(out, np.asarray(xs).reshape(2, 6))
@@ -66,7 +66,8 @@ class TestBatchedFlatten:
         space = sc.DenseCoordinateSpace((2, 3), numpy_ctx)
         vs = numpy_ctx.asarray(np.arange(12.0).reshape(2, 6))
         out = space.unflatten_batch(vs)
-        assert out.shape == (2, 2, 3)
+        assert out.space == space.stacked(2)
+        assert out.value.shape == (2, 2, 3)
         # Round-trip
         np.testing.assert_allclose(space.flatten_batch(out), vs)
 

@@ -1,4 +1,4 @@
-"""One mechanism for every object type: an undecorated public override keeps the base checks."""
+"""Subclasses implement cores; overriding a checked public method is refused at class creation."""
 import numpy as np
 import pytest
 
@@ -9,72 +9,68 @@ def _space():
     return sc.DenseCoordinateSpace((2,), sc.Context(sc.NumpyOps(), dtype=np.float64))
 
 
-def test_linop_public_override_is_checked():
-    X = _space()
-
-    class _Doubling(sc.LinOp):
-        _fields = ("dom", "cod", "ctx")
-
-        def apply(self, x):  # undecorated public override
-            return 2.0 * x
-
-    A = _Doubling(X, X, X.ctx)
-    np.testing.assert_allclose(A.apply(X.ctx.asarray([1.0, 2.0])), [2.0, 4.0])
-    with pytest.raises(sc.SpaceValidationError):
-        A.apply(np.ones(3))
-
-
 @pytest.mark.parametrize("owner, name", [(sc.VectorSpace, "add"), (sc.LinOp, "apply"), (sc.Functional, "grad")])
 def test_checked_public_methods_record_their_core(owner, name):
     method = vars(owner)[name]
     assert method._spacecore_checked and method._spacecore_core == f"_{name}_core"
 
 
-def test_an_undecorated_override_becomes_the_core_so_internal_paths_use_it():
-    calls = []
+class _Total(sc.Functional):
+    _fields = ("dom", "ctx")
 
-    class _Counting(sc.DenseCoordinateSpace):
-        def flatten(self, x):  # older style: public, undecorated
-            calls.append(1)
-            return x.reshape((-1,))
-
-    X = _Counting((2,), sc.Context(sc.NumpyOps(), dtype=np.float64))
-    assert vars(_Counting)["_flatten_core"] is not sc.DenseCoordinateSpace._flatten_core
-    assert vars(_Counting)["flatten"] is vars(sc.CoordinateSpace)["flatten"]
-    A = sc.DenseLinOp(X.ctx.asarray(np.eye(2)), X, X, X.ctx)
-    A.apply(X.ctx.asarray([1.0, 2.0]))  # DenseLinOp's core flattens through the space core
-    assert calls
-    with pytest.raises(sc.SpaceValidationError):
-        X.flatten(np.ones(3))
+    def _value_core(self, x):
+        return self.ops.sum(x)
 
 
-def test_an_override_calling_super_on_its_own_name_stays_public():
-    class _Logged(sc.DenseCoordinateSpace):
-        def flatten(self, x):
-            return super().flatten(x)
-
-    assert "_flatten_core" not in vars(_Logged)
-    X = _Logged((2,), sc.Context(sc.NumpyOps(), dtype=np.float64))
-    np.testing.assert_allclose(X.flatten(X.ctx.asarray([1.0, 2.0])), [1.0, 2.0])
-    with pytest.raises(sc.SpaceValidationError):
-        X.flatten(np.ones(3))
+def _plain(self, x):
+    return 2.0 * self._value_core(x)
 
 
-def test_assigning_a_base_method_restores_the_base_core():
-    class _Native(sc.Functional):
-        _fields = ("dom", "ctx")
+def _calls_super(self, x):
+    return 2.0 * super(type(self), self).value(x)
 
-        def value(self, x):
-            return self.ops.sum(x)
 
-        def derivative_at(self, x):
-            return sc.InnerProductFunctional(self.ops.ones_like(x), self.domain, self.ctx)
+@pytest.mark.regression("undecorated-override-core-recursion")
+@pytest.mark.regression("delegating-override-wrong-batch")
+@pytest.mark.parametrize("body", [_plain, _calls_super])
+@pytest.mark.parametrize("decorated", [False, True])
+def test_overriding_a_public_method_is_refused(body, decorated):
+    value = sc.checked_method(in_space="domain", out_space="codomain")(body) if decorated else body
+    with pytest.raises(TypeError, match="implement _value_core"):
+        type("_Doubled", (_Total,), {"value": value})
 
-    class _Default(_Native):
-        derivative_at = sc.Functional.derivative_at
 
-        def grad(self, x):
-            return 3.0 * self.ops.ones_like(x)
+def test_overrides_are_refused_on_every_object_type():
+    with pytest.raises(TypeError, match="implement _apply_core"):
+        type("_Op", (sc.LinOp,), {"apply": lambda self, x: x})
+    with pytest.raises(TypeError, match="implement _flatten_core"):
+        type("_Space", (sc.DenseCoordinateSpace,), {"flatten": lambda self, x: x})
+    with pytest.raises(TypeError, match="implement _project_core"):
+        type("_Set", (sc.Set,), {"project": lambda self, x: x})
+
+
+def test_assigning_the_base_method_is_not_an_override():
+    class _Same(_Total):
+        value = _Total.value
 
     X = _space()
-    np.testing.assert_allclose(_Default(X).derivative_at(X.ctx.asarray([1.0, 2.0])).representer, [3.0, 3.0])
+    assert _Same(X, X.ctx).value(X.element(X.ctx.asarray([1.0, 2.0]))) == 3.0
+
+
+def test_a_core_is_seen_by_direct_batched_and_composite_evaluation():
+    class _Doubled(_Total):
+        def _value_core(self, x):
+            return 2.0 * super()._value_core(x)
+
+    X = _space()
+    f, x = _Doubled(X, X.ctx), X.element(X.ctx.asarray([1.0, 2.0]))
+    assert f.value(x) == 6.0
+    np.testing.assert_allclose(f.vvalue(X.stacked(2).element(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]]))), [6.0, 14.0])
+    assert (2 * f)(x) == 12.0
+    assert (f + f)(x) == 12.0
+    assert f.compose(sc.IdentityLinOp(X))(x) == 6.0
+    # Raw data is refused by the method; a non-member is refused where the element is built.
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+        f.value(np.ones(2))
+    with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+        X.element(np.ones(3))

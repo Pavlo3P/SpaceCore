@@ -74,7 +74,8 @@ def test_expected_names_are_exported():
         "DenseCoordinateSpace",
         "HermitianSpace",
         "TreeSpace",
-        "TreeElement",
+        "Element",
+        "Factors",
         "StackedSpace",
         "Space",
         "InnerProduct",
@@ -125,7 +126,8 @@ def test_top_level_objects_match_source_modules():
     assert sc.WeightedInnerProduct is space.WeightedInnerProduct
     assert sc.DenseCoordinateSpace is space.DenseCoordinateSpace
     assert sc.TreeSpace is space.TreeSpace
-    assert sc.TreeElement is space.TreeElement
+    assert sc.Element is space.Element
+    assert sc.Factors is space.Factors
     assert sc.StackedSpace is space.StackedSpace
     assert sc.TreeLinOp is linop.TreeLinOp
     assert sc.DenseLinOp is linop.DenseLinOp
@@ -145,4 +147,4 @@ def test_package_version_matches_project_metadata():
     assert metadata["tool"]["setuptools"]["dynamic"]["version"]["attr"] == (
         "spacecore._version.__version__"
     )
-    assert sc.__version__ == "0.5.1"
+    assert sc.__version__ == "0.6.0"

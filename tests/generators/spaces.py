@@ -276,31 +276,31 @@ class _CoordinateOnlySpace(sc.CoordinateSpace):
     def _local_checks(self) -> tuple[Any, ...]:
         return BackendCheck(), ShapeCheck(), FieldCheck(), DTypeCheck()
 
-    def zeros(self) -> Any:
+    def _zeros_core(self) -> Any:
         return self.ops.zeros(self.shape, dtype=self.dtype)
 
     def _add_core(self, x: Any, y: Any) -> Any:
         return x + y
 
-    def add_batch(self, x: Any, y: Any) -> Any:
+    def _add_batch_core(self, x: Any, y: Any) -> Any:
         return x + y
 
     def _scale_core(self, a: Any, x: Any) -> Any:
         return a * x
 
-    def scale_batch(self, a: Any, x: Any) -> Any:
+    def _scale_batch_core(self, a: Any, x: Any) -> Any:
         return a * x
 
-    def flatten(self, x: Any) -> Any:
+    def _flatten_core(self, x: Any) -> Any:
         return x.reshape((-1,))
 
-    def unflatten(self, vector: Any) -> Any:
+    def _unflatten_core(self, vector: Any) -> Any:
         return vector.reshape(self.shape)
 
-    def flatten_batch(self, values: Any) -> Any:
+    def _flatten_batch_core(self, values: Any) -> Any:
         return values.reshape((values.shape[0], -1))
 
-    def unflatten_batch(self, vectors: Any) -> Any:
+    def _unflatten_batch_core(self, vectors: Any) -> Any:
         return vectors.reshape((vectors.shape[0],) + self.shape)
 
     def _convert(self, new_ctx: sc.Context) -> _CoordinateOnlySpace:

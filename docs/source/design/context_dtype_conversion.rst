@@ -77,9 +77,24 @@ Where conversion happens
 ------------------------
 
 Constructors and explicit conversions can change array representation.
-``space.add`` and ``A.apply`` take their arguments as supplied. The object's
-check level determines which properties they validate. At ``"none"`` a
-backend error may surface later.
+``space.add`` and ``A.apply`` expect elements of their declared spaces.
+To move an element, call ``y = X.convert_element(x, new_ctx)``. Its owner
+is ``X.convert(new_ctx)``. The space converts a product leaf by leaf and
+keeps a factored Hermitian member in factored form. Even for a complex
+matrix, its weights stay real.
+
+.. code-block:: python
+
+   import numpy as np
+   import spacecore as sc
+
+   H = sc.HermitianSpace(2, ctx=sc.Context(sc.NumpyOps(), np.complex128))
+   x = H.element((H.ctx.asarray([[1.], [1j]]), np.array([-3.])))
+   target = sc.Context(sc.NumpyOps(), np.complex64)
+   y = H.convert_element(x, target)
+   assert y.space == H.convert(target)
+   assert y.value.U.dtype == np.complex64
+   assert y.value.d.dtype == np.float32
 
 * ``ctx.asarray(x)`` builds a dense array in ``ctx``. ``ctx.assparse(x)``
   builds a sparse one.

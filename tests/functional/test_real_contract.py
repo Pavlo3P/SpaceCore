@@ -18,7 +18,7 @@ def test_complex_output_is_caught(level, value):
     f = sc.MatrixFreeLinearFunctional(lambda x: value, X, check_level=level,
                                       vvalue=lambda xs: np.full(len(xs), value))
     for evaluate in (lambda: f(X.zeros()), lambda: f.value(X.zeros()),
-                     lambda: f.vvalue(np.zeros((3, 2))),
+                     lambda: f.vvalue(X.stacked(3).zeros()),
                      lambda: (f * f)(X.zeros())):
         with pytest.raises(TypeError, match="real value"):
             evaluate()
@@ -38,15 +38,16 @@ def test_codomain_is_the_real_field():
 
 
 @pytest.mark.parametrize("method", ["value", "vvalue", "value_and_grad", "value_and_derivative"])
-def test_overriding_evaluators_are_checked(method):
+def test_evaluator_cores_are_checked(method):
     def invalid(self, x):
         return (np.asarray(1j), x) if method.startswith("value_and_") else np.asarray(1j)
 
-    cls = type("Invalid", (sc.Functional,), {"_fields": ("dom",), method: invalid})
+    cls = type("Invalid", (sc.Functional,), {"_fields": ("dom",), f"_{method}_core": invalid})
     X = _space("standard")
+    x = X.stacked(2).zeros() if method == "vvalue" else X.zeros()
     with pytest.raises(TypeError, match="real value"):
-        getattr(cls(X, check_level="cheap"), method)(X.zeros())
-    getattr(cls(X, check_level="none"), method)(X.zeros())
+        getattr(cls(X, check_level="cheap"), method)(x)
+    getattr(cls(X, check_level="none"), method)(x)
 
 
 @pytest.mark.parametrize("build", [
@@ -60,7 +61,7 @@ def test_overriding_evaluators_are_checked(method):
 @pytest.mark.parametrize("coefficient", [1j, np.asarray(1 + 1j)])
 def test_complex_coefficients_are_caught(build, coefficient):
     X = _space("cheap", np.complex128)
-    f = sc.InnerProductFunctional(X.ctx.asarray([1., 1.]), X, check_level="cheap")
+    f = sc.InnerProductFunctional(X.element(X.ctx.asarray([1., 1.])), X, check_level="cheap")
     with pytest.raises(TypeError, match="real value"):
         build(X, f, coefficient)
 
@@ -83,20 +84,20 @@ def test_real_outputs_on_complex_domains_compile(backend):
             return f
     ctx = sc.Context(ops, dtype)
     X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
-    x, c = ctx.asarray([1 + 2j, 3 - 1j]), ctx.asarray([2 + 1j, -1 + 3j])
+    x, c = X.element(ctx.asarray([1 + 2j, 3 - 1j])), X.element(ctx.asarray([2 + 1j, -1 + 3j]))
     linear = sc.InnerProductFunctional(c, X, check_level="none")
     for f in (linear, linear * linear + 2, sc.ZeroFunctional(X),
               sc.ConstantFunctional(X, 3.), sc.ScaledFunctional(2., linear)):
         assert isinstance(f.codomain, sc.RealField)
         assert not ops.is_complex_dtype(compile_(f.value)(x).dtype)
-        assert not ops.is_complex_dtype(f.vvalue(ops.stack([x, x])).dtype)
+        assert not ops.is_complex_dtype(f.vvalue(X.stacked(2).element(ops.stack([x.value, x.value]))).dtype)
         value, grad = compile_(f.value_and_grad)(x)
         assert not ops.is_complex_dtype(value.dtype)
-        assert ops.is_complex_dtype(grad.dtype)
+        assert ops.is_complex_dtype(grad.value.dtype)
         children, aux = f.tree_flatten()
         assert isinstance(type(f).tree_unflatten(aux, children).codomain, sc.RealField)
         converted = f.convert(sc.Context(sc.NumpyOps(), np.complex64))
-        assert not np.iscomplexobj(converted(converted.ctx.asarray([1 + 2j, 3 - 1j])))
+        assert not np.iscomplexobj(converted(converted.domain.element(converted.ctx.asarray([1 + 2j, 3 - 1j]))))
 
 
 def test_extended_real_values_remain_supported():

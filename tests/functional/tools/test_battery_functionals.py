@@ -22,10 +22,8 @@ def _weighted_space(ctx, weights):
 
 def _fd_directional(f, x, h, eps=1e-6):
     """Central-difference directional derivative ``D f(x)[h]``."""
-    xp = to_numpy(x)
-    hp = to_numpy(h)
-    plus = float(f.value(f.ctx.asarray(xp + eps * hp)))
-    minus = float(f.value(f.ctx.asarray(xp - eps * hp)))
+    plus = float(f.value(x + eps * h))
+    minus = float(f.value(x - eps * h))
     return (plus - minus) / (2.0 * eps)
 
 
@@ -36,29 +34,29 @@ class TestSquaredL2NormFunctional:
     def test_value_is_half_squared_norm(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = sc.SquaredL2NormFunctional(X)
-        x = numpy_ctx.asarray([1.0, -2.0, 3.0])
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 3.0]))
         np.testing.assert_allclose(to_numpy(f.value(x)), 0.5 * (1 + 4 + 9))
 
     def test_gradient_is_identity(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = sc.SquaredL2NormFunctional(X)
-        x = numpy_ctx.asarray([1.0, -2.0, 3.0])
-        np.testing.assert_allclose(to_numpy(f.grad(x)), to_numpy(x))
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 3.0]))
+        np.testing.assert_allclose(to_numpy(f.grad(x).value), to_numpy(x.value))
 
     def test_weighted_value_uses_metric(self, numpy_ctx):
         w = [2.0, 5.0, 11.0]
         X = _weighted_space(numpy_ctx, w)
         f = sc.SquaredL2NormFunctional(X)
-        x = numpy_ctx.asarray([1.0, -2.0, 3.0])
-        expected = 0.5 * np.sum(np.asarray(w) * to_numpy(x) ** 2)
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 3.0]))
+        expected = 0.5 * np.sum(np.asarray(w) * to_numpy(x.value) ** 2)
         np.testing.assert_allclose(to_numpy(f.value(x)), expected)
 
     def test_weighted_gradient_still_identity(self, numpy_ctx):
         # grad of 1/2 <x,x>_X is x in any metric.
         X = _weighted_space(numpy_ctx, [2.0, 5.0, 11.0])
         f = sc.SquaredL2NormFunctional(X)
-        x = numpy_ctx.asarray([1.0, -2.0, 3.0])
-        np.testing.assert_allclose(to_numpy(f.grad(x)), to_numpy(x))
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 3.0]))
+        np.testing.assert_allclose(to_numpy(f.grad(x).value), to_numpy(x.value))
 
 
 # ---------------------------------------------------------------------------
@@ -69,15 +67,15 @@ class TestLpNormFunctional:
     def test_value_matches_numpy(self, numpy_ctx, p):
         X = sc.DenseCoordinateSpace((4,), numpy_ctx)
         f = sc.LpNormFunctional(X, p)
-        x = numpy_ctx.asarray([1.0, -2.0, 0.5, 3.0])
-        expected = np.sum(np.abs(to_numpy(x)) ** p) ** (1.0 / p)
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 0.5, 3.0]))
+        expected = np.sum(np.abs(to_numpy(x.value)) ** p) ** (1.0 / p)
         np.testing.assert_allclose(to_numpy(f.value(x)), expected)
 
     def test_l1_gradient_is_sign(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = sc.L1NormFunctional(X)
-        x = numpy_ctx.asarray([2.0, -3.0, 0.0])
-        np.testing.assert_allclose(to_numpy(f.grad(x)), [1.0, -1.0, 0.0])
+        x = X.element(numpy_ctx.asarray([2.0, -3.0, 0.0]))
+        np.testing.assert_allclose(to_numpy(f.grad(x).value), [1.0, -1.0, 0.0])
 
     def test_l1_is_lp_with_p_one(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -89,7 +87,7 @@ class TestLpNormFunctional:
     def test_gradient_zero_at_origin(self, numpy_ctx, p):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = sc.LpNormFunctional(X, p)
-        g = to_numpy(f.grad(numpy_ctx.asarray([0.0, 0.0, 0.0])))
+        g = to_numpy(f.grad(X.zeros()).value)
         assert np.all(np.isfinite(g))
         np.testing.assert_allclose(g, 0.0)
 
@@ -97,8 +95,8 @@ class TestLpNormFunctional:
     def test_gradient_matches_finite_difference(self, numpy_ctx, p):
         X = sc.DenseCoordinateSpace((4,), numpy_ctx)
         f = sc.LpNormFunctional(X, p)
-        x = numpy_ctx.asarray([1.0, -2.0, 0.5, 3.0])
-        h = numpy_ctx.asarray([0.3, -0.7, 1.1, -0.2])
+        x = X.element(numpy_ctx.asarray([1.0, -2.0, 0.5, 3.0]))
+        h = X.element(numpy_ctx.asarray([0.3, -0.7, 1.1, -0.2]))
         lhs = float(numpy_ctx.ops.real(X.inner(f.grad(x), h)))
         np.testing.assert_allclose(lhs, _fd_directional(f, x, h), rtol=1e-5)
 
@@ -127,13 +125,15 @@ class TestBatchingAndConversion:
     def test_vvalue_and_vgrad_match_loop(self, numpy_ctx, make):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = make(X)
-        xs = numpy_ctx.asarray([[1.0, 2.0, 3.0], [-1.0, 0.5, 2.0]])
-        values = to_numpy(f.vvalue(xs))
-        grads = to_numpy(f.vgrad(xs))
-        for i in range(2):
-            xi = numpy_ctx.asarray(to_numpy(xs)[i])
-            np.testing.assert_allclose(values[i], to_numpy(f.value(xi)))
-            np.testing.assert_allclose(grads[i], to_numpy(f.grad(xi)))
+        batch = X.stacked(2)
+        xs = batch.element(numpy_ctx.asarray([[1.0, 2.0, 3.0], [-1.0, 0.5, 2.0]]))
+        values = f.vvalue(xs)
+        grads = f.vgrad(xs)
+        assert grads.space == batch
+        for i, row in enumerate(xs.value):
+            xi = X.element(row)
+            np.testing.assert_allclose(values[i], f.value(xi))
+            np.testing.assert_allclose(grads.value[i], f.grad(xi).value)
 
     def test_convert_changes_dtype(self, numpy_ctx, numpy_f32_ctx):
         X = sc.DenseCoordinateSpace((3,), numpy_ctx)
@@ -152,5 +152,6 @@ def test_lp_norm_and_gradient_respect_homogeneity(numpy_ctx, scale):
     p = 6.
     f = sc.LpNormFunctional(X, p)
     ref = np.linalg.norm(x, ord=p)
-    np.testing.assert_allclose(f.value(x * scale), scale * ref, atol=0.)
-    np.testing.assert_allclose(f.grad(x * scale), np.sign(x) * (np.abs(x) / ref) ** (p - 1))
+    scaled = X.element(x * scale)
+    np.testing.assert_allclose(f.value(scaled), scale * ref, atol=0.)
+    np.testing.assert_allclose(f.grad(scaled).value, np.sign(x) * (np.abs(x) / ref) ** (p - 1))

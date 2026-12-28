@@ -55,17 +55,17 @@ class TestOperations:
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([1.0, 2.0, -1.0])
         y = numpy_ctx.asarray([0.5, -3.0, 4.0])
-        np.testing.assert_allclose(space.jordan(x, y), to_numpy(x) * to_numpy(y))
+        np.testing.assert_allclose(space.jordan(space.element(x), space.element(y)).value, to_numpy(x) * to_numpy(y))
 
     def test_spectrum_returns_x(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
         x = numpy_ctx.asarray([2.0, -1.0, 0.5])
-        np.testing.assert_allclose(space.spectrum(x), x)
+        np.testing.assert_allclose(space.spectrum(space.element(x)), x)
 
     def test_from_spectrum_returns_eigvals(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
         eigvals = numpy_ctx.asarray([2.0, -1.0, 0.5])
-        np.testing.assert_allclose(space.from_spectrum(eigvals, None), eigvals)
+        np.testing.assert_allclose(space.from_spectrum(eigvals, None).value, eigvals)
 
     def test_from_spectrum_rejects_non_none_frame(self, numpy_ctx):
         space = sc.ElementwiseJordanSpace((3,), numpy_ctx)
@@ -101,7 +101,7 @@ class TestEuclideanElementwise:
         x = numpy_ctx.asarray([1.0, 2.0, -1.0])
         y = numpy_ctx.asarray([0.5, -3.0, 4.0])
         expected = float(np.sum(to_numpy(x) * to_numpy(y)))
-        np.testing.assert_allclose(float(to_numpy(space.inner(x, y))), expected)
+        np.testing.assert_allclose(float(to_numpy(space.inner(space.element(x), space.element(y)))), expected)
 
 
 # ===========================================================================

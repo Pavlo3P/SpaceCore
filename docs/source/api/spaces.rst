@@ -21,6 +21,41 @@ Coordinate and vector spaces
 its type and adds that axis to every array leaf. A tree stacks each component
 in place. The inner product on a stack sums the component inner products.
 
+Elements
+--------
+
+.. autosummary::
+   :nosignatures:
+
+   spacecore.space.Element
+   spacecore.space.SpaceTree
+
+Use ``x = X.element(data)`` to check membership and bind the data to ``X``.
+The resulting :class:`~spacecore.space.Element` exposes its owner as ``x.space``
+and its data as ``x.value``. With checks enabled, a public method checks the
+owner and passes the stored payload to its core. Scalars, members of
+``RealField``, coordinates from ``flatten`` and covectors from ``riesz`` stay
+plain backend values.
+
+For a Hermitian space ``H``, ``H.element((U, d))`` stores
+:class:`~spacecore.space.Factors`. The columns of ``U`` have the dtype of
+``H``. The weights ``d`` have its corresponding real dtype. For example,
+``complex64`` columns require ``float32`` weights. Membership checks inspect
+both arrays directly.
+
+Adding two factored members concatenates their columns. Adding a dense
+member gives a dense result. Inner products use dense temporaries when
+the combined column count reaches the matrix dimension. Pairing a member
+with itself counts its columns once. An operator core receives the
+factors unchanged. For coordinates, spectral operations and Jordan
+products, call ``H.densify(x)`` first.
+
+.. autoclass:: spacecore.space.Element
+   :members:
+
+.. autoclass:: spacecore.space.SpaceTree
+   :members:
+
 Structured spaces
 -----------------
 
@@ -28,8 +63,8 @@ Structured spaces
    :nosignatures:
 
    spacecore.space.HermitianSpace
+   spacecore.space.Factors
    spacecore.space.TreeSpace
-   spacecore.space.TreeElement
    spacecore.space.TreeSpectralDecomposition
    spacecore.space.StackedSpace
 
@@ -144,9 +179,7 @@ Autodoc
    :inherited-members:
    :exclude-members: treedef, leaf_paths, shape
 
-.. autoclass:: spacecore.space.TreeElement
-   :members:
-   :exclude-members: space, leaves
+.. autoclass:: spacecore.space.Factors
 
 .. autoclass:: spacecore.space.TreeSpectralDecomposition
    :members:

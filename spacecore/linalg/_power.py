@@ -6,9 +6,9 @@ from typing import Any, NamedTuple, cast
 from ..contextual import Context
 from ..functional import QuadraticForm
 from ..linop import LinOp
-from ..space import Space
+from ..space import Element, Space
 from ._utils import LinalgResult
-from ._utils import check_input, check_tol
+from ._utils import _check_finite, check_tol, unwrap_input
 from ._utils import normalize, require_hermitian_square
 from ._utils import check_maxiter, default_initial_vector, is_converged
 
@@ -69,13 +69,13 @@ def _action_from_quadratic_form(q: QuadraticForm) -> _SelfAdjointAction:
         def residual_norm(x, y, eigenvalue):
             return sops._norm_core(sops._axpy_core(-eigenvalue, x, y))
 
-    return _SelfAdjointAction(q.hess_apply, q.domain, q.ctx, rayleigh, residual_norm)
+    return _SelfAdjointAction(q._hess_apply_core, q.domain, q.ctx, rayleigh, residual_norm)
 
 
 def power_iteration(
     A: LinOp | QuadraticForm,
     *,
-    x0: Any | None = None,
+    x0: Element | None = None,
     tol: float = 1e-6,
     maxiter: int | None = None,
 ) -> LinalgResult:
@@ -90,11 +90,12 @@ def power_iteration(
     Parameters
     ----------
     A : LinOp or QuadraticForm
-        Square operator, or quadratic form with ``hess_apply``. A form may also supply
-        ``hess_quad(x, Hx=None)`` and ``hess_residual_norm(x, Hx, eigenvalue)`` for the
-        diagnostics. For a spectral norm of a rectangular ``B``, pass ``B.H @ B``.
-    x0 : array-like or None, optional
-        Nonzero initial vector. By default a normalized deterministic vector with generic
+        Square operator, or quadratic form implementing ``_hess_apply_core``. The
+        optional diagnostics ``hess_quad(x, Hx=None)`` and
+        ``hess_residual_norm(x, Hx, eigenvalue)`` receive raw payloads.
+        For a spectral norm of a rectangular ``B``, pass ``B.H @ B``.
+    x0 : Element or None, optional
+        Nonzero element of ``A.domain``. The default is a normalized vector with generic
         coordinates ``1 + cos(0.618 k) / 2``, so it is not in the kernel of a Laplacian or
         difference operator. A zero start raises eagerly
         and returns a NaN eigenvalue with ``converged=False`` under tracing.
@@ -106,7 +107,8 @@ def power_iteration(
     Returns
     -------
     LinalgResult
-        ``x`` is the eigenvector estimate; ``eigenvalue`` its Rayleigh quotient.
+        ``x`` is the eigenvector estimate in ``A.domain`` and ``eigenvalue`` is its
+        scalar Rayleigh quotient.
 
     Raises
     ------
@@ -137,7 +139,10 @@ def power_iteration(
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((3,), ctx)
     >>> A = sc.DiagonalLinOp(ctx.asarray([1.0, 3.0, 2.0]), X, ctx)
-    >>> result = sc.power_iteration(A, maxiter=20, tol=1e-10)
+    >>> x0 = X.element(ctx.asarray([1.0, 1.0, 1.0]))
+    >>> result = sc.power_iteration(A, x0=x0, maxiter=60, tol=1e-10)
+    >>> result.x.space == X
+    True
     >>> np.allclose(result.eigenvalue, 3.0)
     True
     """
@@ -152,11 +157,15 @@ def power_iteration(
     maxiter = check_maxiter(maxiter, cast(Any, action))
 
     # Start from the deterministic generic vector unless x0 is given.
-    x = default_initial_vector(cast(Any, action)) if x0 is None else x0
-    check_input(action.domain, x)
+    if x0 is None:
+        x = default_initial_vector(cast(Any, action))
+        _check_finite(action.domain, x)
+    else:
+        x = unwrap_input(action.domain, x0)
     check_tol(action.ops, tol=tol)
     eigenvalue, eigenvector, converged, num_iters, residual_norm = _power_iteration_core(action, x, tol, maxiter)
-    return LinalgResult(eigenvector, converged, num_iters, residual_norm, eigenvalue=eigenvalue)
+    vector = action.domain._wrap(eigenvector)
+    return LinalgResult(vector, converged, num_iters, residual_norm, eigenvalue=eigenvalue)
 
 
 def _power_iteration_core(

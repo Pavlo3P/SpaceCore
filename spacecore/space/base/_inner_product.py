@@ -258,8 +258,9 @@ class OperatorInnerProduct(InnerProduct):
         from ...linalg import lanczos_smallest, power_iteration
 
         iters = min(space.size, 100)
-        smallest = float(space.ops.real(lanczos_smallest(self.M, probe, max_iter=iters).eigenvalue))
-        largest = float(space.ops.real(power_iteration(self.M, x0=probe, maxiter=iters).eigenvalue))
+        start = self.M.domain._wrap(probe)  # the eigensolvers take an element; the checks below take the array
+        smallest = float(space.ops.real(lanczos_smallest(self.M, start, max_iter=iters).eigenvalue))
+        largest = float(space.ops.real(power_iteration(self.M, x0=start, maxiter=iters).eigenvalue))
         if not smallest > _STRICT_RTOL * largest:
             raise ValueError("OperatorInnerProduct M must be positive definite; its eigenvalue estimates "
                              f"are {smallest:.3g} (smallest) and {largest:.3g} (largest).")
@@ -303,20 +304,17 @@ class InnerProductSpace(VectorSpace):
         """Return :meth:`real_inner` without membership checks."""
         return self.ops.real(self._inner_core(x, y))
 
-    @checked_method(in_space="self", in_batched=True)
+    @checked_method(in_space="self")
     def riesz(self, x: Any) -> Any:
-        """Return the covector ``R x`` of an element, or of each element of a leading-axis batch."""
+        """Return the covector ``R x`` of an element, as raw coordinates. For a batch, ask the stack."""
         return self._riesz_core(x)
 
     def _riesz_core(self, x: Any) -> Any:
         return self.geometry.riesz(self.ops, x)
 
-    @checked_method(in_space="self", out_space="self", in_batched=True, out_batched=True)
+    @checked_method(out_space="self")
     def riesz_inverse(self, xi: Any) -> Any:
-        """Return the element ``R^{-1} xi`` of a covector, or of each covector in a batch.
-
-        A covector has the element's coordinate shape, so the input check is that shape check.
-        """
+        """Return the element ``R^{-1} xi`` of a covector given as raw coordinates. For a batch, ask the stack."""
         return self._riesz_inverse_core(xi)
 
     def _riesz_inverse_core(self, xi: Any) -> Any:

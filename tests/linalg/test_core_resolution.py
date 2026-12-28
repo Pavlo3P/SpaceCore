@@ -43,7 +43,7 @@ class _PublicInnerSpace(sc.DenseCoordinateSpace):
         super().__init__(tuple(w.shape), ctx)
         self.weights = w
 
-    def inner(self, x, y):
+    def _inner_core(self, x, y):
         return self.ops.vdot(x, self.weights * y)
 
     def _convert(self, new_ctx):
@@ -54,7 +54,7 @@ def test_custom_core_is_what_inner_and_solvers_use():
     ctx = make_ctx()
     space = _WeightedSpace([1.0, 4.0], ctx)
     x, y = ctx.asarray([1.0, 2.0]), ctx.asarray([3.0, 4.0])
-    np.testing.assert_allclose(float(space.inner(x, y)), float(space.ops.vdot(x, space.weights * y)))
+    np.testing.assert_allclose(float(space.inner(space.element(x), space.element(y))), float(space.ops.vdot(x, space.weights * y)))
 
 
 def test_a_public_inner_override_is_the_core_the_solvers_use():
@@ -63,12 +63,12 @@ def test_a_public_inner_override_is_the_core_the_solvers_use():
     assert type(space)._inner_core is vars(_PublicInnerSpace)["_inner_core"]
     matrix = ctx.asarray([[2.0, 1.0], [0.25, 0.75]])
     op = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda x: matrix @ x, space, space, ctx)
-    result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-12)
+    result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-12)
     expected = float(np.min(np.linalg.eigvals(np.asarray(matrix)).real))
     np.testing.assert_allclose(float(np.asarray(result.eigenvalue)), expected, rtol=1e-6, atol=1e-6)
 
 
-def test_a_public_apply_override_is_what_cg_applies():
+def test_cg_applies_the_user_core():
     ctx = make_ctx()
     X = sc.DenseCoordinateSpace((2,), ctx)
     calls = []
@@ -76,18 +76,18 @@ def test_a_public_apply_override_is_what_cg_applies():
     class _Diagonal(sc.LinOp):
         _fields = ("dom", "cod", "ctx")
 
-        def apply(self, x):  # undecorated public override
+        def _apply_core(self, x):
             calls.append(1)
             return ctx.asarray([2.0, 4.0]) * x
 
-        def rapply(self, y):
-            return self.apply(y)
+        def _rapply_core(self, y):
+            return self._apply_core(y)
 
         def is_hermitian(self):
             return True
 
-    result = sc.cg(_Diagonal(X, X, ctx), ctx.asarray([2.0, 4.0]), tol=1e-12)
-    np.testing.assert_allclose(np.asarray(result.x), [1.0, 1.0])
+    result = sc.cg(_Diagonal(X, X, ctx), X.element(ctx.asarray([2.0, 4.0])), tol=1e-12)
+    np.testing.assert_allclose(np.asarray(result.x.value), [1.0, 1.0])
     assert len(calls) > 1
 
 
@@ -116,12 +116,11 @@ def test_cg_membership_checks_are_constant_in_iterations():
     rng = np.random.default_rng(0)
     M = rng.standard_normal((5, 5))
     A = sc.DenseLinOp(ctx.asarray(M @ M.T + 5 * np.eye(5)), X, X, ctx)
-    b = ctx.asarray(rng.standard_normal(5))
+    b = X.element(ctx.asarray(rng.standard_normal(5)))
 
     n_short = _count_member_checks(X, lambda: sc.cg(A, b, tol=1e-15, maxiter=3))
     n_long = _count_member_checks(X, lambda: sc.cg(A, b, tol=1e-15, maxiter=50))
-    # Entry validates b and x0 once; the loop adds nothing, so the count does not
-    # grow with the iteration budget.
+    # The solver checks ownership at entry, independent of the iteration budget.
     assert n_short == n_long, f"CG re-validates per iteration: {n_short} vs {n_long}"
     assert n_long <= 4
 
@@ -132,6 +131,6 @@ def test_lanczos_weighted_geometry_still_honored():
     space = _WeightedSpace([1.0, 4.0], ctx)
     matrix = ctx.asarray([[2.0, 1.0], [0.25, 0.75]])
     op = sc.MatrixFreeLinOp(lambda x: matrix @ x, lambda x: matrix @ x, space, space, ctx)
-    result = sc.lanczos_smallest(op, ctx.asarray([1.0, 1.0]), max_iter=2, tol=1e-12)
+    result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=2, tol=1e-12)
     expected = float(np.min(np.linalg.eigvals(np.asarray(matrix)).real))
     np.testing.assert_allclose(float(np.asarray(result.eigenvalue)), expected, rtol=1e-6, atol=1e-6)

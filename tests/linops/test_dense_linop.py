@@ -10,12 +10,12 @@ Checklist item 11:
 * The constructor accepts Euclidean ``DenseCoordinateSpace`` subclasses and
   ``HermitianSpace``; rejects bad ``A`` shapes and non-Euclidean spaces that
   lack Riesz maps.
-* The flattened matrix is computed once at construction and reused across
-  ``apply`` / ``rapply`` (no per-call reshape).
+* Every action reads the stored tensor live: in-place updates and pickle round trips
+  reach ``apply``, ``rapply``, ``rvapply`` and ``to_matrix`` alike.
 * Adjoint identity ``<A x, y>_cod == <x, A† y>_dom`` holds on Euclidean,
   weighted-fused, and Hermitian spaces (real and complex).
-* Weighted-fused mode (``_mode.name == 'WEIGHTED_FUSED'``) precomputes
-  ``_weighted_A2H`` and is preserved/recomputed after ``convert``.
+* Weighted-fused mode (``_mode.name == 'WEIGHTED_FUSED'``) scales around the live
+  adjoint and is preserved after ``convert``.
 * ``to_dense`` / ``to_matrix`` / ``A`` return the stored tensor / flattened
   matrix.
 * ``convert`` preserves the action, returns ``self`` for a same-context
@@ -25,6 +25,8 @@ Checklist item 11:
   matrix products.
 """
 from __future__ import annotations
+
+import pickle
 
 import numpy as np
 import pytest
@@ -37,26 +39,11 @@ from tests._helpers import has_jax, jax_real_dtype, to_numpy
 _MATRIX = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
 
 
-class ReshapeCountingArray(np.ndarray):
-    """ndarray subclass that counts ``reshape`` calls on the original array."""
 
-    def __new__(cls, data, counter):
-        obj = np.asarray(data).view(cls)
-        obj.counter = counter
-        obj._track_reshape = True
-        return obj
-
-    def __array_finalize__(self, obj):
-        self.counter = getattr(obj, "counter", None)
-        self._track_reshape = False
-
-    def reshape(self, *shape, **kwargs):
-        if self.counter is not None and self._track_reshape:
-            self.counter["calls"] += 1
-        return super().reshape(*shape, **kwargs)
 
 
 def _assert_adjoint_identity(op, x, y, rtol=1e-6, atol=1e-6):
+    x, y = op.domain.element(x), op.codomain.element(y)
     lhs = op.codomain.inner(op.apply(x), y)
     rhs = op.domain.inner(x, op.rapply(y))
     np.testing.assert_allclose(to_numpy(lhs), to_numpy(rhs), rtol=rtol, atol=atol)
@@ -70,25 +57,25 @@ class TestApplyRapply:
         dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
         cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DenseLinOp(numpy_ctx.asarray(_MATRIX), dom, cod, numpy_ctx)
-        x = numpy_ctx.asarray([7.0, 8.0])
-        np.testing.assert_allclose(to_numpy(op.apply(x)), _MATRIX @ np.array([7.0, 8.0]))
+        x = op.domain.element(numpy_ctx.asarray([7.0, 8.0]))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), _MATRIX @ np.array([7.0, 8.0]))
 
     def test_rapply_matches_transpose_product(self, numpy_ctx):
         dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
         cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DenseLinOp(numpy_ctx.asarray(_MATRIX), dom, cod, numpy_ctx)
-        y = numpy_ctx.asarray([1.0, -1.0, 2.0])
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), _MATRIX.T @ np.array([1.0, -1.0, 2.0]))
+        y = op.codomain.element(numpy_ctx.asarray([1.0, -1.0, 2.0]))
+        np.testing.assert_allclose(to_numpy(op.rapply(y).value), _MATRIX.T @ np.array([1.0, -1.0, 2.0]))
 
     def test_rectangular_apply_and_rapply(self, numpy_ctx):
         dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
         cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
         matrix = np.array([[1.0, -2.0], [3.0, 0.5], [0.25, 4.0]])
         op = sc.DenseLinOp(numpy_ctx.asarray(matrix), dom, cod, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0])
-        y = numpy_ctx.asarray([2.0, -1.0, 0.5])
-        np.testing.assert_allclose(to_numpy(op.apply(x)), matrix @ np.array([1.0, 2.0]))
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), matrix.T @ np.array([2.0, -1.0, 0.5]))
+        x = op.domain.element(numpy_ctx.asarray([1.0, 2.0]))
+        y = op.codomain.element(numpy_ctx.asarray([2.0, -1.0, 0.5]))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), matrix @ np.array([1.0, 2.0]))
+        np.testing.assert_allclose(to_numpy(op.rapply(y).value), matrix.T @ np.array([2.0, -1.0, 0.5]))
 
     def test_accepts_euclidean_vector_space_subclass(self, numpy_ctx):
         # Source: legacy test_dense_linop.py
@@ -98,11 +85,11 @@ class TestApplyRapply:
         space = WeightedVectorSpace((2,), numpy_ctx)
         matrix = numpy_ctx.asarray([[1.0, 0.0], [0.0, 1.0]])
         op = sc.DenseLinOp(matrix, space, space, numpy_ctx)
-        x = numpy_ctx.asarray([2.0, -1.0])
+        x = op.domain.element(numpy_ctx.asarray([2.0, -1.0]))
 
         assert type(op.domain) is WeightedVectorSpace
-        np.testing.assert_allclose(to_numpy(op.apply(x)), to_numpy(x))
-        np.testing.assert_allclose(to_numpy(op.rapply(x)), to_numpy(x))
+        np.testing.assert_allclose(to_numpy(op.apply(x).value), to_numpy(x.value))
+        np.testing.assert_allclose(to_numpy(op.rapply(x).value), to_numpy(x.value))
 
 
 # ===========================================================================
@@ -118,10 +105,10 @@ class TestComplexAdjoint:
             [[1.0 + 2.0j, 3.0 - 1.0j], [-2.0j, 4.0 + 0.5j]], dtype=np.complex128
         )
         op = sc.DenseLinOp(ctx.asarray(matrix), dom, cod, ctx)
-        y = ctx.asarray([1.0 - 1.0j, 2.0 + 0.25j])
+        y = op.codomain.element(ctx.asarray([1.0 - 1.0j, 2.0 + 0.25j]))
 
         np.testing.assert_allclose(
-            to_numpy(op.rapply(y)), matrix.conj().T @ np.array([1.0 - 1.0j, 2.0 + 0.25j])
+            to_numpy(op.rapply(y).value), matrix.conj().T @ np.array([1.0 - 1.0j, 2.0 + 0.25j])
         )
 
 
@@ -223,7 +210,7 @@ class TestAdjointIdentity:
         op = sc.DenseLinOp(numpy_ctx.asarray([[5.0]]), domain, codomain, numpy_ctx)
         y = numpy_ctx.asarray([4.0])
         # A† y = R_X^{-1} A^T R_Y y = (1/2) * 5 * 3 * 4 = 30.
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), [30.0], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(op.rapply(codomain.element(y)).value, [30.0], rtol=1e-6, atol=1e-6)
         _assert_adjoint_identity(op, numpy_ctx.asarray([1.25]), y)
 
     def test_accepts_hermitian_space_and_satisfies_adjoint_identity(self, numpy_ctx):
@@ -257,9 +244,10 @@ class TestWeightedFusedMode:
         y = numpy_ctx.asarray([2.0, -0.5, 1.25])
 
         assert op._mode.name == "WEIGHTED_FUSED"
-        np.testing.assert_allclose(to_numpy(op.rapply(y)), to_numpy(op._weighted_A2H @ y))
+        expected = (matrix.T @ (np.array([3.0, 7.0, 11.0]) * y)) / np.array([2.0, 5.0])
+        np.testing.assert_allclose(to_numpy(op.rapply(codomain.element(y)).value), expected)
         np.testing.assert_allclose(
-            to_numpy(op.rapply(y)),
+            to_numpy(op.rapply(codomain.element(y)).value),
             to_numpy(metric_rapply(
                 op.domain, op.codomain, op._euclidean_rapply_core, y
             )),
@@ -287,7 +275,6 @@ class TestWeightedFusedMode:
 
         assert op._mode.name == "WEIGHTED_FUSED"
         assert converted._mode.name == "WEIGHTED_FUSED"
-        assert hasattr(converted, "_weighted_A2H")
         _assert_adjoint_identity(
             converted,
             new_ctx.asarray([0.25, -1.5]),
@@ -355,7 +342,7 @@ class TestToDenseToMatrix:
         dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
         cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
         op = sc.DenseLinOp(numpy_ctx.asarray(_MATRIX), dom, cod, numpy_ctx)
-        x = numpy_ctx.asarray([7.0, 8.0])
+        x = op.domain.element(numpy_ctx.asarray([7.0, 8.0]))
         dense = op.to_dense()
         matrix = np.asarray(to_numpy(dense)).reshape(
             (int(np.prod(op.codomain.shape)), int(np.prod(op.domain.shape)))
@@ -381,26 +368,37 @@ class TestToDenseToMatrix:
 
 
 # ===========================================================================
-# Cached matrix reshape (computed once)
+# Live storage: in-place updates, pickling and repeated gradients
 # ===========================================================================
-class TestCachedReshape:
-    def test_reuses_cached_matrix_reshape(self, numpy_ctx):
-        # Source: legacy test_dense_linop.py
-        dom = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        cod = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        counter = {"calls": 0}
-        A = ReshapeCountingArray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], counter)
+class TestLiveStorage:
+    @pytest.mark.parametrize("weighted", [False, True])
+    @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+    def test_in_place_update_reaches_every_action(self, weighted, dtype):
+        ctx = sc.Context(sc.NumpyOps(), dtype)
+        geometry = sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])) if weighted else None
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=geometry)
+        op = sc.DenseLinOp(ctx.asarray([[1.0, 2.0], [3.0, 4.0]]), X, X, ctx)
+        x = X.element(ctx.asarray([1.0, 2.0]))
+        y = X.element(ctx.asarray([-1.0, 0.5]))
+        for restored in (op, pickle.loads(pickle.dumps(op))):
+            restored.A[0, 1] = 5.0 + (1j if dtype is np.complex128 else 0.0)
+            M = restored.to_matrix()
+            np.testing.assert_allclose(M, restored.A)
+            np.testing.assert_allclose(restored.apply(x).value, restored.A @ x.value)
+            assert np.isclose(X.inner(restored.apply(x), y), X.inner(x, restored.rapply(y)))
+            ys = X.stacked(1).element(y.value[None])
+            np.testing.assert_allclose(restored.rvapply(ys).value[0], restored.rapply(y).value)
 
-        op = sc.DenseLinOp(A, dom, cod, numpy_ctx)
-        matrix_reshape_calls = counter["calls"]
-
-        op.apply(numpy_ctx.asarray([7.0, 8.0]))
-        op.rapply(numpy_ctx.asarray([1.0, -1.0, 2.0]))
-        op.apply(numpy_ctx.asarray([9.0, 10.0]))
-        op.rapply(numpy_ctx.asarray([3.0, -2.0, 1.0]))
-
-        assert matrix_reshape_calls == 1
-        assert counter["calls"] == matrix_reshape_calls
+    def test_repeated_independent_torch_gradients(self):
+        torch = pytest.importorskip("torch")
+        ctx = sc.Context(sc.TorchOps(), torch.float64)
+        X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 3.0])))
+        W = ctx.asarray([[1.0, 2.0], [3.0, 4.0]]).requires_grad_()
+        op = sc.DenseLinOp(W, X, X, ctx)
+        x = X.element(ctx.asarray([1.0, 2.0]))
+        grads = [torch.autograd.grad(f(x).value.sum(), W)[0] for f in (op.apply, op.rapply, op.apply, op.rapply)]
+        torch.testing.assert_close(grads[0], grads[2])
+        torch.testing.assert_close(grads[1], grads[3])
 
 
 # ===========================================================================
@@ -418,11 +416,11 @@ class TestConvert:
             src,
         )
         op2 = op.convert(dst)
-        x = op2.ctx.asarray([7.0, 8.0])
+        x = op2.domain.element(op2.ctx.asarray([7.0, 8.0]))
         assert type(op2.dom) is sc.DenseCoordinateSpace
         assert type(op2.cod) is sc.DenseCoordinateSpace
         assert op2.ops.get_dtype(op2.A) == dst.dtype
-        np.testing.assert_allclose(to_numpy(op2.apply(x)), [23.0, 53.0, 83.0])
+        np.testing.assert_allclose(to_numpy(op2.apply(x).value), [23.0, 53.0, 83.0])
 
     def test_convert_to_same_context_returns_self(self, numpy_f32_ctx):
         # Source: legacy test_conversion_linops.py
@@ -474,10 +472,8 @@ class TestPytree:
         assert type(restored.dom) is sc.DenseCoordinateSpace
         assert type(restored.cod) is sc.DenseCoordinateSpace
         np.testing.assert_allclose(to_numpy(restored.to_dense()), to_numpy(matrix))
-        np.testing.assert_allclose(
-            to_numpy(restored.apply(numpy_ctx.asarray([7.0, 8.0]))),
-            to_numpy(op.apply(numpy_ctx.asarray([7.0, 8.0]))),
-        )
+        x = op.domain.element(numpy_ctx.asarray([7.0, 8.0]))
+        np.testing.assert_allclose(to_numpy(restored.apply(x).value), to_numpy(op.apply(x).value))
 
 
 # ===========================================================================
@@ -496,10 +492,10 @@ class TestBatched:
         ys = ctx.asarray([[1.0, -1.0, 2.0], [0.0, 3.0, -2.0]])
 
         np.testing.assert_allclose(
-            to_numpy(op.vapply(xs)), np.asarray(to_numpy(xs)) @ np.asarray(to_numpy(matrix)).T
+            op.vapply(dom.stacked(len(xs)).element(xs)).value, xs @ matrix.T
         )
         np.testing.assert_allclose(
-            to_numpy(op.rvapply(ys)), np.asarray(to_numpy(ys)) @ np.asarray(to_numpy(matrix))
+            op.rvapply(cod.stacked(len(ys)).element(ys)).value, ys @ matrix
         )
 
     def test_vapply_rvapply_match_stacked_apply(self, numpy_ctx):
@@ -510,7 +506,7 @@ class TestBatched:
         xs = numpy_ctx.asarray([[7.0, 8.0], [1.0, -1.0], [0.5, 2.0]])
         ys = numpy_ctx.asarray([[1.0, -1.0, 2.0], [0.0, 3.0, -2.0]])
 
-        expected_v = np.stack([to_numpy(op.apply(x)) for x in xs], axis=0)
-        expected_rv = np.stack([to_numpy(op.rapply(y)) for y in ys], axis=0)
-        np.testing.assert_allclose(to_numpy(op.vapply(xs)), expected_v)
-        np.testing.assert_allclose(to_numpy(op.rvapply(ys)), expected_rv)
+        expected_v = np.stack([op.apply(dom.element(x)).value for x in xs], axis=0)
+        expected_rv = np.stack([op.rapply(cod.element(y)).value for y in ys], axis=0)
+        np.testing.assert_allclose(op.vapply(dom.stacked(len(xs)).element(xs)).value, expected_v)
+        np.testing.assert_allclose(op.rvapply(cod.stacked(len(ys)).element(ys)).value, expected_rv)

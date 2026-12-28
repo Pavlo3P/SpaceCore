@@ -1,4 +1,4 @@
-"""Bound tree elements support paper-style arithmetic, and space maps keep them bound."""
+"""Tree elements support paper-style arithmetic, and space maps take and return elements."""
 import numpy as np
 import pytest
 
@@ -7,20 +7,20 @@ import spacecore as sc
 
 def _setup(ctx):
     X = sc.DenseCoordinateSpace((3,), ctx)
-    T = sc.TreeSpace({"u": 0, "v": 0}, (X, X))
+    T = sc.TreeSpace.from_template({"u": 0, "v": 0}, (X, X))
     e = T.element({"u": ctx.asarray([1.0, -2.0, 3.0]), "v": ctx.asarray([0.5, 0.0, -1.0])})
     return T, e
 
 
 def _leaves(e):
-    assert isinstance(e, sc.TreeElement)
-    return np.concatenate([np.asarray(leaf) for leaf in e.leaves])
+    assert isinstance(e, sc.Element)
+    return np.concatenate([np.asarray(leaf) for leaf in e.space.flatten_tree(e.value)])
 
 
-@pytest.mark.covers("TreeElement.__getitem__", "TreeElement.__truediv__",
-                   "TreeElement.__add__", "TreeElement.__radd__", "TreeElement.__sub__",
-                   "TreeElement.__rsub__", "TreeElement.__neg__", "TreeElement.__mul__",
-                   "TreeElement.__rmul__")
+@pytest.mark.covers("Element.__getitem__", "Element.__truediv__",
+                   "Element.__add__", "Element.__radd__", "Element.__sub__",
+                   "Element.__rsub__", "Element.__neg__", "Element.__mul__",
+                   "Element.__rmul__")
 def test_arithmetic_matches_leafwise_numpy():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     T, e = _setup(ctx)
@@ -35,7 +35,7 @@ def test_arithmetic_matches_leafwise_numpy():
     np.testing.assert_allclose(e["u"], [1.0, -2.0, 3.0])
 
 
-@pytest.mark.covers("TreeElement.__matmul__", "TreeElement.__rmatmul__")
+@pytest.mark.covers("Element.__matmul__", "Element.__rmatmul__")
 def test_tree_matmul_defers_when_no_composition_rule_exists():
     _, e = _setup(sc.Context(sc.NumpyOps(), np.float64))
     other = object()
@@ -47,25 +47,26 @@ def test_tree_matmul_defers_when_no_composition_rule_exists():
         other @ e
 
 
-def test_space_maps_keep_binding_and_plain_trees_stay_plain():
+def test_space_maps_return_elements_and_reject_plain_trees():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     T, e = _setup(ctx)
     A = 2.0 * sc.IdentityLinOp(T)
     f = sc.L1NormFunctional(T)
-    out = A.H(A(e))  # ChatGPT's block identity: bound space and named keys survive
+    out = A.H(A(e))  # ChatGPT's block identity: the space and named keys survive
     assert out.space == T and set(out.value) == {"u", "v"}
     np.testing.assert_allclose(_leaves(out), 4 * _leaves(e))
     for result in (f.prox(e, 0.5), f.conjugate_prox(e, 0.5), f.grad(e), T.add(e, e)):
-        assert isinstance(result, sc.TreeElement)
-    assert isinstance(f.prox(e.value, 0.5), dict)
+        assert isinstance(result, sc.Element) and result.space == T and isinstance(result.value, dict)
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+        f.prox(e.value, 0.5)
 
 
 def test_mismatched_tree_spaces_do_not_combine():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     _, e = _setup(ctx)
     X = sc.DenseCoordinateSpace((3,), ctx)
-    other = sc.TreeSpace({"p": 0, "q": 0}, (X, X)).element({"p": ctx.asarray([1.0, 0, 0]), "q": ctx.asarray([0.0, 0, 0])})
-    with pytest.raises(TypeError):
+    other = sc.TreeSpace.from_template({"p": 0, "q": 0}, (X, X)).element({"p": ctx.asarray([1.0, 0, 0]), "q": ctx.asarray([0.0, 0, 0])})
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
         e + other
 
 
@@ -88,8 +89,9 @@ def test_pdhg_style_step_compiles(backend):
 
 
 @pytest.mark.regression("tree-mixed-result-binding")
-def test_mixed_bound_and_plain_operands_stay_bound():
+def test_mixed_element_and_plain_operands_are_rejected():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     T, e = _setup(ctx)
-    assert isinstance(T.axpy(-0.5, e.value, e), sc.TreeElement)
-    assert isinstance(T.add(e.value, e), sc.TreeElement)
+    for mixed in (lambda: T.axpy(-0.5, e.value, e), lambda: T.add(e.value, e), lambda: T.add(e, e.value)):
+        with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+            mixed()

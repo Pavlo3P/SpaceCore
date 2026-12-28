@@ -3,8 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from ..linop import LinOp
+from ..space import Element
 from ._utils import DEFAULT_CONVERGENCE_CHECK_INTERVAL, check_interval
-from ._utils import check_input, check_tol
+from ._utils import check_tol, unwrap_input
 from ._utils import LinalgResult
 from ._utils import check_maxiter, is_converged, require_linop
 from ._utils import safe_inverse_nonneg, should_check_iteration, threshold
@@ -12,9 +13,9 @@ from ._utils import safe_inverse_nonneg, should_check_iteration, threshold
 
 def lsqr(
     A: LinOp,
-    b: Any,
+    b: Element,
     *,
-    x0: Any | None = None,
+    x0: Element | None = None,
     tol: float = 1e-6,
     atol: float = 0.0,
     maxiter: int | None = None,
@@ -24,8 +25,8 @@ def lsqr(
     r"""
     Solve :math:`\min_x \|A x - b\|` by LSQR.
 
-    ``A`` may map between different spaces. Only ``A.apply`` and ``A.H.apply`` are
-    used; the normal equations are never formed.
+    ``A`` may map between different spaces. LSQR uses its forward and adjoint
+    actions without forming the normal equations.
 
     The caller must ensure that the reverse action is the adjoint in the domain
     and codomain metrics, and that inputs are finite under tracing.
@@ -34,10 +35,10 @@ def lsqr(
     ----------
     A : LinOp
         Operator from ``A.domain`` to ``A.codomain``.
-    b : array-like
-        Right-hand side in ``A.codomain``.
-    x0 : array-like or None, optional
-        Initial guess; zero by default.
+    b : Element
+        Right-hand side owned by ``A.codomain``.
+    x0 : Element or None, optional
+        Initial guess in ``A.domain``, zero by default.
     tol : float, optional
         Converged when ``norm(A.H @ (A @ x - b))`` is below ``atol + tol * norm(b)``.
     atol : float, optional
@@ -53,7 +54,8 @@ def lsqr(
     Returns
     -------
     LinalgResult
-        With ``normal_residual_norm`` set.
+        ``x`` belongs to ``A.domain``. Both ``residual_norm`` and ``normal_residual_norm``
+        are scalars.
 
     Raises
     ------
@@ -86,14 +88,14 @@ def lsqr(
     >>> Y = sc.DenseCoordinateSpace((3,), ctx)
     >>> M = ctx.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
     >>> A = sc.DenseLinOp(M, X, Y, ctx)
-    >>> b = ctx.asarray([1.0, 2.0, 3.0])
+    >>> b = Y.element(ctx.asarray([1.0, 2.0, 3.0]))
     >>> result = sc.lsqr(A, b, tol=1e-10)
-    >>> np.allclose(result.x, [1.0, 2.0])
+    >>> np.allclose(result.x.value, [1.0, 2.0])
     True
     """
     # Validate once, up front.
     A = require_linop(A)
-    check_input(A.codomain, b)
+    b = unwrap_input(A.codomain, b)
     check_tol(A.ops, tol=tol, atol=atol)
     maxiter = check_maxiter(maxiter, A)
     check_every = check_interval(check_every)
@@ -108,8 +110,7 @@ def lsqr(
     cod = A.codomain
 
     # Golub-Kahan start: beta u = b - A x and alpha v = A.H u.
-    x = A.domain.zeros() if x0 is None else x0
-    check_input(A.domain, x)
+    x = dom._zeros_core() if x0 is None else unwrap_input(dom, x0)
     residual = cod._add_core(b, cod._scale_core(-1.0, apply(x)))
     beta = cod._norm_core(residual)
     u = cod._scale_core(safe_inverse_nonneg(A.ops, beta), residual)
@@ -126,7 +127,7 @@ def lsqr(
     phi_bar = beta
     rho_bar = alpha
     residual_norm = beta
-    threshold_value = threshold(A.codomain.norm(b), tol, atol)
+    threshold_value = threshold(cod._norm_core(b), tol, atol)
 
     def cond_fun(carry: tuple[Any, ...]) -> Any:
         _x, _u, _v, _w, _alpha, _beta, _rho_bar, _phi_bar, _res_norm, norm_res, k = carry
@@ -205,7 +206,7 @@ def lsqr(
         (x, u, v, w, alpha, beta, rho_bar, phi_bar, residual_norm, normal_residual_norm, 0),
     )
     return LinalgResult(
-        x,
+        dom._wrap(x),
         is_converged(normal_residual_norm, threshold_value),
         num_iters,
         residual_norm,

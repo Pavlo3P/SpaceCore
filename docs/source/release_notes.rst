@@ -1,6 +1,66 @@
 Release notes
 =============
 
+Version 0.6.0
+-------------
+
+This release changes how you pass vectors, matrices and structured data.
+Build an ``Element`` with its space and read the result through ``.value``.
+The cores that subclasses implement still work on backend data.
+
+.. code-block:: python
+
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    A = sc.DiagonalLinOp(ctx.asarray([2., 3.]), X, ctx)
+    x = X.element(ctx.asarray([3., 4.]))
+    y = A.apply(x)
+    assert y.space == A.codomain
+    np.testing.assert_array_equal(y.value, [6., 12.])
+
+Migrating
+~~~~~~~~~
+
+* Wrap data with ``X.element(data)`` and read it with ``x.value``. With checks on,
+  a raw array passed to a public method raises ``SpaceValidationError``. Scalars,
+  flat coordinates, covectors and members of ``RealField`` stay backend values.
+* Use a scalar multiplier for ``scale`` and ``axpy``. With checks enabled,
+  SpaceCore rejects a result whose dtype has changed. For example, on
+  NumPy a ``float64`` scalar can promote a ``float32`` vector. Use a
+  Python float or a scalar of the matching precision.
+* ``DenseElement``, ``LowRankElement`` and ``TreeElement`` are removed. ``Element``
+  is the only element class. An element of a ``TreeSpace`` holds the tree you
+  passed, so ``t["point"]`` reads a leaf.
+* Use ``H.element((U, d))`` for a factored Hermitian member. Give ``U``
+  the dtype of ``H`` and ``d`` the corresponding real dtype. An operator core
+  receives the factors. Call ``H.densify(x)`` before flattening, applying
+  spectral operations or taking a Jordan product.
+* A sum of factored members stays factored. Adding a dense member gives
+  a dense result. Inner products may use dense temporaries for wide factors.
+  See :doc:`api/spaces` for the threshold.
+* A batch is an element of ``X.stacked(N)``. ``vapply``, ``vvalue``, ``vgrad`` and
+  the ``*_batch`` methods take one, and all batched arguments of a call belong to
+  the same stack. A batch of real scalars stays a backend array of shape
+  ``(N,)``.
+* ``TreeSpace`` takes the leaf spaces in the structure the elements have, for
+  example ``TreeSpace({"point": X, "weight": S})``. The former two-argument call
+  is ``TreeSpace.from_template(template, leaf_spaces)``.
+* A space subclass implements ``_zeros_core``, and ``_ones_core`` and
+  ``_unit_core`` where it has them. ``zeros()``, ``ones()`` and ``unit()`` return
+  elements.
+* Solver results hold elements: ``sc.cg(A, b).x`` belongs to ``A.domain``.
+
+Other changes
+~~~~~~~~~~~~~
+
+* Every space owns a ``SpaceTree``, the tree of its leaf spaces. An atomic space
+  is a tree with one leaf.
+* ``X.convert_element(x, ctx)`` exists on every space. A factored member stays
+  factored, also as a leaf of a tree.
+
 Version 0.5.1
 -------------
 

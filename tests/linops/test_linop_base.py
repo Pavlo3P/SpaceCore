@@ -48,8 +48,8 @@ class TestDomainCodomain:
     def test_call_alias_equals_apply(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         op = sc.IdentityLinOp(X, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0])
-        np.testing.assert_allclose(op(x), op.apply(x))
+        x = X.element(numpy_ctx.asarray([1.0, 2.0]))
+        np.testing.assert_allclose(op(x).value, op.apply(x).value)
 
 
 # ===========================================================================
@@ -61,8 +61,8 @@ class TestAdjointAlias:
         Y = sc.DenseCoordinateSpace((3,), numpy_ctx)
         A = numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
         op = sc.DenseLinOp(A, X, Y, numpy_ctx)
-        y = numpy_ctx.asarray([1.0, -1.0, 2.0])
-        np.testing.assert_allclose(op.adjoint_apply(y), op.rapply(y))
+        y = Y.element(numpy_ctx.asarray([1.0, -1.0, 2.0]))
+        np.testing.assert_allclose(op.adjoint_apply(y).value, op.rapply(y).value)
 
 
 # ===========================================================================
@@ -198,14 +198,14 @@ class TestToDenseToMatrix:
                 self.apply_calls = 0
                 self.vapply_calls = 0
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 self.apply_calls += 1
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return dense.T @ y
 
-            def vapply(self, xs):
+            def _vapply_core(self, xs):
                 self.vapply_calls += 1
                 return xs @ dense.T
 
@@ -253,16 +253,16 @@ class TestToDenseToMatrix:
                 self.apply_calls = 0
                 self.vapply_calls = 0
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 self.apply_calls += 1
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return dense.T @ y
 
-            def vapply(self, xs):
+            def _vapply_core(self, xs):
                 self.vapply_calls += 1
-                return super().vapply(xs)
+                return super()._vapply_core(xs)
 
             def tree_flatten(self):
                 return (), (self.domain, self.codomain, self.ctx)
@@ -307,10 +307,10 @@ class TestNativeRepresentation:
             def A(self):
                 return {"backend": "custom", "data": dense}
 
-            def apply(self, x):
+            def _apply_core(self, x):
                 return dense @ x
 
-            def rapply(self, y):
+            def _rapply_core(self, y):
                 return numpy_ctx.ops.transpose(dense) @ y
 
             def tree_flatten(self):
@@ -330,16 +330,33 @@ class TestNativeRepresentation:
 # assert_domain / assert_codomain
 # ===========================================================================
 class TestAssertions:
+    def test_actions_reject_raw_and_same_shape_wrong_owner(self, numpy_ctx):
+        X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+        Y = sc.DenseCoordinateSpace(
+            (2,), numpy_ctx, geometry=sc.WeightedInnerProduct(numpy_ctx.asarray([2.0, 3.0]))
+        )
+        op = sc.DenseLinOp(numpy_ctx.asarray(np.eye(2)), X, Y, numpy_ctx, check_level="cheap")
+        x, y = X.zeros(), Y.zeros()
+        for action, wrong in ((op.apply, y), (op.rapply, x)):
+            with pytest.raises(sc.SpaceValidationError, match="element"):
+                action(wrong.value)
+            with pytest.raises(sc.SpaceValidationError, match="element"):
+                action(wrong)
+        for action, single in ((op.vapply, x), (op.rvapply, y)):
+            with pytest.raises(sc.SpaceValidationError, match="stack"):
+                action(single)
+
     def test_assert_domain_accepts_valid(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         op = sc.IdentityLinOp(X, numpy_ctx)
-        op.assert_domain(numpy_ctx.asarray([1.0, 2.0]))  # no raise
+        op.assert_domain(X.element(numpy_ctx.asarray([1.0, 2.0])))
 
     def test_assert_domain_rejects_wrong_shape(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         op = sc.IdentityLinOp(X, numpy_ctx)
-        with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
-            op.assert_domain(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+        wrong = sc.DenseCoordinateSpace((3,), numpy_ctx).zeros()
+        with pytest.raises(sc.SpaceValidationError, match="element"):
+            op.assert_domain(wrong)
 
     def test_assert_codomain_rejects_wrong_shape(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
@@ -347,8 +364,8 @@ class TestAssertions:
         op = sc.DenseLinOp(
             numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]), X, Y, numpy_ctx,
         )
-        with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
-            op.assert_codomain(numpy_ctx.asarray([1.0, 2.0]))
+        with pytest.raises(sc.SpaceValidationError, match="element"):
+            op.assert_codomain(X.zeros())
 
 
 # ===========================================================================

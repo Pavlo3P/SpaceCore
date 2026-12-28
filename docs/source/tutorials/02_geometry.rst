@@ -43,7 +43,7 @@ deviations :math:`\sigma_i`. The second term favours smooth signals.
     diff = np.diff(np.eye(n), axis=0)  # (Dx)_i = x_{i+1} - x_i
     D = sc.DenseLinOp(ctx.asarray(diff), X, Z, ctx)
 
-    u = ctx.asarray(np.ones(n))
+    u = Y.element(ctx.asarray(np.ones(n)))
     np.testing.assert_allclose(Y.inner(u, u), np.sum(1 / sigma**2))
 
 Solve the normal equations
@@ -52,24 +52,26 @@ Solve the normal equations
 The minimiser solves :math:`(A^\#A+\lambda D^\#D)\,x=A^\#b`. The adjoint
 :math:`A^\#` is defined by :math:`\langle Ax,y\rangle_Y=\langle x,A^\#y\rangle_X`,
 so it is :math:`A^\top\operatorname{diag}(1/\sigma^2)` here, not the transpose.
-``A.H`` builds it from the two spaces.
+``A.H`` builds it from the two spaces. The same array of measurements can
+belong to several data spaces. ``A.codomain.element(b)`` binds it to the
+metric for the current solve.
 
 .. code:: python
 
     def solve(A, D, lam):
         normal = A.H @ A + lam * D.H @ D
-        return sc.cg(normal, A.H(b), tol=1e-10, maxiter=10 * n).x
+        return sc.cg(normal, A.H(A.codomain.element(b)), tol=1e-10, maxiter=10 * n).x
 
     lam = 100.0
     x = solve(A, D, lam)
 
     # The defining identity of the adjoint, and the dense normal equations.
     rng = np.random.default_rng(1)
-    v, w = rng.standard_normal(n), rng.standard_normal(n)
+    v, w = X.element(rng.standard_normal(n)), Y.element(rng.standard_normal(n))
     np.testing.assert_allclose(Y.inner(A(v), w), X.inner(v, A.H(w)))
     G = np.diag(1 / sigma**2)
     dense = np.linalg.solve(blur.T @ G @ blur + lam * diff.T @ diff, blur.T @ G @ b)
-    np.testing.assert_allclose(x, dense, rtol=1e-7, atol=1e-9)
+    np.testing.assert_allclose(x.value, dense, rtol=1e-7, atol=1e-9)
 
 Change the metric
 -----------------
@@ -84,7 +86,7 @@ comparison is between noise models, not between regularisation strengths.
     A_flat = sc.DenseLinOp(ctx.asarray(blur), X, Y_flat, ctx)
 
     lams = np.geomspace(1e-1, 1e4, 26)
-    error = lambda x: np.linalg.norm(x - x_true) / np.linalg.norm(x_true)
+    error = lambda x: np.linalg.norm(x.value - x_true) / np.linalg.norm(x_true)
     curves = {
         "weighted": [error(solve(A, D, lam)) for lam in lams],
         "Euclidean": [error(solve(A_flat, D, lam * np.mean(sigma**2))) for lam in lams],
@@ -108,8 +110,8 @@ Read the answer
     fig, (ax, bx) = plt.subplots(1, 2, layout="constrained")
     ax.plot(grid, b, ".", color=".6", markersize=3, label="Measurements $b$")
     ax.plot(grid, x_true, color="k", linewidth=1, label=r"Truth")
-    ax.plot(grid, solve(A, D, lams[k_w]), color="C0", label="Weighted $Y$")
-    ax.plot(grid, solve(A_flat, D, lams[k_e] * np.mean(sigma**2)), color="C1", label="Euclidean $Y$")
+    ax.plot(grid, solve(A, D, lams[k_w]).value, color="C0", label="Weighted $Y$")
+    ax.plot(grid, solve(A_flat, D, lams[k_e] * np.mean(sigma**2)).value, color="C1", label="Euclidean $Y$")
     ax.set(xlabel=r"Position $i$", ylabel=r"Signal $x_i$", ylim=(-0.6, 1.6))
     ax.legend(loc="upper right")
     for name, color in (("weighted", "C0"), ("Euclidean", "C1")):
@@ -141,8 +143,8 @@ for the adjoint :math:`A^\#`. With Riesz maps :math:`R_X` and :math:`R_Y`
 
    A^\# = R_X^{-1}A^\top R_Y ,
 
-so writing it with the spaces' ``riesz`` and ``riesz_inverse`` makes the same
-class correct in every metric. Here :math:`(Ax)_i=\sum_j g(i-j)\,x_j/s_i`
+so the adjoint core calls ``_riesz_core`` and ``_riesz_inverse_core`` on the
+two spaces. These cores work directly with the stored arrays. Here :math:`(Ax)_i=\sum_j g(i-j)\,x_j/s_i`
 with a Gaussian :math:`g` and row sums :math:`s_i`, the matrix ``blur`` above.
 
 .. code:: python
@@ -160,17 +162,17 @@ with a Gaussian :math:`g` and row sums :math:`s_i`, the matrix ``blur`` above.
             return np.convolve(x, g)[middle] / rows
 
         def _rapply_core(self, y):
-            transposed = np.convolve(self.codomain.riesz(y) / rows, g)[middle]
-            return self.domain.riesz_inverse(transposed)
+            transposed = np.convolve(self.codomain._riesz_core(y) / rows, g)[middle]
+            return self.domain._riesz_inverse_core(transposed)
 
     B = Blur(X, Y)
-    np.testing.assert_allclose(B(v), blur @ v, atol=1e-14)
+    np.testing.assert_allclose(B(v).value, blur @ v.value, atol=1e-14)
     np.testing.assert_allclose(Y.inner(B(v), w), X.inner(v, B.H(w)))
-    np.testing.assert_allclose(solve(B, D, lam), x, rtol=1e-8, atol=1e-10)
+    np.testing.assert_allclose(solve(B, D, lam).value, x.value, rtol=1e-8, atol=1e-10)
 
 The base class supplies the adjoint view ``B.H`` and compositions such as
 ``B.H @ B``, so ``solve`` and ``sc.cg`` run unchanged. The public calls
-``B(v)`` and ``B.H(w)`` add the membership checks around the two cores.
+``B(v)`` and ``B.H(w)`` check the input space and return elements of the output space.
 
 Correlated noise needs a metric that is not diagonal. ``OperatorInnerProduct``
 takes the Riesz map and its inverse as operators on a Euclidean space; for
@@ -189,12 +191,13 @@ noise covariance :math:`\Sigma` they are :math:`\Sigma^{-1}` and
     Y_corr = sc.DenseCoordinateSpace((n,), ctx, geometry=sc.OperatorInnerProduct(
         sc.DenseLinOp(ctx.asarray(precision), E, E, ctx), sc.DenseLinOp(ctx.asarray(cov), E, E, ctx)))
     B_corr = Blur(X, Y_corr)
-    np.testing.assert_allclose(Y_corr.inner(B_corr(v), w), X.inner(v, B_corr.H(w)))
+    w_corr = Y_corr.element(w.value)
+    np.testing.assert_allclose(Y_corr.inner(B_corr(v), w_corr), X.inner(v, B_corr.H(w_corr)))
 
     normal = B_corr.H @ B_corr + lam * D.H @ D
-    x_corr = sc.cg(normal, B_corr.H(b_corr), tol=1e-10, maxiter=10 * n).x
+    x_corr = sc.cg(normal, B_corr.H(Y_corr.element(b_corr)), tol=1e-10, maxiter=10 * n).x
     gls = np.linalg.solve(blur.T @ precision @ blur + lam * diff.T @ diff, blur.T @ precision @ b_corr)
-    np.testing.assert_allclose(x_corr, gls, rtol=1e-6, atol=1e-8)
+    np.testing.assert_allclose(x_corr.value, gls, rtol=1e-6, atol=1e-8)
 
 The solve matches the dense generalized least-squares formula. ``Blur`` uses
 NumPy's ``convolve``, so this class runs on NumPy only; a backend-neutral
@@ -206,8 +209,8 @@ Compare backends
 The weighted solve depends on the backend only through the context. Build it
 once per context, compile it where a compiler is installed, and check that
 every backend returns the NumPy answer.
-Checks are off in the timed runs: each backend builds its objects inside
-``sc.use_check_level("none")``, so the times measure only the arithmetic.
+Building the spaces inside ``sc.use_check_level("none")`` skips validation
+in the timed runs. The solver still passes elements between operations.
 
 .. code:: python
 
@@ -221,7 +224,7 @@ Checks are off in the timed runs: each backend builds its objects inside
         A = sc.DenseLinOp(ctx.asarray(blur), X, Y, ctx)
         D = sc.DenseLinOp(ctx.asarray(diff), X, Z, ctx)
         normal = A.H @ A + 100.0 * D.H @ D
-        return lambda b: sc.cg(normal, A.H(b), tol=1e-10, maxiter=10 * n).x
+        return lambda b: sc.cg(normal, A.H(Y.element(b)), tol=1e-10, maxiter=10 * n).x.value
 
     backends = {"NumPy": (sc.Context(sc.NumpyOps(), np.float64), lambda f: f, lambda a: a)}
     if importlib.util.find_spec("jax"):
@@ -239,7 +242,7 @@ Checks are off in the timed runs: each backend builds its objects inside
         with sc.use_check_level("none"):  # objects built here skip all checks
             solve_b = compile_(weighted_deblur(bctx))
         data = bctx.asarray(b)
-        np.testing.assert_allclose(np.asarray(sync(solve_b(data))), solve(A, D, 100.0), rtol=1e-6, atol=1e-8)
+        np.testing.assert_allclose(np.asarray(sync(solve_b(data))), solve(A, D, 100.0).value, rtol=1e-6, atol=1e-8)
         runs = []
         for _ in range(5):
             start = time.perf_counter()

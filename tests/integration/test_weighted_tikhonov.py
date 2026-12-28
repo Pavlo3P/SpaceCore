@@ -37,29 +37,29 @@ def _spaces(M, x_weights, y_weights):
 
 def test_spacecore_weighted_solve_matches_dense_reference():
     M, x_weights, y_weights, b, lam = _problem()
-    ctx, X, _Y, A = _spaces(M, x_weights, y_weights)
+    ctx, X, Y, A = _spaces(M, x_weights, y_weights)
     Gx, Gy = np.diag(x_weights), np.diag(y_weights)
     x_ref = np.linalg.solve(M.T @ Gy @ M + lam * Gx, M.T @ Gy @ b)
 
     normal = A.H @ A + lam * sc.IdentityLinOp(X)
     res = sc.cg(
-        normal, A.H.apply(ctx.asarray(b)), tol=1e-12, atol=0.0,
+        normal, A.H.apply(Y.element(ctx.asarray(b))), tol=1e-12, atol=0.0,
         maxiter=8 * M.shape[1], check_every=1,
     )
     assert res.converged
-    np.testing.assert_allclose(np.asarray(res.x), x_ref, rtol=1e-7, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(res.x.value), x_ref, rtol=1e-7, atol=1e-9)
 
 
 def test_metric_adjoint_holds_and_coordinate_transpose_fails():
     M, x_weights, y_weights, _b, _lam = _problem(n=12, m=18, seed=5)
     ctx, X, Y, A = _spaces(M, x_weights, y_weights)
     rng = np.random.default_rng(17)
-    x = ctx.asarray(rng.normal(size=M.shape[1]))
-    y = ctx.asarray(rng.normal(size=M.shape[0]))
+    x = X.element(ctx.asarray(rng.normal(size=M.shape[1])))
+    y = Y.element(ctx.asarray(rng.normal(size=M.shape[0])))
 
     lhs = float(Y.inner(A.apply(x), y))
     metric = float(X.inner(x, A.H.apply(y)))
-    transpose = float(X.inner(x, ctx.asarray(M.T @ np.asarray(y))))
+    transpose = float(X.inner(x, X.element(M.T @ y.value)))
 
     assert abs(lhs - metric) <= 1e-10
     assert abs(lhs - transpose) >= 1e-2
@@ -67,15 +67,15 @@ def test_metric_adjoint_holds_and_coordinate_transpose_fails():
 
 def test_normal_operator_algebra_matches_dense_first_order_residual():
     M, x_weights, y_weights, b, lam = _problem(n=10, m=14, seed=8)
-    ctx, X, _Y, A = _spaces(M, x_weights, y_weights)
+    ctx, X, Y, A = _spaces(M, x_weights, y_weights)
     Gx, Gy = np.diag(x_weights), np.diag(y_weights)
-    x = ctx.asarray(np.linspace(-0.4, 0.6, M.shape[1]))
+    x = X.element(ctx.asarray(np.linspace(-0.4, 0.6, M.shape[1])))
 
     normal = A.H @ A + lam * sc.IdentityLinOp(X)
-    rhs = A.H.apply(ctx.asarray(b))
+    rhs = A.H.apply(Y.element(ctx.asarray(b)))
     # SpaceCore writes the normal equation in X-coordinates; multiplying by Gx
     # recovers the independent dense first-order residual.
-    spacecore_residual = Gx @ np.asarray(normal.apply(x) - rhs)
-    dense_residual = (M.T @ Gy @ M + lam * Gx) @ np.asarray(x) - M.T @ Gy @ b
+    spacecore_residual = Gx @ (normal.apply(x) - rhs).value
+    dense_residual = (M.T @ Gy @ M + lam * Gx) @ x.value - M.T @ Gy @ b
 
     np.testing.assert_allclose(spacecore_residual, dense_residual, rtol=1e-12, atol=1e-12)

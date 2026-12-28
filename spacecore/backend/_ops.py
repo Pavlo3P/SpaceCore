@@ -117,9 +117,12 @@ class BackendOps(ABC, Generic[DenseT]):
     def _matvec(self, M: DenseArray, v: DenseArray) -> DenseT:
         return M @ v
 
-    def _sparse_actions(self, matrix: Any, adjoint: Any) -> tuple[Callable, Callable]:
-        """Prepare native sparse products once per operator."""
-        return matrix.__matmul__, adjoint.__matmul__
+    def _sparse_actions(self, matrix: Any) -> tuple[Callable, Callable]:
+        """Native products ``A x`` and ``A^H y`` that read ``matrix`` live on every call."""
+        if not self.is_complex_dtype(self.get_dtype(matrix)):
+            return matrix.__matmul__, lambda y: self._sparse_transpose(matrix) @ y
+        # A^H y = conj(A^T conj(y)): a transpose view and two vector conjugations, no data copy.
+        return matrix.__matmul__, lambda y: self.conj(self._sparse_transpose(matrix) @ self.conj(y))
 
     def _sparse_transpose(self, A: SparseArray) -> Any:
         return A.T
@@ -133,9 +136,43 @@ class BackendOps(ABC, Generic[DenseT]):
         import optree
 
         if nested:  # Stop at the outer leaves when a component is itself a tree.
-            return tuple(layout.spec.flatten_up_to(value))
-        leaves, actual = optree.tree_flatten(value, **layout.options)
-        return tuple(leaves) if actual == layout.spec else None
+            try:
+                return tuple(layout.spec.flatten_up_to(value))
+            except ValueError:
+                pass
+        else:
+            leaves, actual = optree.tree_flatten(value, **layout.options)
+            if actual == layout.spec:
+                return tuple(leaves)
+        # A dict whose key order differs from the spec's, e.g. rebuilt sorted by jax.jit
+        # under an insertion-ordered spec, still matches by key.
+        return self._tree_slots(layout, value, nested)
+
+    def _tree_slots(self, layout, value, nested):
+        """Match ``value`` against the layout template in Python; dicts match by key."""
+        from collections import defaultdict
+        import optree
+
+        slots = {}
+
+        def matches(template, node):
+            # Template leaves number their slots, so dictionaries match by key in any order:
+            # Dynamo cannot wrap optree's dict metadata, and the leaf order depends on optree's mode.
+            if optree.tree_is_leaf(template, **layout.options):
+                slots[template] = node
+                return nested or optree.tree_is_leaf(node, **layout.options)
+            if type(template) is not type(node):
+                return False
+            if type(node) is dict or type(node) is defaultdict:
+                return (getattr(template, "default_factory", None) is getattr(node, "default_factory", None)
+                        and len(template) == len(node) and all(k in node for k in template)
+                        and all(matches(template[k], node[k]) for k in template))
+            expected, meta, _, _ = optree.tree_flatten_one_level(template, **layout.options)
+            actual, other, _, _ = optree.tree_flatten_one_level(node, **layout.options)
+            return ((meta is other or meta == other) and len(expected) == len(actual)
+                    and all(matches(a, b) for a, b in zip(expected, actual)))
+
+        return tuple(slots[i] for i in range(len(slots))) if matches(layout.template, value) else None
 
     def _tree_unflatten(self, layout, leaves):
         return layout.spec.unflatten(leaves)
