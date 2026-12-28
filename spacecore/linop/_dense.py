@@ -102,11 +102,11 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     def _rapply_core(self, y: Any) -> Any:
         # Euclidean: A^H. Diagonal weights: W_X^{-1} A^H W_Y y. Else wrap A^H with the metrics.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.EUCLIDEAN_TENSOR:
-            return self._euclidean_rapply_core(y)
+            return self._matrix_rapply(y)
         if self._mode is _DenseMode.WEIGHTED_FUSED:
             return self._adjoint_rows(y * self.cod.geometry.weights) / self.dom.geometry.weights
         return metric_rapply(
-            self.domain, self.codomain, self._euclidean_rapply_core, y
+            self.domain, self.codomain, self._matrix_rapply, y
         )
 
     def _vapply_core(self, xs: Any) -> Any:
@@ -125,12 +125,12 @@ class DenseLinOp(LinOp[Domain, Codomain]):
     def _rvapply_core(self, ys: Any) -> Any:
         # Batched form of _rapply_core.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT or self._mode is _DenseMode.EUCLIDEAN_TENSOR:
-            return self._euclidean_rvapply_core(ys)
+            return self._matrix_rvapply(ys)
         if self._mode is _DenseMode.WEIGHTED_FUSED:
             return self._adjoint_rows(ys * self.cod.geometry.weights) / self.dom.geometry.weights
-        return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
+        return metric_rvapply(self.domain, self.codomain, self._matrix_rvapply, ys)
 
-    def _euclidean_rapply_core(self, y: Any) -> Any:
+    def _matrix_rapply(self, y: Any) -> Any:
         # Plain conjugate transpose A^H, no metric.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT:
             return self._adjoint_rows(y)
@@ -140,7 +140,7 @@ class DenseLinOp(LinOp[Domain, Codomain]):
         x1 = self._adjoint_rows(y1)
         return self.dom._unflatten_core(x1)
 
-    def _euclidean_rvapply_core(self, ys: Any) -> Any:
+    def _matrix_rvapply(self, ys: Any) -> Any:
         # A batch of rows: Y (A^H)^T.
         if self._mode is _DenseMode.EUCLIDEAN_FLAT:
             return self._adjoint_rows(ys.reshape((-1, self._cod_size)))

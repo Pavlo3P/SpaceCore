@@ -12,6 +12,7 @@ from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE, require
 from ..space import VectorSpace, RealField
 from ..contextual import Context
 from ..mapping import Mapping
+from ._metric import _requires_euclidean_or_riesz, metric_rapply, metric_rvapply
 
 Domain = TypeVar("Domain", bound=VectorSpace)
 Codomain = TypeVar("Codomain", bound=VectorSpace)
@@ -19,7 +20,13 @@ Codomain = TypeVar("Codomain", bound=VectorSpace)
 
 class LinOp(Mapping, Generic[Domain, Codomain]):
     r"""
-    A linear map from ``dom`` to ``cod``; subclasses supply ``apply`` and ``rapply``.
+    A linear map from ``dom`` to ``cod`` defined by a raw-payload ``_apply_core``.
+
+    Supply ``_rapply_core`` for the declared inner products or
+    ``_euclidean_rapply_core`` for the coordinate adjoint. For a leading batch
+    axis, choose ``_rvapply_core`` or ``_euclidean_rvapply_core`` independently.
+    Defining both forms of the same action raises ``TypeError``. Without a
+    batch hook the operator vectorizes the resolved scalar adjoint.
 
     ``rapply`` is the Hilbert-space adjoint in each space's own inner product,
     :math:`\langle A x, y\rangle_Y = \langle x, A^* y\rangle_X`, not the coordinate
@@ -54,6 +61,18 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
     array([3., 8.])
     """
 
+    # Optional raw coordinate actions. Matrix-free instances can supply them as callbacks.
+    _euclidean_rapply_core: Any = None
+    _euclidean_rvapply_core: Any = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        # Check inherited hooks too, before registering a new pytree class.
+        for action in ("rapply", "rvapply"):
+            metric, coordinate = f"_{action}_core", f"_euclidean_{action}_core"
+            if getattr(cls, coordinate) is not None and getattr(cls, metric) is not getattr(LinOp, metric):
+                raise TypeError(f"{cls.__name__} must supply only one of {metric} and {coordinate}.")
+        super().__init_subclass__(**kwargs)
+
     def __init__(
         self,
         dom: Domain,
@@ -68,6 +87,8 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
                 "for scalar-valued maps and Riesz gradients."
             )
         self.dom, self.cod = self._bind_context(ctx, dom, cod, check_level=check_level)
+        if self._euclidean_rapply_core is not None or self._euclidean_rvapply_core is not None:
+            _requires_euclidean_or_riesz(self.dom, self.cod, type(self).__name__)
 
     def _init_map(self, domain: Any, codomain: Any, ctx: Any, check_level: Any) -> None:
         """Bind a node of this family (the hook the shared lazy nodes in ``mapping`` call)."""
@@ -128,7 +149,11 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         raise NotImplementedError(f"{type(self).__name__} does not define _apply_core.")
 
     def _rapply_core(self, y: Any) -> Any:
-        raise NotImplementedError(f"{type(self).__name__} does not define _rapply_core.")
+        if self._euclidean_rapply_core is None:
+            raise NotImplementedError(
+                f"{type(self).__name__} defines neither _rapply_core nor _euclidean_rapply_core."
+            )
+        return metric_rapply(self.dom, self.cod, self._euclidean_rapply_core, y)
 
     def _vapply_core(self, xs: Any) -> Any:
         # Generic batching: vmap the single-element apply over the leading axis.
@@ -142,6 +167,8 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
 
     def _rvapply_core(self, ys: Any) -> Any:
         self._require(_CAP_BATCH, "LinOp.rvapply")
+        if self._euclidean_rvapply_core is not None:
+            return metric_rvapply(self.dom, self.cod, self._euclidean_rvapply_core, ys)
         size = _leading_batch_size(self.codomain, ys, require_axis=True)
         if size == 0:
             return _batched_zeros(self.domain, (0,))

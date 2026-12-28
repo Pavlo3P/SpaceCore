@@ -18,11 +18,24 @@ A^sharp = R_X^{-1} A^dagger R_Y
 
 Expanding `<Ax,y>_Y = <x,A^sharp y>_X` gives `A^dagger R_Y = R_X A^sharp`; this is the Gram-coordinate extension of Trefethen & Bau, *Numerical Linear Algebra*, Lecture 2, pp. 11–12. Here `A : X -> Y`, `A^dagger` is the Euclidean conjugate coordinate adjoint, and `A^sharp` is the metric adjoint. Fast paths exist for Euclidean and weighted diagonal geometries. General metric paths require usable Riesz maps. `InnerProduct.validate_for(space)` validates geometry storage such as weighted metrics.
 
-`MatrixFreeLinOp` is different: its direct `rapply` callable is already the metric adjoint and must not be Riesz-wrapped. `MatrixFreeLinOp.from_coordinate_adjoint(...)` exists for the case where the user has a Euclidean coordinate adjoint and wants SpaceCore to wrap it.
-
 ## Decision
 
-Matrix-backed operators are responsible for converting coordinate adjoints into metric adjoints. Matrix-free direct `rapply` is a true adjoint by contract. Type guards alone are not a correctness fix because the issue is geometry, not only class identity.
+| Action | Metric implementation | Euclidean implementation |
+|---|---|---|
+| Scalar subclass hook | `_rapply_core` | `_euclidean_rapply_core` |
+| Batch subclass hook | `_rvapply_core` | `_euclidean_rvapply_core` |
+| Scalar callback | `rapply` | `euclidean_rapply` |
+| Batch callback | `rvapply` | `euclidean_rvapply` |
+
+Choose at most one implementation per row. With a Euclidean callback, pass
+`None` for the corresponding metric callback. Without a scalar implementation,
+scalar adjoint use raises `NotImplementedError`. Without a batch implementation,
+SpaceCore vectorizes the resolved scalar adjoint.
+
+The base cores adapt Euclidean actions to the current spaces once. Metric
+actions pass through unchanged. Adjoint views, composites and solvers all use
+these same cores. Matrix-free conversion and pytree reconstruction carry the
+original callbacks so no closure retains a previous geometry.
 
 ## Rationale
 
@@ -40,5 +53,5 @@ Coordinate-backed operators must reject non-Euclidean spaces without Riesz maps.
 
 - Matrix-backed adjoints use `R_X^{-1} A^dagger R_Y`.
 - `MatrixFreeLinOp(..., rapply=...)` receives a true metric adjoint and must not be automatically Riesz-wrapped.
-- `from_coordinate_adjoint` is the explicit API for wrapping a Euclidean coordinate adjoint.
+- `from_coordinate_adjoint` and `euclidean_adjoint=True` remain compatible ways to supply coordinate actions.
 - `validate_for` and Riesz-map availability must be checked before accepting non-Euclidean coordinate-backed operators.

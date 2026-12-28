@@ -90,11 +90,11 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _rapply_core(self, y: Any) -> Any:
         # Euclidean: A^H. Diagonal weights: W_X^{-1} A^H W_Y y. Else wrap A^H with the metrics.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
-            return self._euclidean_rapply_core(y)
+            return self._matrix_rapply(y)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
             return self._adjoint(self.cod.geometry.weights * y) / self.dom.geometry.weights
         return metric_rapply(
-            self.domain, self.codomain, self._euclidean_rapply_core, y
+            self.domain, self.codomain, self._matrix_rapply, y
         )
 
     def _vapply_core(self, xs: Any) -> Any:
@@ -113,12 +113,12 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _rvapply_core(self, ys: Any) -> Any:
         # Batched form of _rapply_core.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT or self._mode is _SparseMode.EUCLIDEAN_TENSOR:
-            return self._euclidean_rvapply_core(ys)
+            return self._matrix_rvapply(ys)
         if self._mode is _SparseMode.WEIGHTED_FUSED:
             return self._adjoint((ys * self.cod.geometry.weights).T).T / self.dom.geometry.weights
-        return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
+        return metric_rvapply(self.domain, self.codomain, self._matrix_rvapply, ys)
 
-    def _euclidean_rapply_core(self, y: Any) -> Any:
+    def _matrix_rapply(self, y: Any) -> Any:
         # Plain conjugate transpose A^H, no metric.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT:
             return self._adjoint(y)
@@ -128,7 +128,7 @@ class SparseLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         x1 = self._adjoint(y1)
         return self.dom._unflatten_core(x1)
 
-    def _euclidean_rvapply_core(self, ys: Any) -> Any:
+    def _matrix_rvapply(self, ys: Any) -> Any:
         # (A^H Y^T)^T for a batch of rows.
         if self._mode is _SparseMode.EUCLIDEAN_FLAT:
             return self._adjoint(ys.reshape((-1, self._cod_size)).T).T

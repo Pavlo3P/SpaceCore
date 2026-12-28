@@ -46,7 +46,14 @@ converts the array leaves of a registered pytree to the target context.
 A functional implements ``_value_core`` and, when differentiable,
 ``_grad_core``. The default ``_value_and_grad_core`` calls both. The
 differential and derivative cores use ``_grad_core``. A ``LinOp`` implements
-``_apply_core`` and adds ``_rapply_core`` to supply an adjoint. For a batch of ``N``
+``_apply_core``. Supply ``_rapply_core`` for a metric adjoint or
+``_euclidean_rapply_core`` for a coordinate adjoint. The same choice applies
+to ``_rvapply_core`` and ``_euclidean_rvapply_core``. The base class adapts a
+coordinate adjoint to the current endpoint spaces. Providing both forms of
+one action, even through inheritance, raises ``TypeError``. A forward-only
+operator raises ``NotImplementedError`` on scalar adjoint use.
+
+For a batch of ``N``
 inputs use ``X.stacked(N).element(data)``. The default ``_vapply_core``
 and ``_vvalue_core`` map their single-input cores over the leading axis.
 Override them when you have a batched implementation. The default

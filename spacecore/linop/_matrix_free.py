@@ -7,7 +7,7 @@ import warnings
 from typing import Any, Callable, cast
 
 from ._base import LinOp, Domain, Codomain, _require_linop
-from ._metric import _requires_euclidean_or_riesz, metric_rapply, metric_rvapply
+from ._metric import _requires_euclidean_or_riesz
 from .._checks import CheckLevel
 from ..space.base import CoordinateSpace, InnerProductSpace
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE, probe_element
@@ -86,18 +86,21 @@ class IdentityLinOp(LinOp[Domain, Domain]):
 
 class MatrixFreeLinOp(LinOp[Domain, Codomain]):
     """
-    Linear operator given by forward and adjoint callables; no matrix is stored.
+    Linear operator given by raw-payload callbacks from ``dom`` to ``cod``.
 
-    ``rapply`` must be the adjoint in the declared inner products,
-    ``<apply(x), y>_Y = <x, rapply(y)>_X``. It is used as given unless
-    ``euclidean_adjoint=True``, and no adjoint test runs at construction.
+    Supply the metric adjoint as ``rapply``, or pass ``None`` in that position
+    and give the coordinate adjoint as ``euclidean_rapply``. For a forward-only
+    map use ``MatrixFreeLinOp(apply, None, dom, cod)``. The same choice applies
+    independently to batches.
+    Supplying both forms of one action raises ``TypeError``. At ``strict``,
+    construction probes the resolved scalar adjoint when available.
 
     Parameters
     ----------
     apply : callable
         Forward map ``apply(x)`` from ``dom`` to ``cod``.
-    rapply : callable
-        Adjoint map ``rapply(y)`` from ``cod`` to ``dom``.
+    rapply : callable or None
+        Adjoint from ``cod`` to ``dom`` in the declared inner products.
     dom : Space
         Domain.
     cod : Space
@@ -107,22 +110,41 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
     vapply : callable or None, optional
         Batched forward map; ``vmap`` of ``apply`` by default.
     rvapply : callable or None, optional
-        Batched adjoint; ``vmap`` of ``rapply`` by default.
+        Batched metric adjoint. Defaults to mapping the resolved scalar adjoint.
     check_level : {"none", "cheap", "standard", "strict"}, optional
-        Validation level; the ambient default when omitted.
+        Validation level, using the ambient default when omitted.
+    euclidean_rapply, euclidean_rvapply : callable or None, optional
+        Coordinate adjoints for one payload or a leading batch of payloads.
+        SpaceCore applies the endpoint Riesz maps once.
     euclidean_adjoint : bool, optional
-        ``True``: ``rapply`` is the coordinate adjoint and is wrapped into
-        ``R_X^-1 A^T R_Y`` (see :meth:`from_coordinate_adjoint`). ``False``: it is the
-        metric adjoint. Omitting it on a non-Euclidean space warns, because a
-        coordinate adjoint there is silently wrong.
+        For compatibility, ``True`` interprets both ``rapply`` and ``rvapply``
+        as coordinate adjoints. Pass ``False`` to confirm metric callbacks and
+        suppress the advisory on non-Euclidean coordinate spaces.
     hermitian : bool or None, optional
         Declared self-adjointness, returned by :meth:`is_hermitian` so solvers need
         no probe; ``None`` (the default) means unknown. At ``strict`` checks a
         declared ``True`` is probed once against ``rapply``.
     """
 
-    _fields = ("apply:apply_fn", "rapply:rapply_fn", "dom:domain", "cod:codomain", "ctx", "vapply:vapply_fn",
-               "rvapply:rvapply_fn", "hermitian")
+    # Rebuild from the original callbacks. A wrapped action would capture the old spaces.
+    _fields = (
+        "apply:apply_fn", "rapply:_metric_rapply", "dom:domain", "cod:codomain", "ctx",
+        "vapply:vapply_fn", "rvapply:_metric_rvapply", "hermitian",
+        "euclidean_rapply:_euclidean_rapply_core", "euclidean_rvapply:_euclidean_rvapply_core",
+        "euclidean_adjoint:_legacy_flag",
+    )
+    # After normalization, the two unprefixed fields always carry metric actions.
+    _legacy_flag = False
+
+    @property
+    def rapply_fn(self) -> Callable | None:
+        """Return the resolved scalar callback, preserving a supplied metric callable."""
+        return self._metric_rapply if self._euclidean_rapply_core is None else self._rapply_core
+
+    @property
+    def rvapply_fn(self) -> Callable | None:
+        """Return the resolved batch callback or ``None`` for the vectorized fallback."""
+        return self._metric_rvapply if self._euclidean_rvapply_core is None else self._rvapply_core
 
     def _apply_core(self, x: Any) -> Any:
         return self.apply_fn(x)
@@ -131,7 +153,7 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
     # products, a batch needs batchable spaces.
     def _rapply_core(self, y: Any) -> Any:
         self._require(InnerProductSpace, "MatrixFreeLinOp.rapply")
-        return self.rapply_fn(y)
+        return super()._rapply_core(y) if self._metric_rapply is None else self._metric_rapply(y)
 
     def _vapply_core(self, xs: Any) -> Any:
         # The supplied batched map, else the generic vmap fallback.
@@ -140,12 +162,15 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
 
     def _rvapply_core(self, ys: Any) -> Any:
         self._require(InnerProductSpace, "MatrixFreeLinOp.rvapply")  # each row is a metric adjoint
-        return super()._rvapply_core(ys) if self.rvapply_fn is None else self.rvapply_fn(ys)
+        if self._metric_rvapply is None:
+            return super()._rvapply_core(ys)
+        self._require(_CAP_BATCH, "MatrixFreeLinOp.rvapply")
+        return self._metric_rvapply(ys)
 
     def __init__(
         self,
         apply: Callable[[Any], Any],
-        rapply: Callable[[Any], Any],
+        rapply: Callable[[Any], Any] | None,
         dom: Domain,
         cod: Codomain,
         ctx: Context | str | None = None,
@@ -153,91 +178,61 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
         rvapply: Callable[[Any], Any] | None = None,
         check_level: CheckLevel | None = None,
         *,
+        euclidean_rapply: Callable[[Any], Any] | None = None,
+        euclidean_rvapply: Callable[[Any], Any] | None = None,
         euclidean_adjoint: bool | Any = _ADJOINT_UNSPECIFIED,
         hermitian: bool | None = None,
     ) -> None:
-        # Validate the callables, then bind the spaces.
         if not callable(apply):
             raise TypeError(f"apply must be callable, got {type(apply).__name__}.")
-        if not callable(rapply):
-            raise TypeError(f"rapply must be callable, got {type(rapply).__name__}.")
-        if vapply is not None and not callable(vapply):
-            raise TypeError(f"vapply must be callable, got {type(vapply).__name__}.")
-        if rvapply is not None and not callable(rvapply):
-            raise TypeError(f"rvapply must be callable, got {type(rvapply).__name__}.")
+        for name, fn in (("rapply", rapply), ("vapply", vapply), ("rvapply", rvapply),
+                         ("euclidean_rapply", euclidean_rapply), ("euclidean_rvapply", euclidean_rvapply)):
+            if fn is not None and not callable(fn):
+                raise TypeError(f"{name} must be callable, got {type(fn).__name__}.")
+        if euclidean_adjoint is True:
+            if euclidean_rapply is not None or euclidean_rvapply is not None:
+                raise TypeError("Use either euclidean_adjoint=True or explicit Euclidean callbacks.")
+            euclidean_rapply, euclidean_rvapply = rapply, rvapply
+            rapply = rvapply = None
+        if rapply is not None and euclidean_rapply is not None:
+            raise TypeError("Supply only one of rapply and euclidean_rapply.")
+        if rvapply is not None and euclidean_rvapply is not None:
+            raise TypeError("Supply only one of rvapply and euclidean_rvapply.")
         super().__init__(dom, cod, ctx, check_level=check_level)
 
-        # Does the adjoint need Riesz maps? Only on a non-Euclidean inner-product space.
-        # Without coordinates there is no coordinate adjoint to confuse with, so a
-        # native space never warns.
-        has_inner = all(
-            isinstance(space, InnerProductSpace) for space in (self.domain, self.codomain)
-        )
-        non_euclidean = has_inner and any(
-            isinstance(space, CoordinateSpace) and not space.is_euclidean
-            for space in (self.domain, self.codomain)
-        )
-        if euclidean_adjoint is True:
-            # The caller supplied the *coordinate* adjoint A^dagger; wrap it into
-            # the metric adjoint R_X^-1 A^dagger R_Y once, here.
+        if euclidean_rapply is not None or euclidean_rvapply is not None:
             try:
                 _requires_euclidean_or_riesz(
-                    self.domain,
-                    self.codomain,
-                    "MatrixFreeLinOp(euclidean_adjoint=True) / "
-                    "MatrixFreeLinOp.from_coordinate_adjoint",
+                    self.domain, self.codomain, "MatrixFreeLinOp / MatrixFreeLinOp.from_coordinate_adjoint"
                 )
             except TypeError as exc:
                 raise ValueError(str(exc)) from exc
-            rapply, rvapply = self._wrap_coordinate_adjoint(rapply, rvapply)
-        elif non_euclidean and euclidean_adjoint is _ADJOINT_UNSPECIFIED:
-            # The callable is stored verbatim and *trusted* as the metric adjoint.
-            # On a non-Euclidean geometry a coordinate adjoint is simply wrong here
-            # and nothing downstream detects it, so say so once, at construction.
-            # Silent on Euclidean spaces (the two coincide) and silent when the
-            # caller passed ``euclidean_adjoint=False`` explicitly, which asserts
-            # that the supplied adjoint already carries the geometry.
-            warnings.warn(
-                "MatrixFreeLinOp stores `rapply` verbatim as the metric adjoint, but "
-                f"{'domain' if not self.domain.is_euclidean else 'codomain'} geometry is "
-                "non-Euclidean, where the metric adjoint R_X^-1 A^dagger R_Y differs from "
-                "the coordinate adjoint. Pass euclidean_adjoint=True to have the coordinate "
-                "adjoint wrapped for you, or confirm `rapply` already carries the geometry.",
-                UserWarning,
-                stacklevel=2,
-            )
+        # Warn only on an original, unqualified metric declaration, never on a rebuild.
+        elif (rapply is not None or rvapply is not None) and euclidean_adjoint is _ADJOINT_UNSPECIFIED:
+            if all(isinstance(s, InnerProductSpace) for s in (self.dom, self.cod)) and any(
+                isinstance(s, CoordinateSpace) and not s.is_euclidean for s in (self.dom, self.cod)
+            ):
+                name = "rapply" if rapply is not None else "rvapply"
+                warnings.warn(
+                    f"MatrixFreeLinOp stores `{name}` verbatim as the metric adjoint, but "
+                    f"{'domain' if not self.domain.is_euclidean else 'codomain'} geometry is "
+                    "non-Euclidean. Pass euclidean_adjoint=True for coordinate adjoints "
+                    "or euclidean_adjoint=False to confirm metric adjoints.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
-        # Store the callables; strict mode also dot-tests the adjoint.
-        self.apply_fn = apply
-        self.rapply_fn = rapply
-        self.vapply_fn = vapply
-        self.rvapply_fn = rvapply
-        if self._checks_at_least("strict"):
-            self._check_adjoint_consistency()
+        self.apply_fn, self.vapply_fn = apply, vapply
+        self._metric_rapply, self._metric_rvapply = rapply, rvapply
+        self._euclidean_rapply_core, self._euclidean_rvapply_core = euclidean_rapply, euclidean_rvapply
         self.hermitian = hermitian
-        if hermitian and self._checks_at_least("strict"):
-            self._check_declared_hermitian()
-
-    def _wrap_coordinate_adjoint(
-        self,
-        coordinate_rapply: Callable[[Any], Any],
-        coordinate_rvapply: Callable[[Any], Any] | None,
-    ) -> tuple[Callable[[Any], Any], Callable[[Any], Any] | None]:
-        """Return ``(rapply, rvapply)`` wrapping coordinate adjoints in Riesz maps."""
-        # Wrap coordinate adjoints into metric ones: R_X^-1 A^T R_Y.
-        dom, cod = self.domain, self.codomain
-
-        def wrapped_rapply(y: Any) -> Any:
-            return metric_rapply(dom, cod, coordinate_rapply, y)
-
-        wrapped_rvapply: Callable[[Any], Any] | None = None
-        if coordinate_rvapply is not None:
-
-            def _wrapped_rvapply(ys: Any) -> Any:
-                return metric_rvapply(dom, cod, coordinate_rvapply, ys)
-
-            wrapped_rvapply = _wrapped_rvapply
-        return wrapped_rapply, wrapped_rvapply
+        if self._checks_at_least("strict"):
+            if self.rapply_fn is not None:
+                self._check_adjoint_consistency()
+            if hermitian:
+                if self.rapply_fn is None:
+                    raise ValueError("Checking hermitian=True requires a scalar adjoint.")
+                self._check_declared_hermitian()
 
     def is_hermitian(self) -> bool | None:
         """Return the declared self-adjointness (``None`` when not declared)."""
@@ -247,7 +242,7 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
         """Probe a declared self-adjoint operator: ``apply`` and ``rapply`` must agree."""
         x = probe_element(self.domain, self.ops, self.dtype)
         if self.domain != self.codomain or (
-            x is not None and not bool(self.ops.allclose(self.apply_fn(x), self.rapply_fn(x)))
+            x is not None and not bool(self.ops.allclose(self.apply_fn(x), self._rapply_core(x)))
         ):
             raise ValueError("MatrixFreeLinOp declared hermitian=True, but apply and rapply differ.")
 
@@ -270,7 +265,7 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
 
         try:
             ax = self.apply_fn(x)
-            ahy = self.rapply_fn(y)
+            ahy = self._rapply_core(y)
             self.codomain._check_member(ax)
             self.domain._check_member(ahy)
             lhs = cast(Any, self.codomain)._inner_core(ax, y)
@@ -300,9 +295,8 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
         r"""
         Build a matrix-free operator from a Euclidean coordinate adjoint.
 
-        The stored adjoint is the metric one, ``R_X^-1 A^T R_Y``, which is the given
-        callable itself on Euclidean spaces. A non-Euclidean space without usable Riesz
-        maps is rejected.
+        The metric adjoint uses the Riesz maps of the current endpoint spaces.
+        A non-Euclidean space without usable Riesz maps is rejected.
 
         Parameters
         ----------
@@ -320,31 +314,11 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
             Batched coordinate adjoint, wrapped the same way; ``vmap`` of the wrapped
             adjoint by default.
         """
-        # Validate the callables, then build via __init__ with euclidean_adjoint=True.
-        if not callable(apply):
-            raise TypeError(f"apply must be callable, got {type(apply).__name__}.")
         if not callable(coordinate_rapply):
-            raise TypeError(
-                f"coordinate_rapply must be callable, got {type(coordinate_rapply).__name__}."
-            )
-        if coordinate_rvapply is not None:
-            if not callable(coordinate_rvapply):
-                raise TypeError(
-                    f"coordinate_rvapply must be callable, got {type(coordinate_rvapply).__name__}."
-                )
-
-        # The wrapping now lives in __init__ behind euclidean_adjoint=True, so the
-        # two entry points cannot drift apart, and this path raises no warning:
-        # passing the coordinate adjoint is exactly what it is documented to take.
+            raise TypeError(f"coordinate_rapply must be callable, got {type(coordinate_rapply).__name__}.")
         return cls(
-            apply,
-            coordinate_rapply,
-            dom,
-            cod,
-            ctx,
-            vapply,
-            coordinate_rvapply,
-            euclidean_adjoint=True,
+            apply, None, dom, cod, ctx, vapply,
+            euclidean_rapply=coordinate_rapply, euclidean_rvapply=coordinate_rvapply,
         )
 
     def fuse(self, *, materialize: bool = False) -> LinOp:
@@ -362,39 +336,6 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
         from ._dense import DenseLinOp
 
         return DenseLinOp(self.to_dense(), self.domain, self.codomain, self.ctx)
-
-    def _convert(self, new_ctx: Context) -> MatrixFreeLinOp:
-        """
-        Convert this matrix-free operator to ``new_ctx``.
-
-        Parameters
-        ----------
-        new_ctx:
-            Concrete target context for converted domain and codomain spaces.
-
-        Returns
-        -------
-        MatrixFreeLinOp
-            Operator with converted spaces and the same user-supplied
-            callables.
-        """
-        # ``self.rapply_fn`` is already the metric adjoint by construction -- either
-        # supplied that way, or wrapped once at __init__ under
-        # ``euclidean_adjoint=True``. Declaring ``False`` here is therefore both
-        # correct (re-wrapping would apply the Riesz maps twice) and quiet: the
-        # construction advisory belongs to the original call, not to every convert.
-        # The stored rapply is already the metric adjoint, so no re-wrap.
-        return MatrixFreeLinOp(
-            self.apply_fn,
-            self.rapply_fn,
-            self.domain.convert(new_ctx),
-            self.codomain.convert(new_ctx),
-            new_ctx,
-            self.vapply_fn,
-            self.rvapply_fn,
-            euclidean_adjoint=False,
-            hermitian=self.hermitian,
-        )
 
 
 class _AdjointViewLinOp(LinOp[Codomain, Domain]):

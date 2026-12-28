@@ -74,11 +74,11 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _rapply_core(self, y: Any) -> Any:
         # Euclidean: conj diagonal. Fused: precomputed. Else wrap it with the metrics.
         if self._mode is _DiagonalMode.EUCLIDEAN:
-            return self._euclidean_rapply_core(y)
+            return self._matrix_rapply(y)
         if self._mode is _DiagonalMode.WEIGHTED_FUSED:
             return self._diag_adjoint * y
         return metric_rapply(
-            self.domain, self.codomain, self._euclidean_rapply_core, y
+            self.domain, self.codomain, self._matrix_rapply, y
         )
 
     def _vapply_core(self, xs: Any) -> Any:
@@ -92,12 +92,12 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
     def _rvapply_core(self, ys: Any) -> Any:
         # Batched form of _rapply_core.
         if self._mode is _DiagonalMode.EUCLIDEAN:
-            return self._euclidean_rvapply_core(ys)
+            return self._matrix_rvapply(ys)
         if self._mode is _DiagonalMode.WEIGHTED_FUSED:
             return self._diag_adjoint * ys
-        return metric_rvapply(self.domain, self.codomain, self._euclidean_rvapply_core, ys)
+        return metric_rvapply(self.domain, self.codomain, self._matrix_rvapply, ys)
 
-    def _euclidean_rapply_core(self, y: Any) -> Any:
+    def _matrix_rapply(self, y: Any) -> Any:
         # The adjoint diagonal, elementwise or on flat coordinates.
         if self._elementwise:
             return self._diag_adjoint * y
@@ -105,7 +105,7 @@ class DiagonalLinOp(LinOp[CoordinateSpace, CoordinateSpace]):
         x_flat = self._diag_adjoint_flat * y_flat
         return self.domain._unflatten_core(x_flat)
 
-    def _euclidean_rvapply_core(self, ys: Any) -> Any:
+    def _matrix_rvapply(self, ys: Any) -> Any:
         # Adjoint diagonal over the batch.
         if self._elementwise:
             return self._diag_adjoint * ys
