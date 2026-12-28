@@ -92,10 +92,20 @@ class NumpyOps(EagerControlFlowMixin, BackendOps[NativeArray]):
     def assparse(
         self, x: Any, *, format: Literal["csr", "csc", "coo"] = "csr", dtype: DType | None = None
     ) -> SparseArray:
-        """Convert to a 2-D SciPy sparse matrix in the requested format."""
+        """Convert dense or backend sparse input to 2-D SciPy storage in the requested format."""
         self._reject_complex_to_real(x, dtype, operation="assparse")
         if format not in ("csr", "csc", "coo"):
             raise ValueError(f"Unknown sparse format: {format!r}")
+
+        # Only the host needs this handoff. CuPy also calls this method.
+        if self.family == "numpy" and not self.is_array(x) and hasattr(x, "shape"):
+            from .._registry import registry
+
+            for source in registry.match(x):
+                export = getattr(source, "_to_scipy_sparse", None)
+                if export is not None and source.is_sparse(x):
+                    x = export(self, x)
+                    break
 
         # Already sparse: cast if needed, then convert the format.
         if self.is_sparse(x):

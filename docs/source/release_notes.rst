@@ -1,6 +1,41 @@
 Release notes
 =============
 
+Version 0.6.2
+-------------
+
+This patch release fixes two bugs found while porting SDPLab and
+spacecore-optimize to 0.6.1. Code written for 0.6.1 runs unchanged.
+
+Fixed
+~~~~~
+
+* ``resolve_context_priority(None, x)`` returns the context of the space that
+  owns the element ``x``. An element carried no context of its own before, so
+  the call returned the ambient default. An element of a ``float32`` space
+  resolved to the default ``float64`` context. A context passed explicitly
+  still takes priority.
+* ``NumpyOps.assparse`` accepts a sparse matrix held by JAX or Torch and
+  returns SciPy storage with the same entries. ``SparseLinOp.convert`` to a
+  NumPy context uses the same call and now works for both. No dense array is
+  formed on the way.
+
+Added
+~~~~~
+
+* ``Element.ctx`` is a read-only property that returns the context of the
+  element's space.
+
+.. code-block:: python
+
+    X = sc.DenseCoordinateSpace((2,), sc.Context("numpy", dtype="float32"))
+    x = X.zeros()
+    assert x.ctx is X.ctx
+    assert sc.resolve_context_priority(None, x) == X.ctx
+
+A CuPy sparse matrix passed to ``NumpyOps.assparse`` is not covered by this
+release.
+
 Version 0.6.1
 -------------
 

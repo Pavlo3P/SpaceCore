@@ -7,6 +7,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-28
+
+### Fixed
+
+- `resolve_context_priority(None, x)` returns the context of the space that owns the element
+  `x`. In 0.6.0 and 0.6.1 an element carried no context of its own, so the call fell back to
+  the ambient default: an element of a `float32` space resolved to the default `float64`
+  context. A context passed explicitly still takes priority.
+- `NumpyOps.assparse` accepts a sparse matrix held by JAX or Torch and returns SciPy storage
+  with the same entries, in the requested format and dtype. Before, the matrix went to array
+  conversion and raised. `SparseLinOp.convert` to a NumPy context goes through the same call,
+  so it failed the same way. No dense array is formed, and repeated Torch COO entries are
+  summed.
+
+### Added
+
+- `Element.ctx`, a read-only property that returns the context of the element's space.
+
 ## [0.6.1] — 2026-12-28
 
 ### Fixed

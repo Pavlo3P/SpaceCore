@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...backend import PyTreeNode
+from ...contextual import Context
 from ...mapping import Algebraic, Scalar, register
 
 
@@ -30,6 +31,11 @@ class Element(Algebraic, PyTreeNode):
 
     def __init__(self, space: Any, payload: Any) -> None:
         self.space, self.payload = space, payload
+
+    @property
+    def ctx(self) -> Context:
+        """Return the context of this element's space."""
+        return self.space.ctx
 
     @property
     def value(self) -> Any:

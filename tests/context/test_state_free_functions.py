@@ -298,6 +298,15 @@ class TestResolveContextPriority:
         assert out.dtype == inferred.dtype
         assert out.ops.family == inferred.ops.family
 
+    @pytest.mark.covers("Element.ctx", "resolve_context_priority")
+    def test_element_infers_its_space_context(self):
+        X = sc.DenseCoordinateSpace((2,), sc.Context("numpy", dtype=np.float32))
+        x = X.zeros()
+        with sc.use_context("numpy", dtype=np.float64) as ambient:
+            assert sc.resolve_context_priority(None, x) == X.ctx
+            assert x.ctx is X.ctx
+            assert sc.resolve_context_priority(ambient, x) == ambient
+
     def test_default_used_when_no_inferred(self, preserve_default_context):
         ctx = sc.Context(sc.NumpyOps(), dtype=np.float32)
         sc.set_context(ctx)
