@@ -257,9 +257,9 @@ def test_sparse_linop_accepts_compressed_torch_layouts(layout):
     dense = ctx.asarray([[0.0, 2.0], [3.0, 0.0]])
     S = dense.to_sparse_csr() if layout == "csr" else dense.to_sparse_csc()
     op = sc.SparseLinOp(S, X, X, ctx)
-    x = ctx.asarray([1.0, -2.0])
-    torch.testing.assert_close(op(x), dense @ x)
-    torch.testing.assert_close(op.H(x), dense.T @ x)
+    x = X.element(ctx.asarray([1.0, -2.0]))
+    torch.testing.assert_close(op(x).value, dense @ x.value)
+    torch.testing.assert_close(op.H(x).value, dense.T @ x.value)
 
 
 @pytest.mark.parametrize("returned", ["slice", "detach"])
@@ -290,11 +290,13 @@ def test_two_dense_vapply_calls_in_a_compiled_loop():
     M = M + M.T
     A = sc.DenseLinOp(ctx.asarray(M), X, X, ctx)
     f = torch.compile(lambda x: ctx.ops.fori_loop(0, 3, lambda i, y: A.vapply(A.vapply(y)) / 10, x), fullgraph=True)
-    x = torch.ones(2, 5, dtype=torch.float64)
-    expected = x.numpy()
+    x = X.stacked(2).element(torch.ones(2, 5, dtype=torch.float64))
+    expected = x.value.numpy()
     for _ in range(3):
         expected = expected @ M @ M / 10
-    np.testing.assert_allclose(f(x).numpy(), expected, rtol=1e-12)
+    result = f(x)
+    assert result.space == x.space
+    np.testing.assert_allclose(result.value.numpy(), expected, rtol=1e-12)
 
 
 @pytest.mark.regression("torch-space-pickle-cached-namespace")
@@ -308,7 +310,9 @@ def test_space_pickle_after_using_torch_namespace(ops):
     restored = pickle.loads(pickle.dumps(space))
     assert restored == space
     assert restored.check_level == "strict"
-    ops.torch.testing.assert_close(restored.add(ctx.asarray([1, 2]), ctx.asarray([2, 3])), ctx.asarray([3, 5]))
+    x = restored.element(ctx.asarray([1, 2]))
+    y = restored.element(ctx.asarray([2, 3]))
+    ops.torch.testing.assert_close(restored.add(x, y).value, ctx.asarray([3, 5]))
 
 
 @pytest.mark.regression("torch-scalar-extrema")
