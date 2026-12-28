@@ -117,7 +117,6 @@ def checked_method(
     arg_positions: int | tuple[int, ...] | None = None,
     in_batched: bool = False,
     out_batched: bool = False,
-    out_batched_scalar: bool = False,
     check_out: bool = True,
     core: str | None | object = _DEFAULT_CORE,
 ) -> Callable[[_Method], _Method]:
@@ -140,8 +139,6 @@ def checked_method(
         The inputs are elements of ``in_space.stacked(N)``.
     out_batched : bool, optional
         The output is an element of ``out_space.stacked(N)``.
-    out_batched_scalar : bool, optional
-        Check the output has shape ``(N,)`` for an input batch of size ``N``; needs ``in_space``.
     check_out : bool, optional
         Check the result for membership. ``False`` for operations a space is closed under.
     core : str or None, optional
@@ -154,16 +151,11 @@ def checked_method(
     Callable[[_Method], _Method]
         The decorator.
     """
-    if out_batched_scalar and in_space is None:
-        # TypeError, matching ``require_mutually_exclusive``: both are misuse of
-        # the decorator's argument combination, not a bad runtime value.
-        raise TypeError("out_batched_scalar requires in_space to locate the batch size.")
     positions = (
         (0,) if arg_positions is None
         else (arg_positions,) if isinstance(arg_positions, int)
         else tuple(arg_positions)
     )
-    # The batch size for out_batched_scalar comes from the first element argument.
     batch_pos = positions[0]
     last_pos = max(positions)
 
@@ -197,11 +189,6 @@ def checked_method(
 
             y = method(self, *args, **kwargs)
 
-            # A batched scalar output must have shape (N,).
-            if out_batched_scalar and check_level_at_least(level, "standard"):
-                from ._batching import _check_scalar_shape, _leading_batch_size
-
-                _check_scalar_shape(y, (_leading_batch_size(in_target, args[batch_pos]),))
             if out_space is None:
                 return y
             out_target = self if out_space == "self" else getattr(self, out_space)
@@ -211,7 +198,7 @@ def checked_method(
                 # The input fixes the count, so a core cannot drop a row or add an axis unnoticed.
                 count = (_leading_batch_size(in_target, args[batch_pos], require_axis=True) if in_batched
                          else _leading_batch_size(out_target, y, require_axis=True))
-                return out_target._wrap_batch(y, count, checks and check_out)
+                return out_target._wrap_batch(y, count, level if check_out else "none")
             if checks and check_out:
                 out_target._check_member(y)
             return out_target._wrap(y)

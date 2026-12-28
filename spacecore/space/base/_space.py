@@ -82,14 +82,14 @@ class Space(ContextBound):
         """Return a core's result as an element, without checks."""
         return Element(self, payload)
 
-    def _wrap_batch(self, payload: Any, count: int, check: bool) -> Element:
+    def _wrap_batch(self, payload: Any, count: int, level: CheckLevel) -> Element:
         """Return a batched core's result as an element of ``self.stacked(count)``, checked against that stack."""
         stack = self._stacks.get(count)
         if stack is None:
             stack = self.stacked(count)
             if not self.ops.is_tracing():  # a trace must not write to the space
                 self._stacks[count] = stack
-        if check:
+        if level != "none":
             stack._check_member(payload)
         return stack._wrap(payload)
 

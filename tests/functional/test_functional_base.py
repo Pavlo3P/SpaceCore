@@ -21,7 +21,6 @@ import pytest
 
 import spacecore as sc
 
-from spacecore._checks import checked_method
 from spacecore._batching import (
     _check_scalar_shape,
     _leading_batch_size,
@@ -365,14 +364,6 @@ class TestScalarOutputContract:
         )
         with pytest.raises(ValueError, match="scalar batch output"):
             F.vvalue(X.stacked(2).element(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]])))
-
-
-class TestCheckedMethodScalarFlags:
-    """Guards on the decorator itself."""
-
-    def test_batched_scalar_requires_in_space(self):
-        with pytest.raises(TypeError, match="requires in_space"):
-            checked_method(out_batched_scalar=True)
 
 
 # ===========================================================================

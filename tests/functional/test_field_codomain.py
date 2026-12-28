@@ -32,6 +32,28 @@ def test_real_field_domain_keeps_scalar_batches_raw(numpy_ctx):
     np.testing.assert_array_equal(f.vgrad(xs), [3., 3.])
 
 
+def test_scalar_batch_input_has_exactly_one_axis(numpy_ctx):
+    f = sc.InnerProductFunctional(3., sc.RealField(numpy_ctx), check_level="standard")
+    for x in (np.ones(()), np.ones((2, 1))):
+        with pytest.raises(sc.SpaceValidationError, match="scalar batch input"):
+            f.vgrad(x)
+
+
+@pytest.mark.parametrize("level", ["none", "cheap", "standard", "strict"])
+def test_scalar_gradient_preserves_batch_length_at_the_functionals_level(numpy_ctx, level):
+    class MissingRows(sc.InnerProductFunctional):
+        def _vgrad_core(self, xs):
+            return xs[:1]
+
+    f = MissingRows(3., sc.RealField(numpy_ctx, check_level="none"), check_level=level)
+    xs = np.ones(3)
+    if level in ("standard", "strict"):
+        with pytest.raises(ValueError, match="scalar batch output"):
+            f.vgrad(xs)
+    else:
+        assert f.vgrad(xs).shape == (1,)
+
+
 @pytest.mark.parametrize('build', [lambda f: f, lambda f: 2 * f, lambda f: f + f,
                                   lambda f: f + 1, lambda f: f * f,
                                   lambda f: 0 * f,

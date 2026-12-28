@@ -273,8 +273,7 @@ class Functional(Mapping, Generic[Domain]):
 
         return make_functional_composed(self, A)
 
-    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True,
-                    out_batched_scalar=True)
+    @checked_method(in_space="domain", out_space="codomain", in_batched=True, out_batched=True)
     def vvalue(self, xs: Any) -> Any:
         """Evaluate over a leading batch axis. Input must have shape ``(N,) + domain.shape``; use ``moveaxis`` for other layouts."""
         return self._vvalue_core(xs)

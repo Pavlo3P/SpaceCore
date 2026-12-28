@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from numbers import Real
 from typing import ClassVar
 
-from ..._checks import CheckLevel
+from ..._checks import CheckLevel, check_level_at_least
 from ...contextual import Context
-from ..checks import SpaceCheck, _run_checks
+from ..checks import SpaceCheck, SpaceValidationError, _run_checks
 from ._inner_product import InnerProductSpace
 
 
@@ -74,13 +74,22 @@ class RealField(InnerProductSpace):
         # A scalar is its own element: functional values and inner products stay backend scalars.
         return payload
 
-    def _wrap_batch(self, payload, count, check):
-        if check:
+    def _wrap_batch(self, payload, count, level):
+        if level != "none":
+            if check_level_at_least(level, "standard"):
+                from ..._batching import _check_scalar_shape
+
+                _check_scalar_shape(payload, (count,))
             _run_checks(self, payload, allow_leading=True)
         return payload
 
     def _unwrap(self, x, check=None, batched=False):
         if (self.check_level != "none") if check is None else check:
+            # A method takes one batch axis, even though membership allows arbitrary leading axes.
+            if batched:
+                shape = getattr(x, "shape", ())
+                if len(shape) != 1:
+                    raise SpaceValidationError(f"Expected scalar batch input with one axis, got {shape}.")
             _run_checks(self, x, allow_leading=batched)
         return x
 

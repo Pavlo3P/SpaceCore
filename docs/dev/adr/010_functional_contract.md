@@ -22,9 +22,10 @@ bound alone cannot maintain this separation. `LinOp.__init__` explicitly rejects
 a `RealField` codomain with an error citing ADR-010. Use a `Functional` for that map.
 
 Scalar output validation uses `out_space="codomain"` and the field's
-`ScalarShapeCheck`, active only at `standard` and `strict`. Exact batch output
-validation deliberately retains `out_batched_scalar`: ordinary batched space
-membership cannot require exactly `(N,)`. The matrix-free explicit batch
+`ScalarShapeCheck`, active only at `standard` and `strict`. For a batch, the wrapper passes the
+input count and effective check level to `RealField._wrap_batch`. At these
+levels each of `vvalue` and a scalar-domain `vgrad` must return shape `(N,)`.
+Ordinary field membership still permits arbitrary leading axes. The matrix-free explicit batch
 callback retains its existing check of all leading axes (ADR-006).
 
 ## Rationale
