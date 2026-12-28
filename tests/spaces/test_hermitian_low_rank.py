@@ -35,6 +35,22 @@ def test_factored_operations_match_dense(dtype):
     np.testing.assert_allclose(sc.SquaredL2NormFunctional(H).value(L1), np.linalg.norm(D1) ** 2 / 2, rtol=1e-12)
 
 
+@pytest.mark.parametrize("level", ["none", "standard"])
+def test_dense_operations_require_explicit_densification(level):
+    ctx = sc.Context(sc.NumpyOps(), np.float64)
+    H = sc.HermitianSpace(2, ctx, check_level=level)
+    x = H.element((np.array([[1.], [0.]]), np.array([-2.])))
+    for operation in (H.spectrum, H.spectral_decompose, H.determinant, H.psd_proj,
+                      lambda z: H.spectral_apply(z, np.abs),
+                      lambda z: H.jordan(z, H.unit()), lambda z: H.jordan(H.unit(), z)):
+        with pytest.raises(sc.CapabilityError, match="densify"):
+            operation(x)
+    dense = H.densify(x)
+    np.testing.assert_array_equal(H.spectrum(dense), [-2., 0.])
+    np.testing.assert_array_equal(H.jordan(dense, H.unit()).value, dense.value)
+    np.testing.assert_array_equal(H.psd_proj(dense).value, np.zeros((2, 2)))
+
+
 def test_membership_accepts_own_and_rejects_foreign_space():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     H, L1, _, _ = _setup(ctx, False)
@@ -130,5 +146,7 @@ def test_factors_must_have_the_dtype_of_the_space():
     H = sc.HermitianSpace(2, sc.Context(sc.NumpyOps(), dtype=np.complex128))
     with pytest.raises(sc.SpaceValidationError, match="Factors need U of dtype complex128"):
         H.element((np.ones((2, 1)), np.ones(1)))
+    with pytest.raises(sc.SpaceValidationError, match="real weights"):
+        H.element((np.ones((2, 1), dtype=np.complex128), np.ones(1, dtype=np.float32)))
     x = H.element((np.ones((2, 1), dtype=np.complex128), np.ones(1)))
     np.testing.assert_allclose((x + H.zeros()).value, np.ones((2, 2)))
