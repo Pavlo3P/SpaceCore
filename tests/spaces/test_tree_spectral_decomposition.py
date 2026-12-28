@@ -304,8 +304,8 @@ def test_nested_spectrum_preserves_child_frames_and_copy_axes(backend):
     ops = getattr(sc, {"numpy": "NumpyOps", "jax": "JaxOps", "torch": "TorchOps"}[backend])
     ctx = sc.Context(ops(), dtype="float32")
     H = sc.HermitianSpace(2, ctx)
-    child = sc.TreeSpace({"pair": 0}, (H.stacked(2),), ctx=ctx)
-    X = sc.TreeSpace((0, 0), (H, child), ctx=ctx)
+    child = sc.TreeSpace.from_template({"pair": 0}, (H.stacked(2),), ctx=ctx)
+    X = sc.TreeSpace.from_template((0, 0), (H, child), ctx=ctx)
     a = ctx.asarray([[2., 1.], [1., 2.]])
     x = (a, {"pair": ctx.ops.stack((2 * a, 3 * a))})
 

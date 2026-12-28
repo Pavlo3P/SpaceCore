@@ -61,6 +61,10 @@ def _tree_layout(spec: optree.PyTreeSpec, spaces: Sequence[CoordinateSpace], ops
     return _TreeLayout(spec, any(type(s)._payload is not Space._payload for s in spaces), ops)
 
 
+def _space_tree(structure: Any) -> SpaceTree:
+    return structure if isinstance(structure, SpaceTree) else SpaceTree(structure)
+
+
 def _format_path(path: tuple[Any, ...]) -> str:
     """Format an optree leaf path as a compact Python-style location."""
     # JSONPath-like string such as $.point[0], for error messages.
@@ -147,21 +151,20 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     Parameters
     ----------
-    treedef : optree.PyTreeSpec or tree
-        Structure, or an example tree; its leaf order pairs with ``leaf_spaces``.
-    leaf_spaces : sequence of CoordinateSpace
-        Leaf spaces, in leaf order.
+    structure : pytree of CoordinateSpace, or SpaceTree
+        The leaf spaces in the structure the elements have: ``(X, Y)``, ``{"point": X, "weight": S}``.
+        A space inside the structure is one leaf, also when it is itself a ``TreeSpace``.
     ctx : Context, str, or None, optional
-        Backend context; resolved from ``leaf_spaces`` when omitted.
+        Backend context; resolved from the leaf spaces when omitted.
     check_level : {"none", "cheap", "standard", "strict"}, optional
         Validation level; the ambient default when omitted.
 
     Raises
     ------
     TypeError
-        If ``leaf_spaces`` are not coordinate spaces.
+        If a leaf is not a coordinate space.
     ValueError
-        If there are no leaves or the leaf count does not match the tree.
+        If there are no leaves.
 
     Examples
     --------
@@ -170,27 +173,26 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> S = sc.DenseCoordinateSpace((1,), ctx)
-    >>> T = sc.TreeSpace({"point": 0, "weight": 0}, (X, S), ctx=ctx)
-    >>> x = {"point": ctx.asarray([1.0, 2.0]), "weight": ctx.asarray([3.0])}
+    >>> T = sc.TreeSpace({"point": X, "weight": S})
+    >>> x = T.element({"point": ctx.asarray([1.0, 2.0]), "weight": ctx.asarray([3.0])})
     >>> T.flatten(x)
     array([1., 2., 3.])
     >>> T.scale(2.0, x)["point"]
     array([2., 4.])
     """
 
-    _fields = ("treedef", "leaf_spaces", "ctx")
+    _fields = ("structure:_tree", "ctx")
 
     def __new__(
         cls,
-        treedef: optree.PyTreeSpec | Any,
-        leaf_spaces: Sequence[CoordinateSpace],
+        structure: Any,
         *,
         ctx: Context | str | None = None,
         check_level: CheckLevel | str | None = None,
     ):
         # Pick the subclass matching the capabilities all leaves share.
         if cls is TreeSpace:
-            spaces = _validate_leaf_spaces(leaf_spaces)
+            spaces = _validate_leaf_spaces(_space_tree(structure).spaces)
             resolved_ctx = resolve_context_priority(ctx, *spaces)
             converted = tuple(space.convert(resolved_ctx) for space in spaces)
             cls = _TREE_REGISTRY.get(registry_key(_tree_capabilities(converted)), TreeSpace)
@@ -198,26 +200,19 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def __init__(
         self,
-        treedef: optree.PyTreeSpec | Any,
-        leaf_spaces: Sequence[CoordinateSpace],
+        structure: Any,
         *,
         ctx: Context | str | None = None,
         check_level: CheckLevel | str | None = None,
     ) -> None:
-        # The structure must have exactly one leaf per leaf space.
-        spaces = _validate_leaf_spaces(leaf_spaces, type(self).__name__)
+        tree = _space_tree(structure)
+        spaces = _validate_leaf_spaces(tree.spaces, type(self).__name__)
         resolved_ctx = resolve_context_priority(ctx, *spaces)
-        treespec = treedef if isinstance(treedef, optree.PyTreeSpec) else optree.tree_structure(treedef)
-        if treespec.num_leaves != len(spaces):
-            raise ValueError(
-                "TreeSpace leaf-count mismatch: "
-                f"treedef has {treespec.num_leaves} leaves but {len(spaces)} leaf spaces were given."
-            )
 
         # Convert leaves to one context; record flat sizes and slices into the coordinate vector.
         uniform_spaces = tuple(space.convert(resolved_ctx) for space in spaces)
-        self._layout = _tree_layout(treespec, uniform_spaces, resolved_ctx.ops)
-        self._leaf_paths = tuple(optree.treespec_paths(treespec))
+        self._layout = _tree_layout(tree.spec, uniform_spaces, resolved_ctx.ops)
+        self._leaf_paths = tuple(optree.treespec_paths(tree.spec))
         self._init_leaves(uniform_spaces, resolved_ctx, check_level)
 
     def _init_leaves(self, spaces: tuple[CoordinateSpace, ...], ctx: Context, check_level: CheckLevel | None) -> None:
@@ -237,8 +232,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         check_level: CheckLevel | str | None = None,
     ) -> "TreeSpace":
         """Build a tuple-structured ``TreeSpace`` from ordered leaf spaces."""
-        spaces = _validate_leaf_spaces(leaf_spaces)
-        return cls(tuple(range(len(spaces))), spaces, ctx=ctx, check_level=check_level)
+        return cls(tuple(_validate_leaf_spaces(leaf_spaces)), ctx=ctx, check_level=check_level)
 
     @classmethod
     def from_template(
@@ -249,8 +243,9 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         ctx: Context | str | None = None,
         check_level: CheckLevel | str | None = None,
     ) -> "TreeSpace":
-        """Build a tree space from an example Python tree value."""
-        return cls(template, leaf_spaces, ctx=ctx, check_level=check_level)
+        """Build a tree space from leaf spaces and their structure: an ``optree.PyTreeSpec`` or an example tree."""
+        spec = template if isinstance(template, optree.PyTreeSpec) else optree.tree_structure(template)
+        return cls(SpaceTree(_validate_leaf_spaces(leaf_spaces), spec), ctx=ctx, check_level=check_level)
 
     @property
     def scalar_field(self):
@@ -388,7 +383,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
     def stacked(self, count: int) -> "TreeSpace":
         """Return a tree whose leaves are stacked leaf spaces."""
         spaces = tuple(space.stacked(count) for space in self.leaf_spaces)
-        tree = TreeSpace.__new__(TreeSpace, self.treedef, spaces, ctx=self.ctx)
+        tree = TreeSpace.__new__(TreeSpace, SpaceTree(spaces, self.treedef), ctx=self.ctx)
         # Copy axes change the leaves, but their paths and the tree layout are already known.
         tree._layout, tree._leaf_paths = self._layout, self._leaf_paths
         tree._init_leaves(spaces, self.ctx, self.check_level)

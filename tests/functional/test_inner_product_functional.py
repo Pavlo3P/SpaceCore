@@ -215,7 +215,7 @@ class TestConvert:
 @pytest.mark.covers("InnerProductFunctional.vvalue")
 def test_dictionary_batch_values_follow_sample_count(numpy_ctx):
     X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X))
     x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}
     xs = {key: np.stack([v, -v, 2 * v]) for key, v in x.items()}
     np.testing.assert_array_equal(sc.InnerProductFunctional(T.element(x), T).vvalue(T.stacked(3).element(xs)), [30., -30., 60.])
@@ -269,18 +269,18 @@ def test_native_gradient_checks_batch_lengths(numpy_ctx):
 @pytest.mark.parametrize("mismatch", ["dictionary", "list", "arity", "leaf_shape", "metric"])
 def test_bound_tree_representer_requires_compatible_space(numpy_ctx, mismatch):
     x = sc.DenseCoordinateSpace((2,), numpy_ctx)
-    target = sc.TreeSpace((0, 0), (x, x))
+    target = sc.TreeSpace.from_template((0, 0), (x, x))
     if mismatch == "dictionary":
-        source = sc.TreeSpace({"a": 0, "b": 0}, (x, x))
+        source = sc.TreeSpace.from_template({"a": 0, "b": 0}, (x, x))
     elif mismatch == "list":
-        source = sc.TreeSpace([0, 0], (x, x))
+        source = sc.TreeSpace.from_template([0, 0], (x, x))
     elif mismatch == "arity":
-        source = sc.TreeSpace((0, 0, 0), (x, x, x))
+        source = sc.TreeSpace.from_template((0, 0, 0), (x, x, x))
     elif mismatch == "leaf_shape":
-        source = sc.TreeSpace((0, 0), (sc.DenseCoordinateSpace((1, 2), numpy_ctx), x))
+        source = sc.TreeSpace.from_template((0, 0), (sc.DenseCoordinateSpace((1, 2), numpy_ctx), x))
     else:
         weighted = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=sc.WeightedInnerProduct(np.array([1., 2.])))
-        source = sc.TreeSpace((0, 0), (weighted, x))
+        source = sc.TreeSpace.from_template((0, 0), (weighted, x))
     c = source.zeros()
     with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
         sc.InnerProductFunctional(c, target, check_level="standard")
@@ -297,8 +297,8 @@ def test_bound_tree_representer_moves_with_its_space(numpy_ctx, backend):
         ctx, compile_fn = _backend(backend)
     x = sc.DenseCoordinateSpace((2,), numpy_ctx, geometry=sc.WeightedInnerProduct(np.array([1., 2.])))
     u = sc.DenseCoordinateSpace((1,), numpy_ctx)
-    source = sc.TreeSpace({"b": 0, "a": 0}, (x, u))
-    target = sc.TreeSpace({"a": 0, "b": 0}, (x.convert(ctx), u.convert(ctx)), ctx=ctx)
+    source = sc.TreeSpace.from_template({"b": 0, "a": 0}, (x, u))
+    target = sc.TreeSpace.from_template({"a": 0, "b": 0}, (x.convert(ctx), u.convert(ctx)), ctx=ctx)
     data = source.element({"b": np.array([3.]), "a": np.array([1., 2.])})
     f = sc.InnerProductFunctional(data, target, check_level="standard")
     assert isinstance(f.representer, sc.Element) and f.representer.space is target

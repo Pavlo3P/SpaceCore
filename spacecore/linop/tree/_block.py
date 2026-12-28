@@ -89,8 +89,8 @@ class BlockDiagonalLinOp(TreeLinOp[TreeSpace, TreeSpace]):
         # Flatten the blocks and build both tree spaces from them.
         leaves, treedef = optree.tree_flatten(blocks)
         block_parts = _validate_blocks(leaves, type(self).__name__)
-        dom = TreeSpace(treedef, tuple(block.domain for block in block_parts), ctx=ctx)
-        cod = TreeSpace(treedef, tuple(block.codomain for block in block_parts), ctx=ctx)
+        dom = TreeSpace.from_template(treedef, tuple(block.domain for block in block_parts), ctx=ctx)
+        cod = TreeSpace.from_template(treedef, tuple(block.codomain for block in block_parts), ctx=ctx)
         super().__init__(dom, cod, block_parts, ctx, check_level=check_level)
 
     def _with_blocks(self, parts: Sequence[LinOp], ctx: Any = None) -> BlockDiagonalLinOp:
@@ -171,7 +171,7 @@ def _endpoint(container: Any, spaces: tuple[Any, ...], ctx: Any) -> Any:
     # A plain one-element list or tuple is a single space; any other container is a tree.
     if _single_endpoint(container):
         return spaces[0]
-    return TreeSpace(_container_def(container), spaces, ctx=ctx)
+    return TreeSpace.from_template(_container_def(container), spaces, ctx=ctx)
 
 
 def _container_def(container: Any) -> Any:

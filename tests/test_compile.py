@@ -164,7 +164,7 @@ def test_functionals_on_a_dict_tree_space_compile(backend, op):
     # the trace; TreeSpace must still flatten and rebuild dict members under torch.compile.
     ctx, compile_ = _backend(backend)
     X = sc.DenseCoordinateSpace((3,), ctx)
-    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X))
     f = sc.L1NormFunctional(T)
     call = {"value": lambda v: f.value(v), "grad": lambda v: f.grad(v),
             "prox": lambda v: f.prox(v, 0.5), "conjugate_prox": lambda v: f.conjugate_prox(v, 0.5)}[op]
@@ -200,7 +200,7 @@ def test_independent_tree_layouts_compare_inside_a_trace(backend):
     leaf = sc.ElementwiseJordanSpace((2,), ctx)
 
     def space(template):
-        return sc.TreeSpace(template, (leaf,))
+        return sc.TreeSpace.from_template(template, (leaf,))
 
     left = space({"x": 0, "empty": ()})
     right = space({"empty": (), "x": 0})
@@ -240,8 +240,8 @@ def test_registered_tree_node_preserves_its_value_and_tag(backend):
         ctx, compile_ = _backend(backend)
         leaf = sc.DenseCoordinateSpace((2,), ctx)
         layout = optree.tree_structure(Block(0, "left"), namespace=namespace)
-        space = sc.TreeSpace(layout, (leaf,))
-        nested = sc.TreeSpace(layout, (sc.TreeSpace((0,), (leaf,)),))
+        space = sc.TreeSpace.from_template(layout, (leaf,))
+        nested = sc.TreeSpace.from_template(layout, (sc.TreeSpace.from_template((0,), (leaf,)),))
 
         def round_trip(x):
             (value,) = space.flatten_tree(Block(x, "left"))
@@ -413,7 +413,7 @@ def test_insertion_ordered_tree_keeps_its_leaf_order_when_compiled(backend):
     value = {"z": ctx.asarray([2.0]), "a": ctx.asarray([7.0, 8.0])}
     with optree.dict_insertion_ordered(True, namespace="test-insertion"):
         spec = optree.tree_structure(value, namespace="test-insertion")
-    T = sc.TreeSpace(spec, (sc.DenseCoordinateSpace((1,), ctx), sc.DenseCoordinateSpace((2,), ctx)), ctx=ctx)
+    T = sc.TreeSpace.from_template(spec, (sc.DenseCoordinateSpace((1,), ctx), sc.DenseCoordinateSpace((2,), ctx)), ctx=ctx)
     flat = compile_(T.flatten)(T.element(value))
     np.testing.assert_array_equal(np.asarray(flat), [2.0, 7.0, 8.0])
     restored = T.unflatten(flat)
@@ -426,10 +426,10 @@ def test_insertion_ordered_and_sorted_layouts_differ():
     leaf = sc.DenseCoordinateSpace((1,), ctx)
     value = {"z": 0, "a": 0}
     with optree.dict_insertion_ordered(True, namespace="test-insertion"):
-        inserted = sc.TreeSpace(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
-    ordered = sc.TreeSpace(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
+        inserted = sc.TreeSpace.from_template(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
+    ordered = sc.TreeSpace.from_template(optree.tree_structure(value, namespace="test-insertion"), (leaf, leaf), ctx=ctx)
     assert inserted != ordered
-    assert inserted == sc.TreeSpace(inserted.treedef, (leaf, leaf), ctx=ctx)
+    assert inserted == sc.TreeSpace.from_template(inserted.treedef, (leaf, leaf), ctx=ctx)
 
 
 @pytest.mark.regression("compiled-gram-equality")

@@ -1048,7 +1048,7 @@ def test_torch_matrix_free_hermitian_identity_on_a_batch():
 @pytest.mark.covers("ZeroLinOp.vapply", "ZeroLinOp.rvapply")
 def test_zero_map_preserves_dictionary_keys_and_batch_axes(numpy_ctx):
     X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+    T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X))
     Z = 0 * sc.IdentityLinOp(T)
     xs = {"a": np.arange(6.).reshape(3, 2), "b": np.ones((3, 2))}
     for apply in (Z.vapply, Z.rvapply):

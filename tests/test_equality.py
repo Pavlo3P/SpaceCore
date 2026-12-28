@@ -125,9 +125,9 @@ class TestSpaceEquality:
 
     def test_tree_treedef_and_leaves(self, ctx):
         leaves = (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((2,), ctx))
-        t1 = sc.TreeSpace((0, 0), leaves, ctx=ctx)
-        t2 = sc.TreeSpace((0, 0), leaves, ctx=ctx)
-        t3 = sc.TreeSpace((0, 0), (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((9,), ctx)), ctx=ctx)
+        t1 = sc.TreeSpace.from_template((0, 0), leaves, ctx=ctx)
+        t2 = sc.TreeSpace.from_template((0, 0), leaves, ctx=ctx)
+        t3 = sc.TreeSpace.from_template((0, 0), (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((9,), ctx)), ctx=ctx)
         assert t1 == t2 and t1 != t3
 
     def test_spaces_hash_consistently_with_equality(self, ctx):

@@ -351,8 +351,8 @@ class TestJaxPytree:
 @pytest.mark.parametrize(
     "make",
     [
-        lambda V, H, ctx: sc.TreeSpace((0, 0), (V, V)),
-        lambda V, H, ctx: sc.TreeSpace((0, 0), (H, H)),
+        lambda V, H, ctx: sc.TreeSpace.from_template((0, 0), (V, V)),
+        lambda V, H, ctx: sc.TreeSpace.from_template((0, 0), (H, H)),
         lambda V, H, ctx: sc.StackedSpace(V, 3, ctx=ctx),
         lambda V, H, ctx: sc.ElementwiseJordanSpace((2,), ctx),
     ],

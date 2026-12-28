@@ -195,7 +195,7 @@ def test_stacked_l1_prox_uses_per_copy_weights():
 @pytest.mark.covers("LpNormFunctional.__call__", "LpNormFunctional.grad", "LpNormFunctional.vvalue")
 def test_tree_norm_gradient_and_prox_match_flat_coordinates():
     X = space()
-    T = sc.TreeSpace({"pair": (0, 0)}, (X, X))
+    T = sc.TreeSpace.from_template({"pair": (0, 0)}, (X, X))
     x = T.element({"pair": (np.array([1., 2., -3.]), np.array([-1., 3., 4.]))})
     f = sc.L1NormFunctional(T)
     coords = T.flatten(x)

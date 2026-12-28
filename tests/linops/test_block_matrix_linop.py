@@ -158,7 +158,7 @@ class TestValidation:
 )
 def test_blocks_act_on_tree_valued_arguments(numpy_ctx):
     X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-    T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
+    T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
     identity = sc.IdentityLinOp(T)
     A = sc.BlockMatrixLinOp.stack((identity, 2 * identity))
     x = {"a": np.array([1., 2.]), "b": np.array([3., 4.])}

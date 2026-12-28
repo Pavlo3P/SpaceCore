@@ -5,7 +5,7 @@ from typing import Any, Callable
 import optree
 
 # The structure of a single space: one leaf. Shared, so building a space makes no optree call.
-_LEAF = optree.tree_structure(0, namespace="spacecore")
+_LEAF = optree.tree_structure(0)
 
 
 class SpaceTree:
@@ -34,22 +34,33 @@ class SpaceTree:
     def __init__(self, structure: Any, spec: Any = None) -> None:
         from ._space import Space  # lazy: Space builds its tree in __init__
 
-        if spec is not None:  # a product space that already flattened its factors
+        if spec is not None:  # the structure is already known: no optree call, so this runs inside a trace
             self.spaces, self.spec = tuple(structure), spec
+            if spec.num_leaves != len(self.spaces):
+                raise ValueError(
+                    f"The structure has {spec.num_leaves} leaves but {len(self.spaces)} leaf spaces were given."
+                )
             return
         if isinstance(structure, Space):
             self.spaces, self.spec = (structure,), _LEAF
             return
         # Stop at spaces: a product space inside the structure is one leaf of it.
-        spaces, self.spec = optree.tree_flatten(
-            structure, is_leaf=lambda s: isinstance(s, Space), namespace="spacecore"
-        )
+        spaces, self.spec = optree.tree_flatten(structure, is_leaf=lambda s: isinstance(s, Space))
         if not spaces:
             raise ValueError("A space tree needs at least one space.")
         for space in spaces:
             if not isinstance(space, Space):
                 raise TypeError(f"A space tree has spaces as leaves, got {type(space).__name__}.")
         self.spaces = tuple(spaces)
+
+    def __eq__(self, other: Any) -> bool:
+        if not isinstance(other, SpaceTree):
+            return NotImplemented
+        # Identity first: a rebuilt space carries the same specification object.
+        return self is other or ((self.spec is other.spec or self.spec == other.spec) and self.spaces == other.spaces)
+
+    def __hash__(self) -> int:
+        return hash((self.spec, self.spaces))
 
     @property
     def is_leaf(self) -> bool:

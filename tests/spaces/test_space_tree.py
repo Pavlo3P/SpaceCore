@@ -13,7 +13,7 @@ def spaces():
     ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     X = sc.DenseCoordinateSpace((3,), ctx)
     H = sc.HermitianSpace(2, ctx)
-    return X, H, sc.TreeSpace({"m": 0, "v": 0}, (H, X), ctx=ctx)
+    return X, H, sc.TreeSpace.from_template({"m": 0, "v": 0}, (H, X), ctx=ctx)
 
 
 def test_atomic_space_is_one_leaf_and_product_keeps_its_structure(spaces):
@@ -53,3 +53,15 @@ def test_pickled_space_keeps_its_tree(spaces):
     T = spaces[2]
     copy = pickle.loads(pickle.dumps(T))
     assert copy == T and copy._tree.spec == T._tree.spec
+
+
+def test_tree_space_from_a_structure_of_spaces_follows_the_keys_not_the_insertion_order():
+    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
+    X, S = sc.DenseCoordinateSpace((2,), ctx), sc.DenseCoordinateSpace((1,), ctx)
+    T = sc.TreeSpace({"weight": S, "point": X})
+
+    assert T == sc.TreeSpace({"point": X, "weight": S}) == sc.TreeSpace.from_template({"point": 0, "weight": 0}, (X, S))
+    x = T.element({"weight": ctx.asarray([3.0]), "point": ctx.asarray([1.0, 2.0])})
+    np.testing.assert_array_equal(T.flatten(x), [1.0, 2.0, 3.0])
+    # A space inside the structure is one leaf, also when it is a tree itself.
+    assert sc.TreeSpace((T, X)).leaf_spaces == (T, X)

@@ -323,7 +323,7 @@ class TestFunctionalRepr:
 # ===========================================================================
 class TestDataclassRepr:
     def _tree(self, ctx):
-        return sc.TreeSpace(
+        return sc.TreeSpace.from_template(
             (0, 0), (sc.DenseVectorSpace((3,), ctx), sc.DenseVectorSpace((2,), ctx)), ctx=ctx
         )
 
@@ -338,7 +338,7 @@ class TestDataclassRepr:
         assert "0., 1., 2." not in r
 
     def test_tree_element_large_leaves_stay_short(self, ctx):
-        t = sc.TreeSpace((0,), (sc.DenseVectorSpace((1000,), ctx),), ctx=ctx)
+        t = sc.TreeSpace.from_template((0,), (sc.DenseVectorSpace((1000,), ctx),), ctx=ctx)
         el = t.element((ctx.asarray(np.arange(1000.0)),))
         assert len(repr(el)) < 200
 

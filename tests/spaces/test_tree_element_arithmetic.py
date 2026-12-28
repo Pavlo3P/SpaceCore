@@ -7,7 +7,7 @@ import spacecore as sc
 
 def _setup(ctx):
     X = sc.DenseCoordinateSpace((3,), ctx)
-    T = sc.TreeSpace({"u": 0, "v": 0}, (X, X))
+    T = sc.TreeSpace.from_template({"u": 0, "v": 0}, (X, X))
     e = T.element({"u": ctx.asarray([1.0, -2.0, 3.0]), "v": ctx.asarray([0.5, 0.0, -1.0])})
     return T, e
 
@@ -65,7 +65,7 @@ def test_mismatched_tree_spaces_do_not_combine():
     ctx = sc.Context(sc.NumpyOps(), np.float64)
     _, e = _setup(ctx)
     X = sc.DenseCoordinateSpace((3,), ctx)
-    other = sc.TreeSpace({"p": 0, "q": 0}, (X, X)).element({"p": ctx.asarray([1.0, 0, 0]), "q": ctx.asarray([0.0, 0, 0])})
+    other = sc.TreeSpace.from_template({"p": 0, "q": 0}, (X, X)).element({"p": ctx.asarray([1.0, 0, 0]), "q": ctx.asarray([0.0, 0, 0])})
     with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
         e + other
 

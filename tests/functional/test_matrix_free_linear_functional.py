@@ -80,7 +80,7 @@ class TestVValue:
     @pytest.mark.parametrize("n", [3, 0])
     def test_custom_callback_checks_the_batch_shape(self, numpy_ctx, n):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
+        T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
         a = np.arange(2 * n, dtype=float).reshape(n, 2)
         xs = T.stacked(n).element({"a": a, "b": np.ones_like(a)})
 
@@ -97,7 +97,7 @@ class TestVValue:
 
     def test_nested_stacks_batch_one_axis_at_a_time(self, numpy_ctx):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+        T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X))
         a = np.arange(12.).reshape(2, 3, 2)
         for domain, data, evaluate in (
             (X, a, lambda z: z[..., 0]),
@@ -135,7 +135,7 @@ class TestVValue:
 
         ctx, compile_fn = _backend(backend)
         X = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
-        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=ctx, check_level="none")
+        T = sc.TreeSpace.from_template({"a": 0, "b": 0}, (X, X), ctx=ctx, check_level="none")
 
         def evaluate(z):
             return z["a"][..., 0] + z["b"][..., 1]
