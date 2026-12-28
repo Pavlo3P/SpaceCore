@@ -24,7 +24,7 @@ def test_both_families_are_mappings(ops):
 
 def test_cross_family_rules(ops):
     ctx, A, _, F = ops
-    x = ctx.asarray([1.0, -2.0, 0.5])
+    x = A.domain.element(ctx.asarray([1.0, -2.0, 0.5]))
     assert (F @ A) == F.compose(A)
     np.testing.assert_allclose((F @ A)(x), F(A(x)))
     for undefined in (lambda: A + F, lambda: A @ F, lambda: F - A, lambda: F * A):
@@ -34,9 +34,9 @@ def test_cross_family_rules(ops):
 
 def test_derived_forms(ops):
     ctx, A, B, F = ops
-    x = ctx.asarray([1.0, -2.0, 0.5])
-    np.testing.assert_allclose((A - B)(x), A(x) - B(x))
-    np.testing.assert_allclose((-A)(x), -A(x))
+    x = A.domain.element(ctx.asarray([1.0, -2.0, 0.5]))
+    np.testing.assert_allclose((A - B)(x).value, (A(x) - B(x)).value)
+    np.testing.assert_allclose((-A)(x).value, (-A(x)).value)
     np.testing.assert_allclose((3.0 - F)(x), 3.0 - F(x))
     assert A + 0 is A and 0 + F is F and sum([A, B]) == A + B
 
@@ -45,13 +45,13 @@ def test_derived_forms(ops):
 @pytest.mark.parametrize("initial", [0., 1., 2.])
 def test_numpy_left_coefficient_stays_live(ops, initial):
     ctx, A, _, F = ops
-    x = ctx.asarray([1., -2., .5])
+    x = A.domain.element(ctx.asarray([1., -2., .5]))
     w = ctx.asarray(initial)
     scaled = w * A, A * w, np.multiply(w, A)
     times, plus, minus = w * F, w + F, w - F
     w[...] = 3.
     for op in scaled:
-        np.testing.assert_allclose(op(x), w * A(x))
+        np.testing.assert_allclose(op(x).value, w * A(x).value)
     np.testing.assert_allclose([times(x), plus(x), minus(x)], [w * F(x), w + F(x), w - F(x)])
 
 

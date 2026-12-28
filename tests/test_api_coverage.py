@@ -142,9 +142,10 @@ def test_coverage_gaps_identify_missing_skipped_stale_and_unknown():
 
 
 def test_inventory_includes_inherited_operations_properties_and_solvers():
-    assert {"DenseCoordinateSpace.add", "HermitianSpace.scale", "LinOp.H", "DenseElement.__add__",
+    assert {"DenseCoordinateSpace.add", "HermitianSpace.scale", "LinOp.H", "Element.__add__",
             "TreeSpace.inner", "StackedSpace.spectrum", "BackendOps.vmap", "NumpyOps.vmap",
-            "Functional.prox", "cg"} <= public_api()
+            "Functional.prox", "cg", "Factors", "Space.element", "HermitianSpace.densify"} <= public_api()
+    assert not {"DenseElement", "LowRankElement", "TreeElement"} & public_api()
 
 
 def test_shared_assertions_only_credit_the_exercised_subject():

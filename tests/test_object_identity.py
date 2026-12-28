@@ -28,7 +28,7 @@ def test_operators_follow_the_value_object_contract():
 def test_functionals_with_their_own_eq_stay_hashable():
     ctx = _ctx()
     X = sc.DenseVectorSpace((2,), ctx)
-    f, g = (sc.InnerProductFunctional(ctx.asarray([1.0, 2.0]), X, ctx) for _ in range(2))
+    f, g = (sc.InnerProductFunctional(X.element(ctx.asarray([1.0, 2.0])), X, ctx) for _ in range(2))
     assert f == g and hash(f) == hash(g)
     assert hash(sc.SquaredL2NormFunctional(X)) == hash(sc.SquaredL2NormFunctional(X))
 

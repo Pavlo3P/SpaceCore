@@ -54,7 +54,7 @@ def test_assigning_the_base_method_is_not_an_override():
         value = _Total.value
 
     X = _space()
-    assert _Same(X, X.ctx).value(X.ctx.asarray([1.0, 2.0])) == 3.0
+    assert _Same(X, X.ctx).value(X.element(X.ctx.asarray([1.0, 2.0]))) == 3.0
 
 
 def test_a_core_is_seen_by_direct_batched_and_composite_evaluation():
@@ -63,11 +63,14 @@ def test_a_core_is_seen_by_direct_batched_and_composite_evaluation():
             return 2.0 * super()._value_core(x)
 
     X = _space()
-    f, x = _Doubled(X, X.ctx), X.ctx.asarray([1.0, 2.0])
+    f, x = _Doubled(X, X.ctx), X.element(X.ctx.asarray([1.0, 2.0]))
     assert f.value(x) == 6.0
-    np.testing.assert_allclose(f.vvalue(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]])), [6.0, 14.0])
+    np.testing.assert_allclose(f.vvalue(X.stacked(2).element(X.ctx.asarray([[1.0, 2.0], [3.0, 4.0]]))), [6.0, 14.0])
     assert (2 * f)(x) == 12.0
     assert (f + f)(x) == 12.0
     assert f.compose(sc.IdentityLinOp(X))(x) == 6.0
-    with pytest.raises(sc.SpaceValidationError):
-        f.value(np.ones(3))
+    # Raw data is refused by the method; a non-member is refused where the element is built.
+    with pytest.raises(sc.SpaceValidationError, match="Expected an element"):
+        f.value(np.ones(2))
+    with pytest.raises(sc.SpaceValidationError, match="Expected shape"):
+        X.element(np.ones(3))

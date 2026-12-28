@@ -281,12 +281,12 @@ class TestLinOpRepr:
 class TestFunctionalRepr:
     def test_inner_product_functional_arrow(self, ctx):
         v = sc.DenseVectorSpace((3,), ctx)
-        f = sc.InnerProductFunctional(ctx.asarray(np.ones(3)), v, ctx)
+        f = sc.InnerProductFunctional(v.element(ctx.asarray(np.ones(3))), v, ctx)
         assert repr(f) == "InnerProductFunctional(ℝ^3 → ℝ, backend='numpy', dtype=float64)"
 
     def test_inner_product_functional_hides_representer(self, ctx):
         v = sc.DenseVectorSpace((3,), ctx)
-        f = sc.InnerProductFunctional(ctx.asarray(np.full(3, 9.0)), v, ctx)
+        f = sc.InnerProductFunctional(v.element(ctx.asarray(np.full(3, 9.0))), v, ctx)
         assert "9" not in repr(f)
 
     def test_quadratic_form_arrow(self, ctx):
@@ -330,16 +330,16 @@ class TestDataclassRepr:
     def test_tree_element_summarizes_leaves(self, ctx):
         # Regression: dataclass auto-repr dumped full leaf arrays.
         t = self._tree(ctx)
-        el = sc.TreeElement(t, (ctx.asarray(np.arange(3.0)), ctx.asarray(np.arange(2.0))))
+        el = t.element((ctx.asarray(np.arange(3.0)), ctx.asarray(np.arange(2.0))))
         r = repr(el)
-        assert r.startswith("TreeElement(")
+        assert r.startswith("Element(")
         assert "<array shape=(3,), dtype=float64>" in r
         assert "array(" not in r  # no raw numpy dump
         assert "0., 1., 2." not in r
 
     def test_tree_element_large_leaves_stay_short(self, ctx):
         t = sc.TreeSpace((0,), (sc.DenseVectorSpace((1000,), ctx),), ctx=ctx)
-        el = sc.TreeElement(t, (ctx.asarray(np.arange(1000.0)),))
+        el = t.element((ctx.asarray(np.arange(1000.0)),))
         assert len(repr(el)) < 200
 
     def test_tree_spectral_decomposition_summarizes(self, ctx):
@@ -364,7 +364,7 @@ class TestInvariants:
         A = sc.DenseLinOp(ctx.asarray(np.eye(4)), v, w, ctx)
         D = sc.DiagonalLinOp(ctx.asarray(np.ones(4)), v, ctx)
         Sp = sc.SparseLinOp(ctx.assparse(sps.eye(4)), v, v, ctx)
-        f = sc.InnerProductFunctional(ctx.asarray(np.ones(4)), v, ctx)
+        f = sc.InnerProductFunctional(v.element(ctx.asarray(np.ones(4))), v, ctx)
         return [
             v,
             sc.DenseCoordinateSpace((2, 2), ctx),
