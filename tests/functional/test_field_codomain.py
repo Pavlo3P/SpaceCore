@@ -3,7 +3,6 @@ import numpy as np
 import pytest
 
 import spacecore as sc
-from spacecore._checks import checked_method
 
 
 @pytest.fixture
@@ -21,7 +20,7 @@ def test_real_domain_real_codomain(real_valued):
     assert f.ctx.dtype == np.dtype('float64')
     assert isinstance(f.codomain, sc.RealField)
     assert f.codomain.dtype == np.dtype('float64')
-    assert f.value(np.array([1., 2.])) == 6
+    assert f.value(f.domain.element(np.array([1., 2.]))) == 6
     assert 'ℝ' in repr(f)
 
 
@@ -38,7 +37,7 @@ def test_codomain_survives_algebra_conversion_and_pytree(real_valued, build):
     for obj in (f, restored, converted):
         assert isinstance(obj.codomain, sc.RealField)
         assert obj.domain.field == 'real'
-        np.testing.assert_allclose(obj.value(obj.ctx.asarray(x)), f.value(x))
+        np.testing.assert_allclose(obj.value(obj.domain.element(obj.ctx.asarray(x))), f.value(f.domain.element(x)))
     assert converted.codomain.dtype == np.dtype('float32')
     assert converted.domain.dtype == np.dtype('float32')
 
@@ -68,9 +67,9 @@ def test_functional_policy_controls_field_output_check(level, raises):
     for obj in (f, f.convert(sc.Context(sc.NumpyOps(), dtype=np.float32))):
         if raises:
             with pytest.raises(sc.SpaceValidationError, match='Expected scalar output'):
-                obj.value(obj.ctx.asarray([1., 2.]))
+                obj.value(obj.domain.element(obj.ctx.asarray([1., 2.])))
         else:
-            obj.value(obj.ctx.asarray([1., 2.]))
+            obj.value(obj.domain.element(obj.ctx.asarray([1., 2.])))
 
 
 def test_exact_batch_check_is_stronger_than_scalar_field_batch_membership():
@@ -78,7 +77,6 @@ def test_exact_batch_check_is_stronger_than_scalar_field_batch_membership():
         def _value_core(self, x):
             return x.sum()
 
-        @checked_method(in_space='domain', in_batched=True, out_batched_scalar=True)
         def _vvalue_core(self, xs):
             return self.ctx.asarray(np.ones((len(xs), 1)))
 
@@ -88,7 +86,7 @@ def test_exact_batch_check_is_stronger_than_scalar_field_batch_membership():
 
     _run_checks(f.codomain, np.ones((3, 1)), allow_leading=True)
     with pytest.raises(ValueError, match='scalar batch output'):
-        f.vvalue(np.ones((3, 2)))
+        f.vvalue(f.domain.stacked(3).element(np.ones((3, 2))))
 
 
 def test_real_constant_and_zero_round_trip():

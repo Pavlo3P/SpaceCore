@@ -18,10 +18,12 @@ _VMAP_FALLBACK_WARN_BATCH = 32
 
 def _broadcast_space_element(space: Any, value: Any, n: int) -> Any:
     """Broadcast a single space element to a leading-axis batch of size ``n``."""
-    from .space import TreeSpace
+    from .space import CapabilityError, Factors, TreeSpace
 
     if isinstance(space, TreeSpace):
         return space._map(lambda part, leaf: _broadcast_space_element(part, leaf, n), value)
+    if isinstance(value, Factors):
+        raise CapabilityError("Stacking factors requires a dense representer. Call space.densify first.")
     if isinstance(space, CoordinateSpace):
         return space.ops.broadcast_to(value, (n, *space.shape))
     # Broadcast native leaves independently, without constructing flat coordinates.
@@ -40,7 +42,7 @@ def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
 
     # Product spaces preserve their container and the leading axes on every leaf.
     if isinstance(space, TreeSpace):
-        return space.unflatten_tree([_batched_zeros(part, leading) for part in space.leaf_spaces])
+        return space._from_components(tuple(_batched_zeros(part, leading) for part in space.leaf_spaces))
     if not hasattr(space, "shape"):
         return _broadcast_space_element(space, space._zeros_core(), leading[0])
     return space.ops.zeros(leading + tuple(space.shape), dtype=space.dtype)
@@ -49,12 +51,6 @@ def _batched_zeros(space: Any, leading: tuple[int, ...]) -> Any:
 def _check_batched(space: Any, xs: Any) -> None:
     """Raise if ``xs`` is not a leading-axis batch of elements of ``space``."""
     if isinstance(space, VectorSpace) and not isinstance(space, (CoordinateSpace, RealField)):
-        # Without coordinates, "element or batch" means a member or an element of the stack.
-        try:
-            space._check_member(xs)
-            return
-        except Exception:
-            pass
         space.stacked(_leading_batch_size(space, xs, require_axis=True))._check_member(xs)
         return
     # Scalar fields already validate real arrays with arbitrary leading axes.

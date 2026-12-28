@@ -87,3 +87,10 @@ def test_tree_generators_produce_valid_values_paths_and_mismatches():
         assert space.leaf_paths == case.reference["leaf_paths"]
         with pytest.raises(TypeError, match="structure mismatch"):
             space.check_member(case.reference["mismatch"])
+
+
+def test_tree_generator_binds_each_batch_axis_to_its_stack():
+    for case in tree_space_cases(_ctx(), batch_shape=(3, 2), seed=6):
+        x = case.reference["tree_element"]
+        assert x.space == case.obj.stacked(2).stacked(3)
+        assert x.value is case.reference["element"]

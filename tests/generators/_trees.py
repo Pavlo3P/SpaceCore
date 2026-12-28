@@ -66,6 +66,9 @@ def tree_space_case(
     leaves = tuple(case.obj for case in leaf_cases)
     element = space.unflatten_tree(leaves)
     prefix = tuple(int(dimension) for dimension in batch_shape)
+    owner = space
+    for count in reversed(prefix):
+        owner = owner.stacked(count)
     capabilities = {"tree", kind, "structured"}
     if prefix:
         capabilities.add("batched")
@@ -73,7 +76,7 @@ def tree_space_case(
         obj=space,
         reference={
             "element": element,
-            "tree_element": space.element(element),
+            "tree_element": owner.element(element),
             "leaves": leaves,
             "flattened_leaves": tuple(case.reference["array"] for case in leaf_cases),
             "leaf_paths": space.leaf_paths,

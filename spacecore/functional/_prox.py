@@ -9,7 +9,7 @@ from .._checks import _call_method_body
 from .._errors import CapabilityError
 from ..mapping._base import _find_rule, register
 from ..sets import NonnegativeOrthant
-from ..space import EuclideanInnerProduct, TreeSpace, WeightedInnerProduct
+from ..space import EuclideanInnerProduct, Factors, TreeSpace, WeightedInnerProduct
 from ._algebra import ConstantFunctional, ScaledFunctional, SumFunctional, ZeroFunctional
 from ._base import Functional
 from ._indicator import _project_indicator
@@ -108,6 +108,8 @@ def _lp(f, geometry, x, step):
 def _l1_prox(space, x, step, *, project=False):
     if isinstance(space, TreeSpace):
         return space._map(lambda s, v: _l1_prox(s, v, step, project=project), x)
+    if isinstance(x, Factors):
+        raise CapabilityError("The L1 prox needs explicit entries. Call space.densify first.")
     if isinstance(space.geometry, WeightedInnerProduct):
         step = step / space.ops.real(space.geometry.weights)
     elif not space.is_euclidean:

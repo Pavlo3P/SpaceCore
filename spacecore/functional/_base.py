@@ -181,7 +181,7 @@ class Functional(Mapping, Generic[Domain]):
         from ._linear import InnerProductFunctional
 
         return InnerProductFunctional(
-            gradient, self.domain, self.ctx, check_level=self.check_level,
+            self.domain._wrap(gradient), self.domain, self.ctx, check_level=self.check_level,
         )
 
     @_checked_pair
@@ -211,7 +211,8 @@ class Functional(Mapping, Generic[Domain]):
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Check-free gradient core; the base reads a native derivative's representer."""
         if self._has_native_derivative():
-            return self._derivative_core(x, *args, **kwargs).representer
+            derivative = self._derivative_core(x, *args, **kwargs)
+            return self.domain._unwrap(derivative.representer, False)
         raise NotImplementedError(f"{type(self).__name__} does not implement grad().")
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:

@@ -462,21 +462,19 @@ class _ScaledLinearFunctional(ScaledFunctional, LinearFunctional):
     """Linear algebra preserves the linear-functional contract."""
 
     _derivative_core = LinearFunctional._derivative_core
-    _grad_core = LinearFunctional._grad_core
     _vgrad_core = LinearFunctional._vgrad_core
     _value_and_grad_core = Functional._value_and_grad_core
     _value_and_derivative_core = Functional._value_and_derivative_core
 
     @property
     def representer(self) -> Any:
-        return self.domain._scale_core(self.scalar, self.functional.representer)
+        return self.domain.scale(self.scalar, self.functional.representer)
 
 
 class _SumLinearFunctional(SumFunctional, LinearFunctional):
     """Sum evaluated lazily, with a representer only when all terms have one."""
 
     _derivative_core = LinearFunctional._derivative_core
-    _grad_core = LinearFunctional._grad_core
     _vgrad_core = LinearFunctional._vgrad_core
     _value_and_grad_core = Functional._value_and_grad_core
     _value_and_derivative_core = Functional._value_and_derivative_core
@@ -491,7 +489,7 @@ class _ZeroLinearFunctional(ZeroFunctional, LinearFunctional):
 
     @property
     def representer(self) -> Any:
-        return self.domain._zeros_core()
+        return self.domain.zeros()
 
 
 LinearFunctional._Sum = _SumLinearFunctional

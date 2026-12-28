@@ -32,13 +32,13 @@ class TestValue:
     def test_value_calls_supplied_callable(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
         c = numpy_ctx.asarray([2.0, 3.0])
-        f = sc.MatrixFreeLinearFunctional(lambda y: space.inner(c, y), space, numpy_ctx)
-        x = numpy_ctx.asarray([4.0, 5.0])
+        f = sc.MatrixFreeLinearFunctional(lambda y: space._inner_core(c, y), space, numpy_ctx)
+        x = space.element(numpy_ctx.asarray([4.0, 5.0]))
         np.testing.assert_allclose(to_numpy(f.value(x)), 23.0)
 
     def test_representer_raises(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        f = sc.MatrixFreeLinearFunctional(lambda y: space.inner(space.zeros(), y), space, numpy_ctx)
+        f = sc.MatrixFreeLinearFunctional(lambda y: space._inner_core(space._zeros_core(), y), space, numpy_ctx)
         with pytest.raises(NotImplementedError):
             f.representer
 
@@ -62,13 +62,13 @@ class TestConstruction:
         # Callable returns a vector, not a scalar.
         f = sc.MatrixFreeLinearFunctional(lambda x: x, space, numpy_ctx)
         with pytest.raises(ValueError, match="Expected scalar output"):
-            f.value(numpy_ctx.asarray([1.0, 2.0]))
+            f.value(space.element(numpy_ctx.asarray([1.0, 2.0])))
 
     def test_value_skips_scalar_check_at_none_level(self):
         ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
         space = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
         f = sc.MatrixFreeLinearFunctional(lambda x: x, space, ctx, check_level="none")
-        out = f.value(ctx.asarray([1.0, 2.0]))  # no raise
+        out = f.value(space.element(ctx.asarray([1.0, 2.0])))  # no raise
         np.testing.assert_allclose(to_numpy(out), [1.0, 2.0])
 
 
@@ -77,12 +77,12 @@ class TestConstruction:
 # ===========================================================================
 class TestVValue:
     @pytest.mark.regression("matrix-free-functional-tree-batch-shape")
-    @pytest.mark.parametrize("leading", [(3,), (0,), (2, 3)])
-    def test_custom_callback_checks_the_batch_shape(self, numpy_ctx, leading):
+    @pytest.mark.parametrize("n", [3, 0])
+    def test_custom_callback_checks_the_batch_shape(self, numpy_ctx, n):
         X = sc.DenseCoordinateSpace((2,), numpy_ctx)
         T = sc.TreeSpace({"a": 0, "b": 0}, (X, X), ctx=numpy_ctx)
-        a = np.arange(2 * np.prod(leading), dtype=float).reshape(*leading, 2)
-        xs = {"a": a, "b": np.ones_like(a)}
+        a = np.arange(2 * n, dtype=float).reshape(n, 2)
+        xs = T.stacked(n).element({"a": a, "b": np.ones_like(a)})
 
         def evaluate(z):
             return z["a"][..., 0] + z["b"][..., 1]
@@ -93,14 +93,34 @@ class TestVValue:
         with pytest.raises(ValueError, match="scalar batch output"):
             wrong.vvalue(xs)
         dense = sc.MatrixFreeLinearFunctional(lambda z: z[..., 0], X, vvalue=lambda z: z[..., 0])
-        np.testing.assert_array_equal(dense.vvalue(a), a[..., 0])
+        np.testing.assert_array_equal(dense.vvalue(X.stacked(n).element(a)), a[..., 0])
+
+    def test_nested_stacks_batch_one_axis_at_a_time(self, numpy_ctx):
+        X = sc.DenseCoordinateSpace((2,), numpy_ctx)
+        T = sc.TreeSpace({"a": 0, "b": 0}, (X, X))
+        a = np.arange(12.).reshape(2, 3, 2)
+        for domain, data, evaluate in (
+            (X, a, lambda z: z[..., 0]),
+            (T, {"a": a, "b": np.ones_like(a)}, lambda z: z["a"][..., 0] + z["b"][..., 1]),
+        ):
+            rows = domain.stacked(3)
+            batch = rows.stacked(2).element(data)
+            f = sc.MatrixFreeLinearFunctional(evaluate, domain, vvalue=evaluate)
+            with pytest.raises(sc.SpaceValidationError):
+                f.vvalue(batch)
+
+            def total(z):
+                return evaluate(z).sum(axis=-1)
+
+            g = sc.MatrixFreeLinearFunctional(total, rows, vvalue=total)
+            np.testing.assert_array_equal(g.vvalue(batch), total(data))
 
     @pytest.mark.regression("matrix-free-functional-tree-batch-shape")
     def test_custom_callback_on_native_pair(self, numpy_ctx):
         from tests.linalg.test_native_krylov import Pair, PairSpace
 
         X = PairSpace(numpy_ctx)
-        xs = Pair(np.arange(3.), np.ones((3, 2)))
+        xs = X.stacked(3).element(Pair(np.arange(3.), np.ones((3, 2))))
 
         def evaluate(z):
             return z.head + z.tail[..., 0]
@@ -121,7 +141,7 @@ class TestVValue:
             return z["a"][..., 0] + z["b"][..., 1]
 
         f = sc.MatrixFreeLinearFunctional(evaluate, T, vvalue=evaluate, check_level="none")
-        xs = {"a": ctx.asarray([[2., 1.], [3., 0.]]), "b": ctx.asarray([[1., 3.], [0., 4.]])}
+        xs = T.stacked(2).element({"a": ctx.asarray([[2., 1.], [3., 0.]]), "b": ctx.asarray([[1., 3.], [0., 4.]])})
         np.testing.assert_array_equal(to_numpy(compile_fn(f.vvalue)(xs)), [5., 7.])
 
     def test_uses_supplied_batched_callable(self, numpy_ctx):
@@ -134,21 +154,21 @@ class TestVValue:
             return xs @ numpy_ctx.asarray([1.0, -2.0])
 
         f = sc.MatrixFreeLinearFunctional(
-            lambda y: space.inner(c, y), space, numpy_ctx, vvalue=vvalue_fn
+            lambda y: space._inner_core(c, y), space, numpy_ctx, vvalue=vvalue_fn
         )
         xs = numpy_ctx.asarray([[1.0, 0.0], [0.0, 1.0], [2.0, 3.0]])
-        out = f.vvalue(xs)
+        out = f.vvalue(space.stacked(3).element(xs))
         assert sentinel["called"] == 1
-        expected = f.ops.stack(tuple(f.value(x) for x in xs), axis=0)
+        expected = f.ops.stack(tuple(f.value(space.element(x)) for x in xs), axis=0)
         np.testing.assert_allclose(to_numpy(out), to_numpy(expected))
 
     def test_falls_back_to_base_vmap_without_callable(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
         c = numpy_ctx.asarray([1.0, -2.0])
-        f = sc.MatrixFreeLinearFunctional(lambda y: space.inner(c, y), space, numpy_ctx)
+        f = sc.MatrixFreeLinearFunctional(lambda y: space._inner_core(c, y), space, numpy_ctx)
         xs = numpy_ctx.asarray([[1.0, 0.0], [0.0, 1.0], [2.0, 3.0]])
-        expected = f.ops.stack(tuple(f.value(x) for x in xs), axis=0)
-        np.testing.assert_allclose(to_numpy(f.vvalue(xs)), to_numpy(expected))
+        expected = f.ops.stack(tuple(f.value(space.element(x)) for x in xs), axis=0)
+        np.testing.assert_allclose(to_numpy(f.vvalue(space.stacked(3).element(xs))), to_numpy(expected))
 
     def test_python_loop_fallback_warns_once_on_numpy(self):
         _VMAP_FALLBACK_WARNED.clear()
@@ -156,9 +176,9 @@ class TestVValue:
         space = sc.DenseCoordinateSpace((2,), ctx, check_level="none")
         c = ctx.asarray([1.0, -2.0])
         f = sc.MatrixFreeLinearFunctional(
-            lambda y: space.inner(c, y), space, ctx, check_level="none"
+            lambda y: space._inner_core(c, y), space, ctx, check_level="none"
         )
-        xs = ctx.asarray(np.arange(80.0).reshape(40, 2))
+        xs = space.stacked(40).element(ctx.asarray(np.arange(80.0).reshape(40, 2)))
 
         with pytest.warns(RuntimeWarning, match="falls back to a Python loop"):
             f.vvalue(xs)
@@ -174,7 +194,7 @@ class TestVValue:
 class TestEquality:
     def test_equal_when_same_callables_and_domain(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        fn = lambda y: space.inner(numpy_ctx.asarray([1.0, 1.0]), y)  # noqa: E731
+        fn = lambda y: space._inner_core(numpy_ctx.asarray([1.0, 1.0]), y)  # noqa: E731
         assert sc.MatrixFreeLinearFunctional(fn, space, numpy_ctx) == (
             sc.MatrixFreeLinearFunctional(fn, space, numpy_ctx)
         )
@@ -197,7 +217,7 @@ class TestEquality:
 class TestPytreeAndConvert:
     def test_tree_flatten_unflatten_preserves_callables(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((2,), numpy_ctx)
-        value_fn = lambda y: space.inner(numpy_ctx.asarray([1.0, 1.0]), y)  # noqa: E731
+        value_fn = lambda y: space._inner_core(numpy_ctx.asarray([1.0, 1.0]), y)  # noqa: E731
         vvalue_fn = lambda xs: xs @ numpy_ctx.asarray([1.0, 1.0])  # noqa: E731
         f = sc.MatrixFreeLinearFunctional(value_fn, space, numpy_ctx, vvalue=vvalue_fn)
 
@@ -218,4 +238,4 @@ class TestPytreeAndConvert:
         assert g.value_fn is value_fn
         assert g.ctx == numpy_ctx
         assert g.domain.dtype == np.dtype(np.float64)
-        np.testing.assert_allclose(to_numpy(g.value(numpy_ctx.asarray([3.0, 4.0]))), 7.0)
+        np.testing.assert_allclose(to_numpy(g.value(g.domain.element(numpy_ctx.asarray([3.0, 4.0])))), 7.0)

@@ -46,7 +46,7 @@ class _CoordinateFunctional(Functional[Domain]):
     r"""
     Base for functionals defined by a coordinatewise scalar formula.
 
-    Subclasses implement the scalar :meth:`value` and the Euclidean coordinate
+    Subclasses implement the scalar :meth:`_value_core` and the Euclidean coordinate
     gradient :meth:`_coordinate_grad` (the array of partials ``d phi / d x_i``).
     This base Riesz-corrects that coordinate gradient with
     ``domain.riesz_inverse`` so :meth:`grad` is the metric gradient required by

@@ -6,20 +6,27 @@ from typing import Any, Callable
 import optree
 
 from ._base import Domain, Functional
-from .._batching import _batched_real_pairing, _broadcast_space_element, _check_batched, _check_scalar_shape, _leading_batch_size, _leading_shape
-from .._checks import checked_method
+from .._batching import _batched_real_pairing, _broadcast_space_element, _leading_batch_size
 from .._checks import CheckLevel
 from ..contextual import Context
-from ..space import Space, CoordinateSpace, TreeSpace
+from ..space import CapabilityError, CoordinateSpace, Element, Factors, Space, SpaceValidationError
 
 
 def _convert_space_element(space: Space, value: Any, check_bound: bool = True) -> Any:
     """Move a representer to its domain without discarding its bound space."""
-    if isinstance(space, TreeSpace):
-        return space._map(lambda part, leaf: _convert_space_element(part, leaf, check_bound), value)
-    if not isinstance(space, CoordinateSpace):
-        return value
-    return space.ctx.asarray(value)
+    if not isinstance(value, Element) or value.space.ctx == space.ctx:
+        return space._unwrap(value, check_bound)
+    source = value.space
+    if check_bound and source.convert(space.ctx) != space:
+        raise SpaceValidationError("Representer is bound to a different space.")
+
+    def move(leaf):
+        if isinstance(leaf, Factors):
+            weights = space.ops.asarray(leaf.d, dtype=space.ops.real_dtype(space.dtype))
+            return Factors(space.ctx.asarray(leaf.U), weights)
+        return space.ctx.asarray(leaf)
+
+    return optree.tree_map(move, value.payload, is_leaf=lambda x: isinstance(x, Factors), namespace="spacecore")
 
 
 class LinearFunctional(Functional[Domain]):
@@ -37,14 +44,13 @@ class LinearFunctional(Functional[Domain]):
     """
 
     def _grad_core(self, x: Any) -> Any:
-        return self.representer
+        return self.domain._unwrap(self.representer, False)
 
     def _vgrad_core(self, xs: Any) -> Any:
         # A linear functional's gradient is its representer, repeated per batch row.
         dom = self.dom
         n = _leading_batch_size(dom, xs, require_axis=True, check_leaves=self.check_level != "none")
-        return _broadcast_space_element(dom, self.representer, n)
-
+        return _broadcast_space_element(dom, dom._unwrap(self.representer, False), n)
 
     def _derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> "LinearFunctional":
         """Return this linear functional itself, even without a representer."""
@@ -61,7 +67,6 @@ class LinearFunctional(Functional[Domain]):
         """
 
 
-
 class InnerProductFunctional(LinearFunctional[Domain]):
     r"""
     The functional :math:`x \mapsto \operatorname{Re}\langle c, x\rangle_X` of a representer ``c``.
@@ -71,7 +76,7 @@ class InnerProductFunctional(LinearFunctional[Domain]):
 
     Parameters
     ----------
-    c : array-like
+    c : Element
         Riesz representer in ``dom``.
     dom : Space
         Domain.
@@ -81,15 +86,22 @@ class InnerProductFunctional(LinearFunctional[Domain]):
         Validation level; the ambient default when omitted.
     """
 
-    _fields = ("c:_c", "dom", "ctx", "check_level")
+    _fields = ("c:representer", "dom", "ctx", "check_level")
     _dynamic = ("c",)
 
     def _value_core(self, x: Any) -> Any:
         return self.domain._real_inner_core(self._c, x)
 
+    def _grad_core(self, x: Any) -> Any:
+        return self._c
+
     def _vvalue_core(self, xs: Any) -> Any:
-        if isinstance(self.domain, CoordinateSpace):
-            return _batched_real_pairing(self.domain, self._c, xs)
+        if isinstance(self.domain, CoordinateSpace) and not isinstance(self._c, Factors):
+            try:
+                return _batched_real_pairing(self.domain, self._c, xs)
+            except CapabilityError:
+                # A product may contain a factored leaf. Its inner product needs no coordinates.
+                pass
         return self._vmap_vvalue(xs)
 
     def __init__(
@@ -102,14 +114,11 @@ class InnerProductFunctional(LinearFunctional[Domain]):
         super().__init__(dom, ctx, check_level=check_level)
         # Store the representer on the functional's backend, and check it belongs.
         self._c = _convert_space_element(self.domain, c, self.check_level != "none")
-        if self._checks_at_least("standard"):
-            self.domain._check_member(self._c)
-
 
     @property
     def representer(self) -> Any:
         """Stored domain element ``c`` defining ``ell_c(x) = Re<c, x>``."""
-        return self._c
+        return self.domain._wrap(self._c)
 
     def __eq__(self, other: Any) -> bool:
         """Return whether another inner-product functional has the same representer."""
@@ -119,10 +128,6 @@ class InnerProductFunctional(LinearFunctional[Domain]):
             return False
         if self._c is other._c:
             return True
-        if isinstance(self.domain, CoordinateSpace):
-            return bool(self.ops.allclose(self.domain._flatten_core(self._c),
-                                         self.domain._flatten_core(other._c),
-                                         rtol=0, atol=0, equal_nan=True))
         # Compare declared native structure and exact dynamic leaves; a completely
         # opaque leaf can establish equality by identity alone.
         a, a_spec = optree.tree_flatten(self._c, namespace="spacecore")
@@ -141,7 +146,7 @@ class MatrixFreeLinearFunctional(LinearFunctional[Domain]):
     Parameters
     ----------
     value : callable
-        ``value(x)`` returning a scalar for ``x`` in ``dom``.
+        Receives the native payload of a domain element and returns a real scalar.
     dom : Space
         Domain.
     ctx : Context, str, or None, optional
@@ -196,32 +201,3 @@ class MatrixFreeLinearFunctional(LinearFunctional[Domain]):
             This property never returns; it raises ``NotImplementedError``.
         """
         raise NotImplementedError(f"{type(self).__name__} does not store a Riesz representer.")
-
-    @checked_method(in_space="domain", in_batched=True)
-    def vvalue(self, xs: Any) -> Any:
-        """
-        Evaluate the scalar functional over a batch of domain elements.
-
-        A vectorized callback can consume several coordinate or tree batch axes.
-        Native elements with no declared coordinate shape use one leading axis.
-
-        Parameters
-        ----------
-        xs:
-            Batched element of ``self.domain``.
-
-        Returns
-        -------
-        Any
-            Backend array of scalar-like values with shape matching the leading
-            batch shape.
-        """
-        # Use the supplied batched evaluator, else vmap; check one scalar per input.
-        if self.vvalue_fn is None:
-            return super().vvalue(xs)
-        values = self.vvalue_fn(xs)
-        if self.check_level != "none":
-            _check_batched(self.codomain, values)  # real values, as the base vvalue checks
-        if self._checks_at_least("standard"):
-            _check_scalar_shape(values, _leading_shape(self.domain, xs))
-        return values

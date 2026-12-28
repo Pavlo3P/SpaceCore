@@ -71,16 +71,16 @@ def _dense_case(
 
     if kind == "zero":
         representer = np.zeros_like(c_np)
-        functional = sc.InnerProductFunctional(ctx.asarray(representer), domain, ctx)
+        functional = sc.InnerProductFunctional(domain.element(ctx.asarray(representer)), domain, ctx)
         value = _real_inner(representer, metric @ x_np)
         gradient = representer
     elif kind == "linear":
-        functional = sc.InnerProductFunctional(c, domain, ctx)
+        functional = sc.InnerProductFunctional(domain.element(c), domain, ctx)
         value = _real_inner(c_np, metric @ x_np)
         gradient = c_np
     elif kind == "quadratic":
         q = sc.DiagonalLinOp(ctx.asarray(diagonal), domain, ctx)
-        linear = sc.InnerProductFunctional(c, domain, ctx)
+        linear = sc.InnerProductFunctional(domain.element(c), domain, ctx)
         offset = 0.75
         functional = sc.LinOpQuadraticForm(q, linear, offset, ctx)
         value = 0.5 * _real_inner(x_np, metric @ (diagonal * x_np))
@@ -221,7 +221,7 @@ def _composed_case(dtype: Any, check_level: sc.CheckLevel | str) -> FunctionalCa
     x = ctx.asarray(x_np)
     c = ctx.asarray(c_np)
     operator = sc.DenseLinOp(ctx.asarray(matrix), domain, domain, ctx)
-    source = sc.MatrixFreeLinearFunctional(lambda y: ctx.ops.real(domain.inner(c, y)), domain, ctx)
+    source = sc.MatrixFreeLinearFunctional(lambda y: domain._real_inner_core(c, y), domain, ctx)
     functional = source.compose(operator)
     return FunctionalCase(
         obj=functional,
@@ -261,7 +261,7 @@ def _explicit_composed_case(dtype: Any, check_level: sc.CheckLevel | str) -> Fun
     x = ctx.asarray(x_np)
     c = ctx.asarray(c_np)
     operator = sc.DenseLinOp(ctx.asarray(matrix), domain, domain, ctx)
-    source = sc.MatrixFreeLinearFunctional(lambda y: ctx.ops.real(domain.inner(c, y)), domain, ctx)
+    source = sc.MatrixFreeLinearFunctional(lambda y: domain._real_inner_core(c, y), domain, ctx)
     functional = sc.ComposedFunctional(source, operator)
     return FunctionalCase(
         obj=functional,
@@ -296,7 +296,7 @@ def _matrix_free_linear_case(dtype: Any, check_level: sc.CheckLevel | str) -> Fu
     x_np, c_np, _weights, _diagonal = _values(dtype)
     x = ctx.asarray(x_np)
     c = ctx.asarray(c_np)
-    functional = sc.MatrixFreeLinearFunctional(lambda y: ctx.ops.real(domain.inner(c, y)), domain, ctx)
+    functional = sc.MatrixFreeLinearFunctional(lambda y: domain._real_inner_core(c, y), domain, ctx)
     capabilities = {"linear", "euclidean"}
     if np.issubdtype(np.dtype(dtype), np.complexfloating):
         capabilities.add("complex")
@@ -334,7 +334,7 @@ def _tree_case(dtype: Any, check_level: sc.CheckLevel | str) -> FunctionalCase:
     )
     x = tuple(ctx.asarray(leaf) for leaf in x_np)
     c = tuple(ctx.asarray(leaf) for leaf in c_np)
-    functional = sc.InnerProductFunctional(c, domain, ctx)
+    functional = sc.InnerProductFunctional(domain.element(c), domain, ctx)
     value = sum(_real_inner(ci, xi) for ci, xi in zip(c_np, x_np))
     target_ctx = _context(_target_dtype(dtype), check_level)
     return FunctionalCase(
@@ -373,7 +373,7 @@ def _algebra_case(
     ctx = _context(dtype, check_level)
     domain = sc.DenseCoordinateSpace((3,), ctx)
     x_np, c_np, _weights, _diagonal = _values(dtype)
-    base = sc.InnerProductFunctional(ctx.asarray(c_np), domain, ctx)
+    base = sc.InnerProductFunctional(domain.element(ctx.asarray(c_np)), domain, ctx)
     functional = build(base, domain, ctx)
     target_ctx = _context(_target_dtype(dtype), check_level)
     capabilities = {"gradient", "conversion", "euclidean", kind}
@@ -413,7 +413,7 @@ def _algebra_cases(dtype: Any, check_level: sc.CheckLevel | str) -> tuple[Functi
         _algebra_case(
             dtype, check_level, kind="sum-functional", id_stub="sum-functional",
             build=lambda base, domain, ctx: sc.SumFunctional(
-                (base, sc.InnerProductFunctional(ctx.asarray(c2), domain, ctx))
+                (base, sc.InnerProductFunctional(domain.element(ctx.asarray(c2)), domain, ctx))
             ),
             value=lambda x, c: _real_inner(c, x) + _real_inner(c2, x),
             gradient=lambda x, c: c + c2,
@@ -447,7 +447,7 @@ def _algebra_cases(dtype: Any, check_level: sc.CheckLevel | str) -> tuple[Functi
         _algebra_case(
             dtype, check_level, kind="product-functional", id_stub="product-functional",
             build=lambda base, domain, ctx: sc.ProductFunctional(
-                base, sc.InnerProductFunctional(ctx.asarray(c2), domain, ctx)
+                base, sc.InnerProductFunctional(domain.element(ctx.asarray(c2)), domain, ctx)
             ),
             value=lambda x, c: _real_inner(c, x) * _real_inner(c2, x),
             gradient=lambda x, c: (

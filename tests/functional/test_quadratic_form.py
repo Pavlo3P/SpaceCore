@@ -74,14 +74,14 @@ class TestUnimplementedDefaults:
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         q = _BareQuadratic(space, numpy_ctx)
         with pytest.raises(NotImplementedError, match="grad"):
-            q.grad(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+            q.grad(space.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))
 
     @pytest.mark.covers("QuadraticForm.hess_apply")
     def test_hess_apply_raises_by_default(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         q = _BareQuadratic(space, numpy_ctx)
         with pytest.raises(NotImplementedError, match="hess_apply"):
-            q.hess_apply(numpy_ctx.asarray([1.0, 2.0, 3.0]))
+            q.hess_apply(space.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))
 
 
 # ===========================================================================
@@ -92,7 +92,7 @@ class TestConcreteSubclass:
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         diag = numpy_ctx.asarray([2.0, 4.0, 0.5])
         q = _DiagQuadratic(diag, space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 4.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 4.0]))
         # 0.5 * (2*1 + 4*4 + 0.5*16) = 0.5 * (2 + 16 + 8) = 13.
         np.testing.assert_allclose(to_numpy(q.value(x)), 13.0)
 
@@ -100,9 +100,9 @@ class TestConcreteSubclass:
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         diag = numpy_ctx.asarray([2.0, 4.0, 0.5])
         q = _DiagQuadratic(diag, space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 4.0])
-        np.testing.assert_allclose(to_numpy(q.grad(x)), [2.0, 8.0, 2.0])
-        np.testing.assert_allclose(to_numpy(q.hess_apply(x)), [2.0, 8.0, 2.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 4.0]))
+        np.testing.assert_allclose(to_numpy(q.grad(x).value), [2.0, 8.0, 2.0])
+        np.testing.assert_allclose(to_numpy(q.hess_apply(x).value), [2.0, 8.0, 2.0])
 
 
 # ===========================================================================
@@ -114,5 +114,5 @@ class TestVGradFallback:
         diag = numpy_ctx.asarray([2.0, 4.0, 0.5])
         q = _DiagQuadratic(diag, space, numpy_ctx)
         xs = numpy_ctx.asarray([[1.0, 2.0, 4.0], [0.0, -1.0, 2.0], [3.0, 0.5, -2.0]])
-        expected = q.ops.stack(tuple(q.grad(x) for x in xs), axis=0)
-        np.testing.assert_allclose(to_numpy(q.vgrad(xs)), to_numpy(expected))
+        expected = q.ops.stack(tuple(q.grad(space.element(x)).value for x in xs), axis=0)
+        np.testing.assert_allclose(to_numpy(q.vgrad(space.stacked(3).element(xs)).value), to_numpy(expected))

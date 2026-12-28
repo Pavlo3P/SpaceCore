@@ -99,7 +99,7 @@ class TestDomainAndValue:
     def test_call_is_alias_for_value(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         np.testing.assert_allclose(to_numpy(f(x)), to_numpy(f.value(x)))
         np.testing.assert_allclose(to_numpy(f.value(x)), 14.0)
 
@@ -111,7 +111,7 @@ class TestValueAuxArgs:
     def test_value_accepts_positional_and_keyword(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _ScaledSumSquares(space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         np.testing.assert_allclose(to_numpy(f.value(x)), 14.0)  # default scale
         np.testing.assert_allclose(to_numpy(f.value(x, 2.0)), 28.0)  # positional
         np.testing.assert_allclose(to_numpy(f.value(x, scale=0.5)), 7.0)  # keyword
@@ -119,7 +119,7 @@ class TestValueAuxArgs:
     def test_call_forwards_aux_args(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _ScaledSumSquares(space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         np.testing.assert_allclose(to_numpy(f(x, scale=3.0)), 42.0)
         np.testing.assert_allclose(to_numpy(f(x, 3.0)), 42.0)
 
@@ -131,23 +131,23 @@ class TestValueAndGrad:
     def test_default_equals_value_then_grad(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquaresGrad(space, numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         value, grad = f.value_and_grad(x)
         np.testing.assert_allclose(to_numpy(value), to_numpy(f.value(x)))
-        np.testing.assert_allclose(to_numpy(grad), to_numpy(f.grad(x)))
+        np.testing.assert_allclose(to_numpy(grad.value), to_numpy(f.grad(x).value))
 
     def test_fused_override_matches_default(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         default = _SumSquaresGrad(space, numpy_ctx).value_and_grad(x)
         fused = _SumSquaresFused(space, numpy_ctx).value_and_grad(x)
         np.testing.assert_allclose(to_numpy(fused[0]), to_numpy(default[0]))
-        np.testing.assert_allclose(to_numpy(fused[1]), to_numpy(default[1]))
+        np.testing.assert_allclose(to_numpy(fused[1].value), to_numpy(default[1].value))
 
     def test_default_without_grad_raises(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)  # no grad defined
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         with pytest.raises(NotImplementedError):
             f.value_and_grad(x)
 
@@ -183,7 +183,7 @@ class TestCompose:
         # _SumSquares is generic, so composition stays generic.
         F = _SumSquares(Y, numpy_ctx)
         pullback = F.compose(A)
-        x = numpy_ctx.asarray([3.0, 4.0])
+        x = X.element(numpy_ctx.asarray([3.0, 4.0]))
 
         assert isinstance(pullback, sc.ComposedFunctional)
         np.testing.assert_allclose(
@@ -203,19 +203,20 @@ class TestCompose:
 # vvalue default fallback (ops.vmap)
 # ===========================================================================
 class TestVValueFallback:
-    def test_functional_on_a_plain_space_can_batch_its_values(self, numpy_ctx):
+    def test_functional_on_a_plain_space_rejects_batched_values(self, numpy_ctx):
         from tests.spaces.test_space_base import _FiniteSetSpace
 
         domain = _FiniteSetSpace({1, 2}, numpy_ctx, check_level="standard")
         f = _SumSquares(domain, check_level="standard")
-        np.testing.assert_array_equal(f.vvalue(np.array([1, 2])), [1, 4])
+        with pytest.raises(sc.SpaceValidationError, match="stack"):
+            f.vvalue(domain.element(1))
 
     def test_default_vvalue_matches_elementwise_loop(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)
         xs = numpy_ctx.asarray([[1.0, 2.0, 3.0], [0.0, -1.0, 2.0], [4.0, 0.5, -2.0]])
-        expected = f.ops.stack(tuple(f.value(x) for x in xs), axis=0)
-        np.testing.assert_allclose(to_numpy(f.vvalue(xs)), to_numpy(expected))
+        expected = f.ops.stack(tuple(f.value(space.element(x)) for x in xs), axis=0)
+        np.testing.assert_allclose(to_numpy(f.vvalue(space.stacked(3).element(xs))), to_numpy(expected))
 
 
 # ===========================================================================
@@ -225,13 +226,13 @@ class TestAssertDomain:
     def test_assert_domain_accepts_valid_element(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)
-        f.assert_domain(numpy_ctx.asarray([1.0, 2.0, 3.0]))  # no raise
+        f.assert_domain(space.element(numpy_ctx.asarray([1.0, 2.0, 3.0])))  # no raise
 
     def test_assert_domain_rejects_wrong_shape(self, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         f = _SumSquares(space, numpy_ctx)
-        with pytest.raises(Exception):
-            f.assert_domain(numpy_ctx.asarray([1.0, 2.0]))
+        with pytest.raises(sc.SpaceValidationError):
+            f.assert_domain(sc.DenseCoordinateSpace((2,), numpy_ctx).zeros())
 
 
 # ===========================================================================
@@ -243,7 +244,7 @@ class TestPytree:
         f = _SumSquares(space, numpy_ctx)
         children, aux = f.tree_flatten()
         restored = _SumSquares.tree_unflatten(aux, children)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = space.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         assert restored.domain == f.domain
         np.testing.assert_allclose(to_numpy(restored.value(x)), to_numpy(f.value(x)))
 
@@ -263,7 +264,7 @@ class TestConvert:
         g = f.convert(numpy_ctx)
         assert g.ctx == numpy_ctx
         assert g.dtype == np.dtype(np.float64)
-        x = numpy_ctx.asarray([1.0, 2.0, 3.0])
+        x = g.domain.element(numpy_ctx.asarray([1.0, 2.0, 3.0]))
         np.testing.assert_allclose(to_numpy(g.value(x)), 14.0)
 
 
@@ -300,7 +301,7 @@ class _NonScalar(sc.Functional):
         return x
 
     def _grad_core(self, x, *args, **kwargs):
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def tree_flatten(self):
         return (), (self.domain, self.ctx)
@@ -330,7 +331,7 @@ class TestScalarOutputContract:
         X = self._domain(numpy_ctx)
         node = build(_NonScalar(X, numpy_ctx))
         with pytest.raises(ValueError, match="Expected scalar output"):
-            node.value(numpy_ctx.asarray([1.0, 2.0]))
+            node.value(X.element(numpy_ctx.asarray([1.0, 2.0])))
 
     @pytest.mark.parametrize("level, raises", [
         ("none", False),
@@ -343,7 +344,7 @@ class TestScalarOutputContract:
         X = self._domain(numpy_ctx, check_level=level)
         node = sc.ScaledFunctional(2.0, _NonScalar(X, numpy_ctx, check_level=level),
                                    check_level=level)
-        x = numpy_ctx.asarray([1.0, 2.0])
+        x = X.element(numpy_ctx.asarray([1.0, 2.0]))
         if raises:
             with pytest.raises(ValueError, match="Expected scalar output"):
                 node.value(x)
@@ -352,18 +353,18 @@ class TestScalarOutputContract:
 
     def test_conforming_functionals_are_unaffected(self, numpy_ctx):
         X = self._domain(numpy_ctx)
-        F = sc.InnerProductFunctional(numpy_ctx.asarray([1.0, 1.0]), X, numpy_ctx)
-        assert tuple(np.shape(F.value(numpy_ctx.asarray([1.0, 2.0])))) == ()
-        assert F.vvalue(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]])).shape == (2,)
+        F = sc.InnerProductFunctional(X.element(numpy_ctx.asarray([1.0, 1.0])), X, numpy_ctx)
+        assert tuple(np.shape(F.value(X.element(numpy_ctx.asarray([1.0, 2.0]))))) == ()
+        assert F.vvalue(X.stacked(2).element(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]))).shape == (2,)
 
     def test_batched_output_must_be_one_scalar_per_element(self, numpy_ctx):
         X = self._domain(numpy_ctx)
         F = sc.MatrixFreeLinearFunctional(
-            lambda x: X.inner(numpy_ctx.asarray([1.0, 1.0]), x), X, numpy_ctx,
+            lambda x: X._inner_core(numpy_ctx.asarray([1.0, 1.0]), x), X, numpy_ctx,
             vvalue=lambda xs: xs,          # returns (N, 2), not (N,)
         )
         with pytest.raises(ValueError, match="scalar batch output"):
-            F.vvalue(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]]))
+            F.vvalue(X.stacked(2).element(numpy_ctx.asarray([[1.0, 2.0], [3.0, 4.0]])))
 
 
 class TestCheckedMethodScalarFlags:
