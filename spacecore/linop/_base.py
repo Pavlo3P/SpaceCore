@@ -50,7 +50,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
     >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
     >>> X = sc.DenseCoordinateSpace((2,), ctx)
     >>> A = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 2.0]]), X, X, ctx)
-    >>> A.apply(ctx.asarray([3.0, 4.0]))
+    >>> A.apply(X.element(ctx.asarray([3.0, 4.0]))).value
     array([3., 8.])
     """
 

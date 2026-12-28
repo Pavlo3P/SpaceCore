@@ -255,7 +255,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
     def _unflatten_batch_core(self, vs: DenseArray) -> DenseArray:
         return self.symmetrize(super()._unflatten_batch_core(vs))
 
-    @checked_method(in_space="self")
+    @checked_method(in_space="self", out_space="self", check_out=False)  # eig_to_dense checks the result
     def psd_proj(self, x: DenseArray) -> DenseArray:
         """Project onto the PSD cone in Frobenius norm by clipping negative eigenvalues.
 
