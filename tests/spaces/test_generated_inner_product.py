@@ -17,7 +17,7 @@ CASES = inner_product_space_cases()
 def test_generated_inner_product_axioms_and_norm(case):
     space = case.obj
     ref = case.reference
-    x, y, a = ref["x"], ref["y"], ref["a"]
+    x, y, a = space.element(ref["x"]), space.element(ref["y"]), ref["a"]
     rtol, atol = tolerances(space.dtype)
 
     inner_xy = to_numpy(space.inner(x, y))
@@ -42,8 +42,8 @@ def test_generated_inner_product_axioms_and_norm(case):
         atol=atol,
     )
     np.testing.assert_allclose(
-        to_numpy(space.riesz_inverse(space.riesz(x))),
-        to_numpy(x),
+        to_numpy(space.riesz_inverse(space.riesz(x)).value),
+        to_numpy(ref["x"]),
         rtol=rtol,
         atol=atol,
     )
@@ -71,7 +71,7 @@ def test_generated_inner_product_conversion_preserves_geometry(case):
         assert isinstance(target.geometry, MatrixInnerProduct)
     np.testing.assert_allclose(
         to_numpy(target.inner(x, y)),
-        to_numpy(space.inner(ref["x"], ref["y"])),
+        to_numpy(space.inner(space.element(ref["x"]), space.element(ref["y"]))),
         rtol=rtol,
         atol=atol,
     )

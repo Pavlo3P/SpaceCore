@@ -9,6 +9,7 @@ from tests.generators import dense_coordinate_space_cases
 from tests.spaces._generated_helpers import (
     assert_allclose,
     assert_batch_allclose,
+    batch,
     batch_item,
     case_params,
     convert_element,
@@ -29,10 +30,11 @@ def test_generated_dense_coordinate_operations_and_flattening(case):
     assert space.field == ref["field"]
     assert space.check_level == ref["check_level"]
     assert_allclose(space, space.zeros(), space.ctx.asarray(np.zeros(space.shape)))
-    assert_allclose(space, space.add(ref["x"], ref["y"]), ref["x"] + ref["y"])
-    assert_allclose(space, space.scale(ref["a"], ref["x"]), ref["a"] * ref["x"])
+    x, y = space.element(ref["x"]), space.element(ref["y"])
+    assert_allclose(space, space.add(x, y), ref["x"] + ref["y"])
+    assert_allclose(space, space.scale(ref["a"], x), ref["a"] * ref["x"])
 
-    flattened = space.flatten(ref["x"])
+    flattened = space.flatten(x)
     assert flattened.shape == (space.size,)
     assert_allclose(space, space.unflatten(flattened), ref["x"])
 
@@ -44,12 +46,13 @@ def test_generated_dense_coordinate_batching_matches_pointwise(case):
     ref = case.reference
 
     _check_batched(space, ref["batch_x"])
-    added = space.add_batch(ref["batch_x"], ref["batch_y"])
-    scaled = space.scale_batch(ref["a"], ref["batch_x"])
-    zero_batch = space.ops.stack((space.zeros(), space.zeros()), axis=0)
+    batch_x, batch_y = batch(space, ref["batch_x"]), batch(space, ref["batch_y"])
+    added = space.add_batch(batch_x, batch_y)
+    scaled = space.scale_batch(ref["a"], batch_x)
+    zero_batch = batch(space, space.ops.stack((space.zeros().value, space.zeros().value), axis=0))
     assert_batch_allclose(
         space,
-        space.add_batch(ref["batch_x"], zero_batch),
+        space.add_batch(batch_x, zero_batch),
         ref["batch_x"],
     )
     for index in range(ref["batch_shape"][0]):
@@ -64,7 +67,7 @@ def test_generated_dense_coordinate_batching_matches_pointwise(case):
             space.scale(ref["a"], batch_item(space, ref["batch_x"], index)),
         )
 
-    flat = space.flatten_batch(ref["batch_x"])
+    flat = space.flatten_batch(batch_x)
     assert flat.shape == (2, space.size)
     assert_batch_allclose(space, space.unflatten_batch(flat), ref["batch_x"])
 
@@ -107,7 +110,7 @@ def test_generated_dense_coordinate_conversion_preserves_structure(case):
     assert converted.shape == space.shape
     assert converted.field == space.field
     assert converted.dtype == ref["target_ctx"].dtype
-    converted.check_member(value)
+    converted.check_member(value.value)
     np.testing.assert_allclose(
         converted.flatten(value),
         np.asarray(ref["x_numpy"]).reshape((-1,)),

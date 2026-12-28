@@ -7,7 +7,7 @@ import pytest
 import spacecore as sc
 
 from tests.generators import jordan_space_cases, vector_space_law_cases
-from tests.spaces._generated_helpers import assert_allclose, case_params, tolerances
+from tests.spaces._generated_helpers import assert_allclose, case_params, element, tolerances
 
 
 CASES = vector_space_law_cases()
@@ -18,7 +18,7 @@ CASES = vector_space_law_cases()
 def test_generated_vector_space_laws(case):
     space = case.obj
     ref = case.reference
-    x, y, z = ref["x"], ref["y"], ref["z"]
+    x, y, z = (element(space, ref[name]) for name in "xyz")
     a, b = ref["a"], ref["b"]
     zero = space.zeros()
 
@@ -41,6 +41,8 @@ def test_generated_vector_space_laws(case):
 
 def _coordinates(value):
     """C-order leaf coordinates as a NumPy reference, independent of SpaceCore."""
+    if isinstance(value, sc.Element):
+        value = value.value
     return np.concatenate([np.ravel(leaf) for leaf in optree.tree_leaves(value)])
 
 
@@ -53,6 +55,7 @@ def test_vector_operations_match_coordinate_arithmetic(case):
     space, ref = case.obj, case.reference
     x, y = ref["x"], ref["y"]
     cx, cy = _coordinates(x), _coordinates(y)
+    x, y = element(space, x), element(space, y)
     for result, reference in (
         (space.zeros(), np.zeros_like(cx)), (space.add(x, y), cx + cy),
         (space.scale(2., x), 2 * cx), (space.axpy(2., x, y), 2 * cx + cy),
@@ -71,15 +74,16 @@ def test_single_and_batched_coordinates_preserve_leaf_order(case):
     rows = np.stack((cx, cy))
     batch = optree.tree_map(lambda a, b: np.stack((a, b)), x, y)
     assert space.size == cx.size and space.stacked(2).size == 2 * cx.size
-    np.testing.assert_array_equal(space.flatten(x), cx)
+    ex, ey, ebatch = space.element(x), space.element(y), space.stacked(2).element(batch)
+    np.testing.assert_array_equal(space.flatten(ex), cx)
     np.testing.assert_allclose(_coordinates(space.unflatten(cx)), cx)
-    np.testing.assert_array_equal(space.flatten_batch(batch), rows)
-    for actual, expected in zip(optree.tree_leaves(space.unflatten_batch(rows)), optree.tree_leaves(batch), strict=True):
+    np.testing.assert_array_equal(space.flatten_batch(ebatch), rows)
+    for actual, expected in zip(optree.tree_leaves(space.unflatten_batch(rows).value), optree.tree_leaves(batch), strict=True):
         np.testing.assert_allclose(actual, expected)
-    np.testing.assert_allclose(space.flatten_batch(space.add_batch(batch, batch)), 2 * rows)
-    np.testing.assert_allclose(space.flatten_batch(space.scale_batch(-.5, batch)), -.5 * rows)
-    np.testing.assert_allclose(space.pair(x, y), np.vdot(cx, cy).real, **_tolerance(space))
-    np.testing.assert_allclose(space.vpair(x, batch), np.real(rows @ cx.conj()), **_tolerance(space))
+    np.testing.assert_allclose(space.flatten_batch(space.add_batch(ebatch, ebatch)), 2 * rows)
+    np.testing.assert_allclose(space.flatten_batch(space.scale_batch(-.5, ebatch)), -.5 * rows)
+    np.testing.assert_allclose(space.pair(x, ey), np.vdot(cx, cy).real, **_tolerance(space))
+    np.testing.assert_allclose(space.vpair(x, ebatch), np.real(rows @ cx.conj()), **_tolerance(space))
 
 
 def _tolerance(space):
@@ -95,9 +99,10 @@ def test_euclidean_geometry_against_numpy(case):
     space, x, y = case.obj, case.reference["x"], case.reference["y"]
     cx, cy = _coordinates(x), _coordinates(y)
     assert space.is_euclidean
-    np.testing.assert_allclose(space.inner(x, y), np.vdot(cx, cy), **_tolerance(space))
-    np.testing.assert_allclose(space.real_inner(x, y), np.vdot(cx, cy).real, **_tolerance(space))
-    np.testing.assert_allclose(space.norm(x), np.linalg.norm(cx), **_tolerance(space))
+    ex, ey = element(space, x), element(space, y)
+    np.testing.assert_allclose(space.inner(ex, ey), np.vdot(cx, cy), **_tolerance(space))
+    np.testing.assert_allclose(space.real_inner(ex, ey), np.vdot(cx, cy).real, **_tolerance(space))
+    np.testing.assert_allclose(space.norm(ex), np.linalg.norm(cx), **_tolerance(space))
     np.testing.assert_allclose(space.dual_norm(x), np.linalg.norm(cx), **_tolerance(space))
-    np.testing.assert_allclose(_coordinates(space.riesz(x)), cx)
+    np.testing.assert_allclose(_coordinates(space.riesz(ex)), cx)
     np.testing.assert_allclose(_coordinates(space.riesz_inverse(x)), cx)

@@ -24,11 +24,12 @@ HERMITIAN_POLICY_CASES = tuple(
 def test_generated_jordan_closure_star_and_spectrum(case):
     space = case.obj
     ref = case.reference
-    product = space.jordan(ref["x"], ref["y"])
-    spectrum = space.spectrum(ref["x"])
+    x, y = space.element(ref["x"]), space.element(ref["y"])
+    product = space.jordan(x, y)
+    spectrum = space.spectrum(x)
 
-    space.check_member(product)
-    assert_allclose(space, space.star(space.star(ref["x"])), ref["x"])
+    space.check_member(product.value)
+    assert_allclose(space, space.star(space.star(x)), ref["x"])
     if ref["kind"] == "hermitian":
         assert spectrum.shape == (space.n,)
         assert space.ops.get_dtype(spectrum) == space.ops.real_dtype(space.dtype)
@@ -45,7 +46,7 @@ def test_generated_jordan_closure_star_and_spectrum(case):
 def test_generated_jordan_spectral_roundtrip(case):
     space = case.obj
     ref = case.reference
-    decomposition = space.spectral_decompose(ref["x"])
+    decomposition = space.spectral_decompose(space.element(ref["x"]))
     if isinstance(space, sc.TreeSpace):
         rebuilt = space.from_spectrum(decomposition)
     else:
@@ -63,7 +64,7 @@ def test_generated_strict_hermitian_spectral_input_is_validated(case):
     space = case.obj
 
     with pytest.raises(sc.SpaceValidationError, match="not Hermitian"):
-        space.spectrum(case.reference["invalid_spectral"])
+        space.spectrum(space.element(case.reference["invalid_spectral"]))
 
 
 @pytest.mark.parametrize("case", case_params(HERMITIAN_POLICY_CASES))
@@ -101,7 +102,9 @@ def test_jordan_capabilities_are_recomputed_on_real_to_complex_conversion():
     assert isinstance(converted, sc.JordanAlgebraSpace)
     assert not isinstance(converted, sc.EuclideanJordanAlgebraSpace)
     np.testing.assert_allclose(
-        to_numpy(converted.jordan(complex_.asarray([1.0, 2.0]), complex_.asarray([3.0, 4.0]))),
+        to_numpy(converted.jordan(
+            converted.element(complex_.asarray([1.0, 2.0])), converted.element(complex_.asarray([3.0, 4.0]))
+        ).value),
         [3.0, 8.0],
         rtol=rtol,
         atol=atol,
