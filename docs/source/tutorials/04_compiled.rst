@@ -32,7 +32,9 @@ Write the solver once
 
 The loop runs through ``ctx.ops.fori_loop``. On NumPy that is a Python loop;
 under a compiler it is the compiler's own loop, so the program does not grow
-with the number of iterations.
+with the number of iterations. The solver binds its input to ``X`` once.
+The loop carries elements of ``X`` and ``Z``, then ``.value`` returns the
+denoised array for comparison across backends.
 
 .. code:: python
 
@@ -51,12 +53,13 @@ with the number of iterations.
         F = lam * sc.L1NormFunctional(Z)
         tau = sigma = 0.99 / 2
 
-        def solve(y):
+        def solve(data):
+            y = X.element(data)
             def step(_, state):
                 x, p = state
                 x_new = (x - tau * D.H(p) + tau * y) / (1 + tau)
                 return x_new, F.conjugate_prox(p + sigma * D(2 * x_new - x), sigma)
-            return ctx.ops.fori_loop(0, iters, step, (y, Z.zeros()))[0]
+            return ctx.ops.fori_loop(0, iters, step, (y, Z.zeros()))[0].value
         return solve
 
 Run it everywhere
@@ -93,10 +96,9 @@ fallback, so a passing run means the whole loop compiled.
 Measure the cost
 ----------------
 
-A fair baseline is the same loop written with plain arrays and the same
-compiler. Spaces, operators and checks run while the compiler traces, so the
-compiled program contains only the array operations, and the two should take
-about the same time.
+Compare the same loop on plain JAX arrays with the compiled SpaceCore loop.
+The input, step sizes and number of iterations agree. Each timed solve runs
+after the compiler has traced the loop.
 
 .. code:: python
 
@@ -157,10 +159,8 @@ Read the answer
     plt.show()
 
 .. figure:: _figures/compiled.png
-   :alt: The denoised signal recovers the steps of the clean signal; compiled JAX is no slower than the plain-array JAX loop.
+   :alt: The denoised signal recovers the steps of the clean signal. The bars compare time per solve across backends.
 
-   Left: the same answer from every backend. Right: time per solve on the
-   machine that built these pages; expect some variation between runs.
-   Compiled JAX is no slower than the loop written with plain arrays. Every
-   backend runs with checks off, so eager NumPy's extra time is Python call
-   overhead.
+   The left panel shows the solution shared by all backends. The right
+   panel compares warm solves on the machine that built these pages.
+   All timed SpaceCore runs have validation disabled.

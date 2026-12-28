@@ -17,7 +17,8 @@ the block equations have the form
    K(u,p)=(Au+B^\#p,\,Bu+Dp)=(f,g).
 
 A named row chooses the output and a named column chooses the input.
-The top-left block below is itself a sum.
+The top-left block below is itself a sum. The right-hand side is one
+element of ``K.domain``. Its value is a ``State`` with the arrays ``u`` and ``p``.
 
 .. code:: python
 
@@ -39,22 +40,21 @@ The top-left block below is itself a sum.
     D = sc.DiagonalLinOp(ctx.asarray([5., 4.]), P)
     K = sc.BlockMatrixLinOp(State(State(A, B.H), State(B, D)))
     T = K.domain
-    b = State(ctx.asarray([1., 2., -1.]), ctx.asarray([0., 1.]))
-    T.check_member(b)
+    b = T.element(State(ctx.asarray([1., 2., -1.]), ctx.asarray([0., 1.])))
 
 Fuse repeated dense work
 ------------------------
 
 The lazy sum applies both matrices each time it is called. Fusing this block
-adds the two stored matrices once. The outer block operator still accepts and
-returns a ``State``.
+adds the two stored matrices once. The fused operator still maps elements of ``T``
+to elements of ``T``, preserving both field names.
 
 .. code:: python
 
     fused = K.fuse()
     fast_A = A.fuse()
     assert isinstance(fast_A, sc.DenseLinOp)
-    assert isinstance(fused(b), State)
+    assert fused(b).space == T and isinstance(fused(b).value, State)
     np.testing.assert_allclose(T.flatten(fused(b)), T.flatten(K(b)))
     np.testing.assert_allclose(T.inner(K(b), b), T.inner(b, K.H(b)))
 
@@ -68,31 +68,35 @@ A block Gauss–Seidel sweep solves one equation with the other block fixed.
    u^{k+1}=A^{-1}(f-B^\#p^k),\qquad
    p^{k+1}=D^{-1}(g-Bu^{k+1}).
 
-The second solve uses the new first block. Separate residuals show which
-equation remains unsatisfied after each sweep.
+The two CG solves use elements of ``U`` and ``P`` respectively. The second uses
+the new first block. Reassemble the result in the same space as the right-hand
+side and track the two residuals separately.
 
 .. code:: python
 
     def sweep(A, B, D, rhs, x):
-        u = sc.cg(A, rhs.u - B.H(x.p), maxiter=3, check_every=1, tol=1e-13).x
-        p = sc.cg(D, rhs.p - B(u), maxiter=2, check_every=1, tol=1e-13).x
-        return State(u, p)
+        U, P = B.domain, B.codomain
+        f, g = rhs.value
+        first = U.element(f) - B.H(P.element(x.value.p))
+        u = sc.cg(A, first, maxiter=3, check_every=1, tol=1e-13).x
+        p = sc.cg(D, P.element(g) - B(u), maxiter=2, check_every=1, tol=1e-13).x
+        return rhs.space.element(State(u.value, p.value))
 
     x = T.zeros()
     residuals = []
     for _ in range(90):
-        r = fused(x)
-        residuals.append((U.norm(r.u - b.u), P.norm(r.p - b.p)))
+        r = (fused(x) - b).value
+        residuals.append((U.norm(U.element(r.u)), P.norm(P.element(r.p))))
         if max(residuals[-1]) <= 1e-11:
             break
         x = sweep(fast_A, B, D, b, x)
 
     K_ref = np.block([[A0.A + A1.A, B.A.T], [B.A, np.diag([5., 4.])]])
     assert np.linalg.eigvalsh(K_ref).min() > 0
-    probe = State(ctx.asarray([-2., 1., 3.]), ctx.asarray([1., -1.]))
+    probe = T.element(State(ctx.asarray([-2., 1., 3.]), ctx.asarray([1., -1.])))
     np.testing.assert_allclose(T.flatten(K(b)), K_ref @ T.flatten(b))
     np.testing.assert_allclose(T.flatten(fused.H(probe)), K_ref.T @ T.flatten(probe))
-    reference = np.linalg.solve(K_ref, np.r_[b.u, b.p])
+    reference = np.linalg.solve(K_ref, np.r_[b.value.u, b.value.p])
     np.testing.assert_allclose(T.flatten(x), reference, atol=5e-10)
     assert max(residuals[-1]) <= 1e-11
 
@@ -124,8 +128,8 @@ Compare backends
 Run the number of completed block sweeps from the convergence plot. Supply the
 two right-hand sides as separate named blocks. Each sweep uses the same two
 CG solves, and flattening the answer makes it comparable to the dense reference.
-Checks are off in the timed runs: each backend builds its objects inside
-``sc.use_check_level("none")``, so the times measure only the arithmetic.
+Building the spaces inside ``sc.use_check_level("none")`` skips validation
+in the timed runs. The solver still passes elements between operations.
 
 .. code:: python
 
@@ -153,7 +157,8 @@ Checks are off in the timed runs: each backend builds its objects inside
         Dp = sc.DiagonalLinOp(ctx.asarray(np.asarray(D.diagonal)), p_space)
         space = sc.BlockMatrixLinOp(State(State(Au, coupling.H), State(coupling, Dp))).domain
 
-        def solve(rhs):
+        def solve(data):
+            rhs = space.element(data)
             def step(_, x):
                 return sweep(Au, coupling, Dp, rhs, x)
             x = ctx.ops.fori_loop(0, sweeps, step, space.zeros())
@@ -164,7 +169,7 @@ Checks are off in the timed runs: each backend builds its objects inside
     for name, (context, compile_, synchronize) in backends.items():
         with sc.use_check_level("none"):  # objects built here skip all checks
             solve = compile_(make(context))
-        data = State(context.asarray(b.u), context.asarray(b.p))
+        data = State(context.asarray(b.value.u), context.asarray(b.value.p))
         answers[name] = np.asarray(synchronize(solve(data)))
         np.testing.assert_allclose(answers[name], answers["NumPy"], rtol=1e-9, atol=5e-10)
         times = repeat(lambda: synchronize(solve(data)), number=1, repeat=5)
