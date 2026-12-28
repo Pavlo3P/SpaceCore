@@ -273,8 +273,8 @@ class MatrixFreeLinOp(LinOp[Domain, Codomain]):
             ahy = self.rapply_fn(y)
             self.codomain._check_member(ax)
             self.domain._check_member(ahy)
-            lhs = cast(Any, self.codomain).inner(ax, y)
-            rhs = cast(Any, self.domain).inner(x, ahy)
+            lhs = cast(Any, self.codomain)._inner_core(ax, y)
+            rhs = cast(Any, self.domain)._inner_core(x, ahy)
             consistent = bool(self.ops.allclose(lhs, rhs))
         except Exception as exc:
             raise ValueError(

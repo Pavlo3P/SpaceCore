@@ -92,10 +92,10 @@ def test_solver_vector_and_scalar_workspace_dtypes_follow_stage_one_policy(dtype
     lanczos_result = sc.lanczos_smallest(operator, x0, max_iter=2, tol=1e-6, check_every=1)
 
     vector_results = (
-        cg_result.x.array,
-        lsqr_result.x.array,
-        power_result.x.array,
-        lanczos_result.x.array,
+        cg_result.x.value,
+        lsqr_result.x.value,
+        power_result.x.value,
+        lanczos_result.x.value,
     )
     scalar_results = (
         cg_result.residual_norm,
@@ -109,5 +109,5 @@ def test_solver_vector_and_scalar_workspace_dtypes_follow_stage_one_policy(dtype
     assert all(ctx.ops.get_dtype(value) == ctx.dtype for value in vector_results)
     assert all(np.asarray(to_numpy(value)).dtype == np.dtype(real_dtype) for value in scalar_results)
     if np.issubdtype(np.dtype(dtype), np.complexfloating):
-        assert np.any(np.abs(np.imag(to_numpy(cg_result.x.array))) > 0)
-        assert np.any(np.abs(np.imag(to_numpy(lsqr_result.x.array))) > 0)
+        assert np.any(np.abs(np.imag(to_numpy(cg_result.x.value))) > 0)
+        assert np.any(np.abs(np.imag(to_numpy(lsqr_result.x.value))) > 0)

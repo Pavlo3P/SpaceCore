@@ -24,7 +24,7 @@ class VectorSpace(Space):
 
     def zeros(self) -> Any:
         """Return the additive identity."""
-        return self._zeros_core()
+        return self._wrap(self._zeros_core())
 
     @abstractmethod
     def _zeros_core(self) -> Any:
@@ -38,18 +38,18 @@ class VectorSpace(Space):
     def _scale_core(self, a: Any, x: Any) -> Any:
         """Return a * x without membership checks."""
 
-    @checked_method(in_space="self", arg_positions=(0, 1))
+    @checked_method(in_space="self", out_space="self", check_out=False, arg_positions=(0, 1))
     def add(self, x: Any, y: Any) -> Any:
         """Return x + y."""
         return self._add_core(x, y)
 
-    @checked_method(in_space="self", arg_positions=(1,))
+    @checked_method(in_space="self", out_space="self", check_out=False, arg_positions=(1,))
     def scale(self, a: Any, x: Any) -> Any:
         """Return a * x; a multiplier that provably leaves the space is rejected."""
         self.check_scalar(a)
         return self._scale_core(a, x)
 
-    @checked_method(in_space="self", arg_positions=(1, 2))
+    @checked_method(in_space="self", out_space="self", check_out=False, arg_positions=(1, 2))
     def axpy(self, a: Any, x: Any, y: Any) -> Any:
         """Return a*x + y."""
         self.check_scalar(a)

@@ -59,9 +59,9 @@ class TestCGCheckLevels:
 
         expected = np.linalg.solve(_SPD, np.array([1.0, -2.0, 3.0]))
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(to_numpy(result.x.value), expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(
-            to_numpy(_SPD @ result.x.array - b), 0.0, atol=1e-9
+            to_numpy(_SPD @ result.x.value - b), 0.0, atol=1e-9
         )
 
 
@@ -84,7 +84,7 @@ class TestLSQRCheckLevels:
             _RECT, np.array([1.0, 2.0, 3.0, 6.0]), rcond=None
         )
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-8, atol=1e-8)
+        np.testing.assert_allclose(to_numpy(result.x.value), expected, rtol=1e-8, atol=1e-8)
         np.testing.assert_allclose(
             to_numpy(result.normal_residual_norm), 0.0, atol=1e-7
         )

@@ -25,7 +25,7 @@ def test_matches_eigh(numpy_ctx, largest):
     assert r.converged
     np.testing.assert_allclose(r.eigenvalue, expected, atol=1e-10)
     assert r.x.space == X0.space
-    V = np.asarray(r.x.array)
+    V = np.asarray(r.x.value)
     np.testing.assert_allclose(V @ V.T, np.eye(K), atol=1e-12)
 
 
@@ -109,7 +109,7 @@ def test_nearly_dependent_start_is_not_reported_converged():
     Id = np.eye(12, dtype=np.float32)
     X0 = space.stacked(2).element(np.stack([Id[0], Id[0] + 0.002 * Id[1]]))
     r = sc.lobpcg(sc.IdentityLinOp(space), X0, tol=1e-6)
-    norms = np.linalg.norm(r.x.array, axis=1)
+    norms = np.linalg.norm(r.x.value, axis=1)
     assert bool(r.converged) == bool(np.all(np.abs(norms - 1) < 1e-3))
 
 
@@ -128,7 +128,7 @@ def test_clustered_spectrum_converges_with_true_residuals(seed):
     X = sc.DenseCoordinateSpace((n,), ctx)
     starts = np.linalg.qr(rng.normal(size=(n, k)))[0]
     r = sc.lobpcg(sc.DenseLinOp(M, X, X, ctx), X.stacked(k).element(starts.T), tol=1e-9, max_iter=100)
-    V = r.x.array.T
+    V = r.x.value.T
     assert r.converged
     assert np.linalg.norm(M @ V - V * r.eigenvalue, axis=0).max() < 1e-8
     np.testing.assert_allclose(r.eigenvalue, ev[:k], atol=1e-9)
@@ -149,7 +149,7 @@ def test_reported_residuals_hold_for_the_returned_vectors():
     A = sc.DenseLinOp(M, X, X, ctx)
     tol = float(2 * 260 * np.finfo(np.float32).eps)
     r = sc.lobpcg(A, X.stacked(k).element(starts.T), tol=tol, max_iter=160)
-    fresh = max(np.linalg.norm(M @ x - t * x) for x, t in zip(r.x.array, r.eigenvalue))
+    fresh = max(np.linalg.norm(M @ x - t * x) for x, t in zip(r.x.value, r.eigenvalue))
     assert not r.converged or fresh <= 2 * tol
 
 
@@ -180,7 +180,7 @@ def test_native_elements_without_coordinates():
         def solve(X0):
             return sc.lobpcg(A, X0, tol=1e-10, max_iter=50)
         r = (compile_ or (lambda f: f))(solve)(X0)
-        assert r.x.space == X0.space and isinstance(r.x.array, Pair)
+        assert r.x.space == X0.space and isinstance(r.x.value, Pair)
         np.testing.assert_allclose(np.asarray(r.eigenvalue), expected, atol=1e-9)
 
 
@@ -236,4 +236,4 @@ def test_domain_that_is_already_a_stack():
     X0 = X.stacked(2).element(np.random.default_rng(3).normal(size=(2, 2, 3)))
     r = sc.lobpcg(A, X0, tol=1e-10, max_iter=100)
     np.testing.assert_allclose(np.sort(r.eigenvalue), [1.0, 2.0], atol=1e-9)
-    assert r.x.space == X0.space and r.x.array.shape == (2, 2, 3)
+    assert r.x.space == X0.space and r.x.value.shape == (2, 2, 3)

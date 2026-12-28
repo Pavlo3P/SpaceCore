@@ -118,27 +118,32 @@ def checked_method(
     in_batched: bool = False,
     out_batched: bool = False,
     out_batched_scalar: bool = False,
+    check_out: bool = True,
     core: str | None | object = _DEFAULT_CORE,
 ) -> Callable[[_Method], _Method]:
     """
-    Build a decorator that checks a method's inputs and outputs against spaces.
+    Build a decorator that takes elements in, runs the method on their payloads, and returns elements.
 
-    Checks follow ``self.check_level``; at ``"none"`` the wrapper calls the method directly.
+    The selected arguments must be elements of ``in_space``; the method body receives their
+    payloads. A result in ``out_space`` is checked for membership and returned as an element
+    of that space. Checks follow ``self.check_level``; at ``"none"`` only the unwrap and wrap run.
 
     Parameters
     ----------
     in_space : str or None, optional
-        Attribute of ``self`` holding the input space, ``"self"``, or ``None`` for no input check.
+        Attribute of ``self`` holding the input space, ``"self"``, or ``None`` when no argument is an element.
     out_space : str or None, optional
-        Attribute of ``self`` holding the output space, ``"self"``, or ``None`` for no output check.
+        Attribute of ``self`` holding the output space, ``"self"``, or ``None`` when the result is not an element.
     arg_positions : int, tuple of int, or None, optional
-        Positions in ``*args`` checked against ``in_space``; ``(0,)`` by default.
+        Positions in ``*args`` holding elements of ``in_space``; ``(0,)`` by default.
     in_batched : bool, optional
-        Check inputs as leading-axis batches.
+        The inputs are elements of ``in_space.stacked(N)``.
     out_batched : bool, optional
-        Check outputs as leading-axis batches.
+        The output is an element of ``out_space.stacked(N)``.
     out_batched_scalar : bool, optional
         Check the output has shape ``(N,)`` for an input batch of size ``N``; needs ``in_space``.
+    check_out : bool, optional
+        Check the result for membership. ``False`` for operations a space is closed under.
     core : str or None, optional
         The check-free core this public method calls, ``_<name>_core`` by default; ``None``
         when it has none. A subclass may override a public method only when it has none
@@ -153,75 +158,58 @@ def checked_method(
         # TypeError, matching ``require_mutually_exclusive``: both are misuse of
         # the decorator's argument combination, not a bad runtime value.
         raise TypeError("out_batched_scalar requires in_space to locate the batch size.")
-    # Precompute which arguments to check, so the wrapper stays cheap.
     positions = (
         (0,) if arg_positions is None
         else (arg_positions,) if isinstance(arg_positions, int)
         else tuple(arg_positions)
     )
-    # Resolve positions to a single-element fast path or a tuple iteration.
-    single_pos = positions[0] if len(positions) == 1 else None
-    # The batch size for out_batched_scalar comes from the first checked input.
+    # The batch size for out_batched_scalar comes from the first element argument.
     batch_pos = positions[0]
     last_pos = max(positions)
 
     def decorate(method: _Method) -> _Method:
-        # Parameter names after ``self``, to find a checked argument passed by keyword.
+        # Parameter names after ``self``, to find an element argument passed by keyword.
         names = tuple(inspect.signature(method).parameters)[1:]
 
         @wraps(method)
         def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-            # Fast path: ``check_level == "none"`` means no validation on either side.
             level: CheckLevel = getattr(self, "check_level", "standard")
-            if level == "none":
-                return method(self, *args, **kwargs)
-            level = effective_check_level(level, getattr(self, "ops", None))
-            if level == "none":
-                return method(self, *args, **kwargs)
-            if len(args) <= last_pos:
-                # A checked argument came by keyword: pass the leading ones positionally.
-                lead = [name for name in names[len(args):last_pos + 1] if name in kwargs]
-                args = args + tuple(kwargs.pop(name) for name in lead)
+            if level != "none":
+                level = effective_check_level(level, getattr(self, "ops", None))
+            checks = level != "none"
 
-            # Check the selected inputs: element membership, or batch membership.
             if in_space is not None:
-                check_target = self if in_space == "self" else getattr(self, in_space)
-                if in_batched:
-                    from ._batching import _check_batched
+                if len(args) <= last_pos:
+                    # An element came by keyword: pass the leading ones positionally.
+                    lead = [name for name in names[len(args):last_pos + 1] if name in kwargs]
+                    args = args + tuple(kwargs.pop(name) for name in lead)
+                in_target = self if in_space == "self" else getattr(self, in_space)
+                payloads = list(args)
+                for pos in positions:
+                    # The payload goes to the core as stored: nothing is converted on the way in.
+                    payloads[pos] = in_target._unwrap(args[pos], checks, in_batched)
+                args = payloads
 
-                    if single_pos is not None:
-                        _check_batched(check_target, args[single_pos])
-                    else:
-                        for pos in positions:
-                            _check_batched(check_target, args[pos])
-                else:
-                    check_member = check_target._check_member
-                    if single_pos is not None:
-                        check_member(args[single_pos])
-                    else:
-                        for pos in positions:
-                            check_member(args[pos])
-
-            # Run the method, then check its output the same way.
             y = method(self, *args, **kwargs)
-
-            if out_space is not None:
-                out_target = self if out_space == "self" else getattr(self, out_space)
-                if out_batched:
-                    from ._batching import _check_batched
-
-                    _check_batched(out_target, y)
-                else:
-                    out_target._check_member(y)
 
             # A batched scalar output must have shape (N,).
             if out_batched_scalar and check_level_at_least(level, "standard"):
                 from ._batching import _check_scalar_shape, _leading_batch_size
 
-                batch_target = self if in_space == "self" else getattr(self, cast(str, in_space))
-                _check_scalar_shape(y, (_leading_batch_size(batch_target, args[batch_pos]),))
+                _check_scalar_shape(y, (_leading_batch_size(in_target, args[batch_pos]),))
+            if out_space is None:
+                return y
+            out_target = self if out_space == "self" else getattr(self, out_space)
+            if out_batched:
+                from ._batching import _leading_batch_size
 
-            return y
+                # The input fixes the count, so a core cannot drop a row or add an axis unnoticed.
+                count = (_leading_batch_size(in_target, args[batch_pos], require_axis=True) if in_batched
+                         else _leading_batch_size(out_target, y, require_axis=True))
+                return out_target._wrap_batch(y, count, checks and check_out)
+            if checks and check_out:
+                out_target._check_member(y)
+            return out_target._wrap(y)
 
         mark_checked(wrapper, f"_{method.__name__}_core" if core is _DEFAULT_CORE else core)
         return cast(_Method, wrapper)

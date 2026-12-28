@@ -54,12 +54,12 @@ class TestSPDSolves:
 
         assert result.x.space == A.domain
         np.testing.assert_allclose(
-            to_numpy(result.x.array),
+            to_numpy(result.x.value),
             np.linalg.solve([[4.0, 1.0], [1.0, 3.0]], [1.0, 2.0]),
             rtol=1e-5,
             atol=1e-5,
         )
-        np.testing.assert_allclose(to_numpy(A.A @ result.x.array), to_numpy(b), rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(to_numpy(A.A @ result.x.value), to_numpy(b), rtol=1e-5, atol=1e-5)
         assert bool(to_numpy(result.converged))
 
     def test_solves_complex_hermitian_positive_definite(self):
@@ -71,7 +71,7 @@ class TestSPDSolves:
 
         result = sc.cg(A, space.element(b), tol=1e-10, maxiter=10)
 
-        np.testing.assert_allclose(to_numpy(result.x.array), np.linalg.solve(matrix, to_numpy(b)), rtol=1e-8)
+        np.testing.assert_allclose(to_numpy(result.x.value), np.linalg.solve(matrix, to_numpy(b)), rtol=1e-8)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.parametrize("operator_kind", ["dense", "diagonal", "matrix-free"])
@@ -94,8 +94,8 @@ class TestSPDSolves:
         result = sc.cg(operator, space.element(b), tol=1e-12, maxiter=8, check_every=1)
         expected = np.linalg.solve(matrix, to_numpy(b))
 
-        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-10, atol=1e-10)
-        np.testing.assert_allclose(to_numpy(matrix @ result.x.array - b), 0.0, atol=1e-10)
+        np.testing.assert_allclose(to_numpy(result.x.value), expected, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(to_numpy(matrix @ result.x.value - b), 0.0, atol=1e-10)
         assert bool(to_numpy(result.converged))
         assert 0 < int(to_numpy(result.num_iters)) <= 3
 
@@ -132,7 +132,7 @@ class TestDiagnostics:
         result = sc.cg(A, space.element(b), tol=1e-13, maxiter=20, check_every=1)
 
         assert bool(to_numpy(result.converged))
-        assert np.linalg.norm(A.A @ result.x.array - b) < 1e-10
+        assert np.linalg.norm(A.A @ result.x.value - b) < 1e-10
 
     def test_regression_removes_sqrt_epsilon_residual_floor(self):
         ctx = make_ctx(dtype=np.float64)
@@ -143,7 +143,7 @@ class TestDiagnostics:
         result = sc.cg(A, space.element(b), tol=1e-13, maxiter=4, check_every=1)
 
         assert bool(to_numpy(result.converged))
-        assert np.linalg.norm(A.A @ result.x.array - b) < 1e-10
+        assert np.linalg.norm(A.A @ result.x.value - b) < 1e-10
 
     @pytest.mark.parametrize("operator_scale,rhs_scale,preconditioner_scale", [
         (1., 1e-20, 1.), (1e-20, 1., 1.), (1., 1., 1e-20),
@@ -158,7 +158,7 @@ class TestDiagnostics:
         result = sc.cg(operator_scale * identity, X.element(b),
                        preconditioner=preconditioner_scale * identity, maxiter=2)
         assert bool(result.converged)
-        np.testing.assert_allclose(result.x.array, b / operator_scale, atol=0.)
+        np.testing.assert_allclose(result.x.value, b / operator_scale, atol=0.)
 
     def test_final_iteration_refreshes_residual_with_sparse_checks(self):
         ctx = make_ctx(dtype=np.float64)
@@ -168,7 +168,7 @@ class TestDiagnostics:
 
         result = sc.cg(A, space.element(b), tol=1e-12, maxiter=2, check_every=10)
 
-        actual_residual = np.linalg.norm(A.A @ result.x.array - b)
+        actual_residual = np.linalg.norm(A.A @ result.x.value - b)
         assert bool(to_numpy(result.converged))
         np.testing.assert_allclose(to_numpy(result.residual_norm), to_numpy(actual_residual), atol=1e-14)
 
@@ -211,9 +211,9 @@ class TestWeightedGeometry:
         b = A.A @ x_true
 
         result = sc.cg(A, space.element(b), tol=1e-12, maxiter=8, check_every=2)
-        residual = A.A @ result.x.array - b
+        residual = A.A @ result.x.value - b
 
-        np.testing.assert_allclose(to_numpy(result.x.array), to_numpy(x_true), rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(to_numpy(result.x.value), to_numpy(x_true), rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(to_numpy(result.residual_norm), space._norm_core(residual), atol=1e-12)
         assert bool(result.converged)
 
@@ -282,7 +282,7 @@ class TestRejections:
         b = ctx.asarray([1.0, 2.0, 3.0])
         result = sc.cg(B, space.element(b), tol=1e-12, maxiter=50)
         assert bool(result.converged)
-        residual = B._apply_core(result.x.array) - b
+        residual = B._apply_core(result.x.value) - b
         np.testing.assert_allclose(space._norm_core(residual), 0.0, atol=1e-8)
 
     def test_accepts_matrix_free_with_unknown_hermiticity(self):
@@ -312,7 +312,7 @@ def test_cg_jit_compiles_with_operator_argument():
     x = solve(op, space.element(ctx.asarray([1.0, 2.0])))
     assert x.space == space
 
-    np.testing.assert_allclose(to_numpy(x.array), [0.09090909, 0.63636364], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(to_numpy(x.value), [0.09090909, 0.63636364], rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -324,7 +324,7 @@ def test_cg_solves_identity_at_extreme_scale(scale):
     b = ctx.asarray([scale, -0.5 * scale])
     r = sc.cg(sc.IdentityLinOp(X), X.element(b), maxiter=2)
     assert bool(r.converged)
-    np.testing.assert_allclose(r.x.array, b, rtol=1e-12)
+    np.testing.assert_allclose(r.x.value, b, rtol=1e-12)
     assert r.residual_norm <= 1e-6 * np.linalg.norm(np.asarray(b) / scale) * scale
 
 
@@ -344,8 +344,8 @@ def test_cg_subnormal_right_hand_side_stays_finite():
     X = sc.DenseCoordinateSpace((1,), ctx)
     b = X.element(ctx.asarray([1e-320]))
     r = sc.cg(sc.IdentityLinOp(X), b, x0=X.element(ctx.asarray([0.0])), maxiter=2)
-    assert bool(r.converged) and np.isfinite(r.x.array).all()
-    np.testing.assert_allclose(r.x.array, [1e-320], rtol=1e-3)  # subnormal: few significant bits
+    assert bool(r.converged) and np.isfinite(r.x.value).all()
+    np.testing.assert_allclose(r.x.value, [1e-320], rtol=1e-3)  # subnormal: few significant bits
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -358,7 +358,7 @@ def test_cg_scale_accounts_for_the_initial_residual():
     assert not bool(r.converged)
     np.testing.assert_allclose(r.residual_norm, 1e-200)
     r = sc.cg(sc.IdentityLinOp(X), b, x0=x0, maxiter=2)
-    assert bool(r.converged) and r.x.array[0] == 0.0
+    assert bool(r.converged) and r.x.value[0] == 0.0
 
 
 @pytest.mark.regression("cg-residual-underflow")
@@ -368,7 +368,7 @@ def test_exact_warm_start_with_subnormal_rhs_is_returned_unchanged():
     A = sc.DiagonalLinOp(ctx.asarray([1e-310]), X)
     x0 = ctx.asarray([10.])
     result = sc.cg(A, X.element(A.A @ x0), x0=X.element(x0), maxiter=0, tol=0., atol=0.)
-    np.testing.assert_array_equal(result.x.array, x0)
+    np.testing.assert_array_equal(result.x.value, x0)
     assert bool(result.converged) and result.residual_norm == 0
 
 
@@ -378,7 +378,7 @@ def test_small_warm_start_residual_is_measured_independently_of_rhs():
     X = sc.DenseCoordinateSpace((2,), ctx)
     x0, b = ctx.asarray([1., 0.]), ctx.asarray([1., 1e-200])
     result = sc.cg(sc.IdentityLinOp(X), X.element(b), x0=X.element(x0), maxiter=0, tol=0., atol=0.)
-    np.testing.assert_array_equal(result.x.array, x0)
+    np.testing.assert_array_equal(result.x.value, x0)
     assert not bool(result.converged)
     np.testing.assert_allclose(result.residual_norm / 1e-200, 1.)
 
@@ -390,7 +390,7 @@ def test_relative_stopping_does_not_restore_unrepresentable_rhs_norm():
     b = ctx.asarray(np.full(4, np.ldexp(1., 1023)))
     with np.errstate(over="ignore"):
         result = sc.cg(sc.IdentityLinOp(X), X.element(b), maxiter=2, check_every=1, tol=1e-8)
-    np.testing.assert_array_equal(result.x.array, b)
+    np.testing.assert_array_equal(result.x.value, b)
     assert bool(result.converged) and result.num_iters == 1
 
 
@@ -406,4 +406,4 @@ def test_zero_tolerance_with_overflowing_scale_ratio_is_not_nan(offset, expected
         r = sc.cg(sc.IdentityLinOp(X), b, x0=x0,
                   tol=0.0, atol=0.0, maxiter=2, check_every=1)
     assert bool(r.converged) and int(r.num_iters) == expected_iters
-    assert r.x.array[1] == offset and float(r.residual_norm) == 0.0
+    assert r.x.value[1] == offset and float(r.residual_norm) == 0.0

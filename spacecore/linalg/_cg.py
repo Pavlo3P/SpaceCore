@@ -99,7 +99,7 @@ def cg(
     >>> result = sc.cg(A, b, tol=1e-10)
     >>> bool(result.converged)
     True
-    >>> np.allclose(M @ result.x.array, b.array)
+    >>> np.allclose(M @ result.x.value, b.value)
     True
     """
     # Validate once, up front: square, not provably non-Hermitian, valid b and parameters.

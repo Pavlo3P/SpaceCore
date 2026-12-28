@@ -10,27 +10,12 @@ from .._batching import _batched_real_pairing, _broadcast_space_element, _check_
 from .._checks import checked_method
 from .._checks import CheckLevel
 from ..contextual import Context
-from ..space import Space, CoordinateSpace, TreeElement, TreeSpace
+from ..space import Space, CoordinateSpace, TreeSpace
 
 
 def _convert_space_element(space: Space, value: Any, check_bound: bool = True) -> Any:
     """Move a representer to its domain without discarding its bound space."""
     if isinstance(space, TreeSpace):
-        if isinstance(value, TreeElement):
-            source = value.space
-            if source is space:
-                return value
-            # Check the original structure, leaf shapes and metrics before moving any values.
-            if check_bound and source.convert(space.ctx) != space:
-                raise TypeError("TreeElement is bound to a different TreeSpace.")
-            leaves = value.leaves
-            if source.ctx != space.ctx:
-                # Coordinate leaves may have their own representation on the destination backend.
-                leaves = tuple(
-                    target._unflatten_core(space.ctx.asarray(origin._flatten_core(leaf)))
-                    for origin, target, leaf in zip(source.leaf_spaces, space.leaf_spaces, leaves, strict=True)
-                )
-            return space._from_components(leaves, like=value)
         return space._map(lambda part, leaf: _convert_space_element(part, leaf, check_bound), value)
     if not isinstance(space, CoordinateSpace):
         return value

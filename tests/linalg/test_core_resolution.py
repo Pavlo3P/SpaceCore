@@ -87,7 +87,7 @@ def test_cg_applies_the_user_core():
             return True
 
     result = sc.cg(_Diagonal(X, X, ctx), X.element(ctx.asarray([2.0, 4.0])), tol=1e-12)
-    np.testing.assert_allclose(np.asarray(result.x.array), [1.0, 1.0])
+    np.testing.assert_allclose(np.asarray(result.x.value), [1.0, 1.0])
     assert len(calls) > 1
 
 

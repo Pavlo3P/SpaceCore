@@ -48,7 +48,7 @@ class TestGroundTruth:
 
         result = sc.expm_multiply(A, A.domain.element(v), t=0.0, max_iter=4)
 
-        np.testing.assert_allclose(result.x.array, v, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(result.x.value, v, rtol=1e-12, atol=1e-12)
         assert isinstance(result, sc.LinalgResult)
 
     @pytest.mark.parametrize("backend_name,dtype", backend_params(cupy=False))
@@ -63,7 +63,7 @@ class TestGroundTruth:
         result = sc.expm_multiply(A, v, t=-0.2, max_iter=8, tol=1e-12)
 
         assert result.x.space == A.domain
-        np.testing.assert_allclose(to_numpy(result.x.array), _ground_truth(matrix, v_np, -0.2), rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(to_numpy(result.x.value), _ground_truth(matrix, v_np, -0.2), rtol=1e-5, atol=1e-5)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.parametrize("backend_name,dtype", numpy_jax_params())
@@ -77,9 +77,9 @@ class TestGroundTruth:
         result = sc.expm_multiply(A, A.domain.element(ctx.asarray(v_np)), t=1.0, max_iter=20, tol=1e-5)
 
         assert int(to_numpy(result.num_iters)) == 3
-        assert np.all(np.isfinite(to_numpy(result.x.array)))
+        assert np.all(np.isfinite(to_numpy(result.x.value)))
         np.testing.assert_allclose(
-            to_numpy(result.x.array), _diagonal_expm_truth(diagonal, v_np, 1.0), rtol=1e-5, atol=1e-5
+            to_numpy(result.x.value), _diagonal_expm_truth(diagonal, v_np, 1.0), rtol=1e-5, atol=1e-5
         )
 
 
@@ -99,7 +99,7 @@ class TestAlgebra:
             alpha * sc.expm_multiply(A, v1, t=0.3, max_iter=6).x
             + beta * sc.expm_multiply(A, v2, t=0.3, max_iter=6).x
         )
-        np.testing.assert_allclose(combined.array, expected.array, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(combined.value, expected.value, rtol=1e-10, atol=1e-10)
 
     def test_group_property(self):
         ctx = make_ctx()
@@ -110,7 +110,7 @@ class TestAlgebra:
         first = sc.expm_multiply(A, v, t=t1, max_iter=6).x
         sequential = sc.expm_multiply(A, first, t=t2, max_iter=6).x
         direct = sc.expm_multiply(A, v, t=t1 + t2, max_iter=6).x
-        np.testing.assert_allclose(sequential.array, direct.array, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(sequential.value, direct.value, rtol=1e-10, atol=1e-10)
 
     def test_residual_estimate_decreases_with_more_iterations(self):
         ctx = make_ctx()
@@ -135,7 +135,7 @@ class TestComplexTime:
         result = sc.expm_multiply(A, A.domain.element(v), t=-0.5j, max_iter=6, tol=1e-12).x
 
         np.testing.assert_allclose(
-            np.linalg.norm(result.array), np.linalg.norm(v), rtol=1e-10, atol=1e-10
+            np.linalg.norm(result.value), np.linalg.norm(v), rtol=1e-10, atol=1e-10
         )
 
     @pytest.mark.parametrize("backend", ["numpy", pytest.param("torch", marks=pytest.mark.regression("torch-complex-expm"))])
@@ -149,7 +149,7 @@ class TestComplexTime:
         result = sc.expm_multiply(A, A.domain.element(ctx.asarray(v_np)), t=-0.5j, max_iter=6, tol=1e-12)
 
         np.testing.assert_allclose(
-            to_numpy(result.x.array), _ground_truth(matrix, v_np, -0.5j), rtol=1e-10, atol=1e-10
+            to_numpy(result.x.value), _ground_truth(matrix, v_np, -0.5j), rtol=1e-10, atol=1e-10
         )
 
     @pytest.mark.parametrize("backend_name,dtype", numpy_jax_params())
@@ -165,9 +165,9 @@ class TestComplexTime:
         result = sc.expm_multiply(A, A.domain.element(ctx.asarray(v_np)), t=t, max_iter=20, tol=1e-5)
 
         assert int(to_numpy(result.num_iters)) == 3
-        assert np.all(np.isfinite(to_numpy(result.x.array)))
+        assert np.all(np.isfinite(to_numpy(result.x.value)))
         np.testing.assert_allclose(
-            to_numpy(result.x.array), _diagonal_expm_truth(diagonal, v_np, t), rtol=1e-5, atol=1e-5
+            to_numpy(result.x.value), _diagonal_expm_truth(diagonal, v_np, t), rtol=1e-5, atol=1e-5
         )
 
 
@@ -203,7 +203,7 @@ def test_expm_multiply_jit_matches_eager():
     compiled = run(A, v)
     assert compiled.space == A.domain
 
-    np.testing.assert_allclose(to_numpy(compiled.array), to_numpy(eager.array), rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(to_numpy(compiled.value), to_numpy(eager.value), rtol=1e-6, atol=1e-6)
 
 
 @pytest.mark.parametrize("s", [1.0, pytest.param(1e-12, marks=pytest.mark.regression("expm-long-time-indicator"))])
@@ -213,5 +213,5 @@ def test_indicator_and_breakdown_depend_only_on_t_times_A(s):
     X = sc.DenseCoordinateSpace((2,), ctx)
     A = sc.DiagonalLinOp(ctx.asarray([s, -s]), X)
     r = sc.expm_multiply(A, X.element(ctx.asarray([1.0, 1.0])), t=1 / s, max_iter=2, tol=1e-10)
-    np.testing.assert_allclose(r.x.array, np.exp([1.0, -1.0]), rtol=1e-12)
+    np.testing.assert_allclose(r.x.value, np.exp([1.0, -1.0]), rtol=1e-12)
     assert int(r.num_iters) == 2 and bool(r.converged) and float(r.residual_norm) <= 1e-10

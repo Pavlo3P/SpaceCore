@@ -62,7 +62,7 @@ def probe_element(space: Space, ops: Any, dtype: Any) -> Any | None:
         return space.ones()
     if isinstance(space, CoordinateSpace):
         size = math.prod(map(int, space.shape))
-        return space.unflatten(ops.ones((size,), dtype=dtype))
+        return space._unflatten_core(ops.ones((size,), dtype=dtype))
     return None
 
 

@@ -54,7 +54,7 @@ class TestDominantEigenpair:
 
         assert result.x.space == A.domain
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 5.0, rtol=1e-5, atol=1e-5)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [0.0, 1.0], rtol=1e-4, atol=1e-4)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.regression("power-zero-budget")
@@ -82,7 +82,7 @@ class TestDominantEigenpair:
         result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-8, maxiter=60)
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), -7.0, rtol=1e-8, atol=1e-8)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [1.0, 0.0], atol=1e-8)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [1.0, 0.0], atol=1e-8)
         assert bool(to_numpy(result.converged))
 
     @pytest.mark.regression("power-kernel-vector")
@@ -93,7 +93,7 @@ class TestDominantEigenpair:
 
         result = sc.power_iteration(A, x0=space.element(ctx.asarray([1.0, 1.0])), tol=1e-8, maxiter=10)
 
-        np.testing.assert_allclose(np.linalg.norm(result.x.array), 1.)
+        np.testing.assert_allclose(np.linalg.norm(result.x.value), 1.)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 0.0, atol=1e-12)
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-12)
         assert bool(to_numpy(result.converged))
@@ -113,12 +113,12 @@ class TestDominantEigenpair:
         first = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=100)
         second = sc.power_iteration(operator, x0=x0, tol=1e-10, maxiter=100)
         expected = np.linalg.eigvalsh(matrix)[-1]
-        residual = matrix @ first.x.array - first.eigenvalue * first.x.array
+        residual = matrix @ first.x.value - first.eigenvalue * first.x.value
 
         np.testing.assert_allclose(to_numpy(first.eigenvalue), expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(np.linalg.norm(residual), 0.0, atol=1e-9)
         np.testing.assert_allclose(to_numpy(first.eigenvalue), to_numpy(second.eigenvalue))
-        np.testing.assert_allclose(to_numpy(first.x.array), to_numpy(second.x.array))
+        np.testing.assert_allclose(to_numpy(first.x.value), to_numpy(second.x.value))
         assert int(to_numpy(first.num_iters)) == int(to_numpy(second.num_iters))
         assert bool(to_numpy(first.converged))
 
@@ -169,7 +169,7 @@ class TestWeightedGeometry:
         x0 = space.element(ctx.asarray([1.0, 0.25, -0.5]))
 
         result = sc.power_iteration(A, x0=x0, tol=1e-10, maxiter=80)
-        x = result.x.array
+        x = result.x.value
         Ax = matrix @ x
         rayleigh = space._inner_core(x, Ax) / space._inner_core(x, x)
         residual = Ax - result.eigenvalue * x
@@ -197,7 +197,7 @@ class TestQuadraticForm:
 
         np.testing.assert_allclose(to_numpy(q_result.eigenvalue), to_numpy(op_result.eigenvalue))
         np.testing.assert_allclose(
-            np.abs(to_numpy(q_result.x.array)), np.abs(to_numpy(op_result.x.array)), rtol=1e-6, atol=1e-6
+            np.abs(to_numpy(q_result.x.value)), np.abs(to_numpy(op_result.x.value)), rtol=1e-6, atol=1e-6
         )
 
     def test_uses_fast_scalar_diagnostics_when_available(self):
@@ -317,8 +317,8 @@ class TestDispatch:
         monkeypatch.setattr(power_mod, "_power_iteration_core", fake_core)
         result = power_mod.power_iteration(q, x0=x0, maxiter=1)
 
-        assert captured["x"] is x0.array
-        assert result.x.space == q.domain and result.x.array is x0.array
+        assert captured["x"] is x0.value
+        assert result.x.space == q.domain and result.x.value is x0.value
         action = captured["action"]
         assert isinstance(action, power_mod._SelfAdjointAction)
         assert action.domain == q.domain

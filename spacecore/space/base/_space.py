@@ -8,7 +8,7 @@ from ...contextual import ContextBound
 from ..._repr import field_symbol
 from ...contextual import Context
 from ..checks import SpaceCheck, SpaceValidationError, _run_checks
-from ._element import DenseElement, Element
+from ._element import Element
 from ._tree import SpaceTree
 
 
@@ -45,6 +45,7 @@ class Space(ContextBound):
         self._cached_member_checks: tuple[SpaceCheck, ...] | None = None
         self._cached_checks_by_level: dict[CheckLevel, tuple[SpaceCheck, ...]] = {}
         self._tree = self._space_tree()
+        self._stacks: dict[int, Space] = {}  # stacked(N) per batch size seen: building one costs far more than a batched call
 
     def _space_tree(self) -> SpaceTree:
         """Return this space's structure: one leaf, itself, unless it is a product."""
@@ -52,23 +53,45 @@ class Space(ContextBound):
 
     def element(self, data: Any) -> Element:
         """Return ``data`` as an element of this space, checked at this space's level."""
-        return self._element(data)
+        payload = self._payload(data)
+        self.check_member(payload)
+        return Element(self, payload)
 
-    def _element(self, data: Any) -> Element:
-        """Build a checked element from ``data``; a family with several representations picks one here."""
-        return DenseElement(self, data)
+    def _payload(self, data: Any) -> Any:
+        """Turn user data into what the cores take; a family with several representations picks one here."""
+        return data
+
+    def _value(self, payload: Any) -> Any:
+        """Inverse of :meth:`_payload`: the data as the user passes it."""
+        return payload
 
     def _wrap(self, payload: Any) -> Element:
         """Return a core's result as an element, without checks."""
-        return DenseElement._make(self, payload)
+        return Element(self, payload)
 
-    def _unwrap(self, x: Element) -> Any:
-        """Return what the cores take for ``x``; with checks on, ``x`` must be an element of this space."""
-        if self.check_level != "none" and not (
-            isinstance(x, Element) and (x.space is self or x.space == self)
-        ):
-            raise SpaceValidationError(f"Expected an element of {self!r}, got {x!r}.")
-        return x.densify()
+    def _wrap_batch(self, payload: Any, count: int, check: bool) -> Element:
+        """Return a batched core's result as an element of ``self.stacked(count)``, checked against that stack."""
+        stack = self._stacks.get(count)
+        if stack is None:
+            stack = self.stacked(count)
+            if not self.ops.is_tracing():  # a trace must not write to the space
+                self._stacks[count] = stack
+        if check:
+            stack._check_member(payload)
+        return stack._wrap(payload)
+
+    def _is_stack_of(self, other: Any) -> bool:
+        """Whether ``other`` is ``self.stacked(N)`` for some ``N``."""
+        return getattr(other, "base", None) == self
+
+    def _unwrap(self, x: Element, check: bool | None = None, batched: bool = False) -> Any:
+        """Return the payload of ``x``; with checks on, ``x`` must be an element of this space or, batched, of a stack of it."""
+        if (self.check_level != "none") if check is None else check:
+            owner = getattr(x, "space", None) if isinstance(x, Element) else None
+            if owner is None or not (self._is_stack_of(owner) if batched else owner is self or owner == self):
+                kind = "a stack of " if batched else ""
+                raise SpaceValidationError(f"Expected an element of {kind}{self!r}, got {x!r}.")
+        return x.payload
 
     #: Scalar field this space is closed under, when that is *narrower* than the
     #: field implied by the dtype. ``None`` (the default) means "same as

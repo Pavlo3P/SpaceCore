@@ -1,6 +1,6 @@
 """Base space abstractions and inner-product geometry."""
 
-from ._element import DenseElement, Element
+from ._element import Element
 from ._tree import SpaceTree
 from ._space import Space
 from ._vector import VectorSpace
@@ -18,7 +18,6 @@ from ._jordan import JordanAlgebraSpace, EuclideanJordanAlgebraSpace
 
 __all__ = [
     "RealField",
-    "DenseElement",
     "Element",
     "Space",
     "SpaceTree",

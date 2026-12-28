@@ -8,8 +8,7 @@ from ..mapping import (
     Scalar, ScaledNode, SumNode, ZeroNode, make_scaled_of, make_sum_of, register,
     same_space_for_algebra as _same_space_for_algebra,
 )
-from ..space import DenseElement, Element
-from ..space.checks import SpaceValidationError
+from ..space import Element
 from .._checks import CheckLevel, minimum_check_level
 from .._batching import _batched_zeros, _leading_shape
 from ..space._capabilities import _CAP_BATCH, _CAP_COORDINATE
@@ -421,10 +420,10 @@ class ZeroLinOp(ZeroNode, LinOp[Domain, Codomain]):
     """
 
     def _apply_core(self, x: Any) -> Any:
-        return self.codomain.zeros()
+        return self.codomain._zeros_core()
 
     def _rapply_core(self, y: Any) -> Any:
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def _vapply_core(self, xs: Any) -> Any:
         self._require(_CAP_BATCH, "ZeroLinOp.vapply")
@@ -467,10 +466,4 @@ register("mul", LinOp, Scalar, lambda op, s: make_scaled(s, op))
 register("matmul", LinOp, LinOp, make_composed)
 
 
-def _apply_element(A: LinOp, x: Element) -> DenseElement:
-    if x.space is not A.domain and x.space != A.domain:
-        raise SpaceValidationError("The element's space must match the operator domain.")
-    return DenseElement._make(A.codomain, A.apply(x.densify()))
-
-
-register("matmul", LinOp, Element, _apply_element)
+register("matmul", LinOp, Element, lambda A, x: A.apply(x))

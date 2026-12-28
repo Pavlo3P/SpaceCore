@@ -110,13 +110,13 @@ def test_native_elements_match_dense_truth_and_jit(backend_name, dtype, complex_
     expected_eigenvalue = np.linalg.eigvalsh(symmetric / np.sqrt(weights[:, None] * weights[None, :]))[0]
     for eigen, exponential in runs:
         assert eigen.x.space == exponential.x.space == X
-        assert isinstance(eigen.x.array, Pair)
-        assert isinstance(exponential.x.array, Pair)
-        x = as_numpy(eigen.x.array)
+        assert isinstance(eigen.x.value, Pair)
+        assert isinstance(exponential.x.value, Pair)
+        x = as_numpy(eigen.x.value)
         np.testing.assert_allclose(to_numpy(eigen.eigenvalue), expected_eigenvalue, atol=2e-5)
         np.testing.assert_allclose(matrix @ x, expected_eigenvalue * x, atol=2e-5)
         np.testing.assert_allclose(np.vdot(x, weights * x), 1, atol=2e-5)
-        np.testing.assert_allclose(as_numpy(exponential.x.array), scipy.linalg.expm(time * matrix) @ original, atol=2e-5)
+        np.testing.assert_allclose(as_numpy(exponential.x.value), scipy.linalg.expm(time * matrix) @ original, atol=2e-5)
         assert bool(to_numpy(eigen.converged))
         assert int(to_numpy(eigen.num_iters)) == 3
     np.testing.assert_array_equal(as_numpy(v), original)
@@ -126,13 +126,13 @@ def test_native_elements_match_dense_truth_and_jit(backend_name, dtype, complex_
     with pytest.raises(ValueError, match="nonzero"):
         sc.lanczos_smallest(A, zero_start, max_iter=4)
     zero = sc.expm_multiply(A, zero_start, max_iter=4)
-    np.testing.assert_array_equal(as_numpy(zero.x.array), np.zeros(3))
+    np.testing.assert_array_equal(as_numpy(zero.x.value), np.zeros(3))
     assert int(to_numpy(zero.num_iters)) == 0
     if backend_name == "jax":
         eigen, exponential = jax.jit(solve)(zero_start)
         assert np.isnan(to_numpy(eigen.eigenvalue))
         assert not bool(to_numpy(eigen.converged))
-        np.testing.assert_array_equal(as_numpy(exponential.x.array), np.zeros(3))
+        np.testing.assert_array_equal(as_numpy(exponential.x.value), np.zeros(3))
 
 
 @pytest.mark.parametrize("solve", [sc.lanczos_smallest, sc.expm_multiply])
@@ -163,9 +163,9 @@ def test_dense_matrix_elements_keep_shape(backend_name, dtype):
         import jax
         solve = jax.jit(solve)
     eigen, exponential = solve(X.element(v))
-    assert eigen.x.array.shape == exponential.x.array.shape == (2, 2)
+    assert eigen.x.value.shape == exponential.x.value.shape == (2, 2)
     np.testing.assert_allclose(to_numpy(eigen.eigenvalue), 1., atol=2e-5)
-    np.testing.assert_allclose(to_numpy(exponential.x.array), np.exp(-.2 * to_numpy(diagonal)) * to_numpy(v), atol=2e-5)
+    np.testing.assert_allclose(to_numpy(exponential.x.value), np.exp(-.2 * to_numpy(diagonal)) * to_numpy(v), atol=2e-5)
 
 
 def test_zero_exponential_does_not_apply_operator():
@@ -177,7 +177,7 @@ def test_zero_exponential_does_not_apply_operator():
 
     A = sc.MatrixFreeLinOp(forbidden, forbidden, X, X, ctx, euclidean_adjoint=False)
     result = sc.expm_multiply(A, X.element(X._zeros_core()))
-    np.testing.assert_array_equal(as_numpy(result.x.array), np.zeros(3))
+    np.testing.assert_array_equal(as_numpy(result.x.value), np.zeros(3))
     assert result.num_iters == 0
     assert result.residual_norm == 0
     assert result.converged

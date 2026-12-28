@@ -7,7 +7,7 @@ from typing import ClassVar
 
 from ..._checks import CheckLevel
 from ...contextual import Context
-from ..checks import SpaceCheck
+from ..checks import SpaceCheck, _run_checks
 from ._inner_product import InnerProductSpace
 
 
@@ -69,6 +69,20 @@ class RealField(InnerProductSpace):
     def __init__(self, ctx=None, check_level=None):
         super().__init__(ctx, check_level=check_level)
         self._ctx = Context(self.ops, self.ops.real_dtype(self.dtype))
+
+    def _wrap(self, payload):
+        # A scalar is its own element: functional values and inner products stay backend scalars.
+        return payload
+
+    def _wrap_batch(self, payload, count, check):
+        if check:
+            _run_checks(self, payload, allow_leading=True)
+        return payload
+
+    def _unwrap(self, x, check=None, batched=False):
+        if (self.check_level != "none") if check is None else check:
+            _run_checks(self, x, allow_leading=batched)
+        return x
 
     def _zeros_core(self):
         """Return scalar zero in the field's context."""

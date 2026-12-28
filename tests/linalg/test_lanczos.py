@@ -37,7 +37,7 @@ class TestSmallestEigenpair:
 
         assert result.x.space == op.domain
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 2.0, rtol=1e-5, atol=1e-5)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
         assert bool(to_numpy(result.converged))
         np.testing.assert_allclose(to_numpy(result.residual_norm), 0.0, atol=1e-5)
         assert int(to_numpy(result.num_iters)) == 2
@@ -61,8 +61,8 @@ class TestSmallestEigenpair:
         expected = np.linalg.eigvalsh(matrix)[0]
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-7, atol=1e-7)
         np.testing.assert_allclose(
-            to_numpy(matrix @ result.x.array),
-            to_numpy(result.eigenvalue) * to_numpy(result.x.array),
+            to_numpy(matrix @ result.x.value),
+            to_numpy(result.eigenvalue) * to_numpy(result.x.value),
             rtol=1e-6,
             atol=1e-6,
         )
@@ -75,7 +75,7 @@ class TestSmallestEigenpair:
         result = sc.lanczos_smallest(op, space.element(ctx.asarray([1.0, 1.0])), max_iter=4, tol=1e-8)
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), 2.0e12, rtol=1e-6)
-        np.testing.assert_allclose(np.abs(to_numpy(result.x.array)), [1.0, 0.0], atol=1e-5)
+        np.testing.assert_allclose(np.abs(to_numpy(result.x.value)), [1.0, 0.0], atol=1e-5)
 
     def test_matrix_free_reference_has_normalized_ritz_vector(self):
         ctx = make_ctx(check_level="standard")
@@ -88,12 +88,12 @@ class TestSmallestEigenpair:
             operator, space.element(ctx.asarray([1.0, -0.5, 0.75])), max_iter=3, tol=1e-12, check_every=1
         )
         expected = np.linalg.eigvalsh(matrix)[0]
-        residual = matrix @ result.x.array - result.eigenvalue * result.x.array
+        residual = matrix @ result.x.value - result.eigenvalue * result.x.value
 
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-10, atol=1e-10)
-        np.testing.assert_allclose(np.linalg.norm(result.x.array), 1.0, atol=1e-12)
+        np.testing.assert_allclose(np.linalg.norm(result.x.value), 1.0, atol=1e-12)
         np.testing.assert_allclose(np.linalg.norm(residual), 0.0, atol=1e-10)
-        assert tuple(result.x.array.shape) == space.shape
+        assert tuple(result.x.value.shape) == space.shape
         assert int(to_numpy(result.num_iters)) == 3
 
 
@@ -129,8 +129,8 @@ class TestGeometryAndFallback:
         expected = np.min(np.linalg.eigvals(to_numpy(matrix)).real)
         np.testing.assert_allclose(to_numpy(result.eigenvalue), expected, rtol=1e-7, atol=1e-7)
         np.testing.assert_allclose(
-            to_numpy(matrix @ result.x.array),
-            to_numpy(result.eigenvalue) * to_numpy(result.x.array),
+            to_numpy(matrix @ result.x.value),
+            to_numpy(result.eigenvalue) * to_numpy(result.x.value),
             rtol=1e-6,
             atol=1e-6,
         )
@@ -257,7 +257,7 @@ def test_lanczos_smallest_jit_compiles_with_operator_argument():
     assert eigenvector.space == space
 
     np.testing.assert_allclose(to_numpy(eigenvalue), 2.0, rtol=1e-5, atol=1e-5)
-    np.testing.assert_allclose(np.abs(to_numpy(eigenvector.array)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(np.abs(to_numpy(eigenvector.value)), [1.0, 0.0], rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.regression("torch-lanczos-ritz")
@@ -269,8 +269,8 @@ def test_torch_complex_ritz_vector():
     result = sc.lanczos_smallest(A, X.element(ctx.asarray([1, 0])), max_iter=2)
     assert bool(result.converged)
     np.testing.assert_allclose(to_numpy(result.eigenvalue), 1.)
-    np.testing.assert_allclose(np.linalg.norm(to_numpy(result.x.array)), 1., atol=1e-12)
-    np.testing.assert_allclose(to_numpy(A.A @ result.x.array), to_numpy(result.x.array))
+    np.testing.assert_allclose(np.linalg.norm(to_numpy(result.x.value)), 1., atol=1e-12)
+    np.testing.assert_allclose(to_numpy(A.A @ result.x.value), to_numpy(result.x.value))
 
 
 @pytest.mark.regression("krylov-exact-breakdown")
@@ -285,7 +285,7 @@ def test_exact_breakdown_at_zero_tolerance():
     assert result.eigenvalue == 2
     exp_result = sc.expm_multiply(A, v, max_iter=4, tol=0)
     assert exp_result.num_iters == 1 and exp_result.converged
-    np.testing.assert_allclose(exp_result.x.array, [np.exp(2.), 0.])
+    np.testing.assert_allclose(exp_result.x.value, [np.exp(2.), 0.])
 
 
 @pytest.mark.regression("lanczos-hermitian-space")
@@ -304,4 +304,4 @@ def test_lanczos_stays_in_real_hermitian_space():
     eigs = np.linalg.eigvals(U)
     expected = 2 * np.min(np.real(eigs[:, None] * eigs.conj()))
     np.testing.assert_allclose(result.eigenvalue, expected)
-    np.testing.assert_allclose(action(result.x.array), expected * result.x.array, atol=1e-10)
+    np.testing.assert_allclose(action(result.x.value), expected * result.x.value, atol=1e-10)

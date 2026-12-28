@@ -308,7 +308,7 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
         try:
             rows, valid = probe(
                 eye, self.domain._unflatten_batch_core, self.domain._flatten_batch_core,
-                self.vapply, self.codomain._flatten_batch_core, self.codomain._unflatten_batch_core,
+                self._vapply_core, self.codomain._flatten_batch_core, self.codomain._unflatten_batch_core,
             )
         except (AttributeError, NotImplementedError, TypeError) as exc:
             warnings.warn(
@@ -327,18 +327,18 @@ class LinOp(Mapping, Generic[Domain, Codomain]):
 
         columns = [
             checked(*probe(row, self.domain._unflatten_core, self.domain._flatten_core,
-                           self.apply, self.codomain._flatten_core, self.codomain._unflatten_core))
+                           self._apply_core, self.codomain._flatten_core, self.codomain._unflatten_core))
             for row in eye
         ]
         return self.ops.stack(tuple(columns), axis=1)
 
     def assert_domain(self, x: Any) -> None:
         """Raise if ``x`` is not in the domain."""
-        self.dom.check_member(x)
+        self.dom._unwrap(x, True)
 
     def assert_codomain(self, y: Any) -> None:
         """Raise if ``y`` is not in the codomain."""
-        self.cod.check_member(y)
+        self.cod._unwrap(y, True)
 
     # tree_flatten / tree_unflatten are inherited from PyTreeNode, which owns the
     # flatten contract for every SpaceCore container and auto-registers concrete

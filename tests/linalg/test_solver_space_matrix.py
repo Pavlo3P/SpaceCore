@@ -135,10 +135,10 @@ def test_rejects_invalid_solver_input(solver, invalid):
     else:
         # Keep shape/dtype/backend checks at construction and reject raw solver inputs independently.
         with pytest.raises(sc.SpaceValidationError):
-            _run(solver, A, x.array)
+            _run(solver, A, x.value)
         other = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2., 3.])))
         with pytest.raises(sc.SpaceValidationError):
-            _run(solver, A, other.element(x.array))
+            _run(solver, A, other.element(x.value))
 
 
 @pytest.mark.parametrize("invalid", ("shape", "dtype", "backend"))

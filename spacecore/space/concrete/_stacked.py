@@ -397,7 +397,7 @@ class _ElementStack(VectorSpace):
     def _zeros_core(self) -> Any:
         from ..._batching import _broadcast_space_element
 
-        return _broadcast_space_element(self.base, self.base.zeros(), self.count)
+        return _broadcast_space_element(self.base, self.base._zeros_core(), self.count)
 
     # No copies: eager vmap cannot run an empty batch, and the result is the empty input.
     def _add_core(self, x: Any, y: Any) -> Any:

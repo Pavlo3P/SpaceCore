@@ -36,9 +36,9 @@ def test_exact_preconditioner_converges_at_once(ctx, metric):
     b = X.element(np.arange(1.0, N + 1))
     pre = sc.cg(A, b, preconditioner=K, tol=1e-10, maxiter=50, check_every=1)
     plain = sc.cg(A, b, tol=1e-10, maxiter=50, check_every=1)
-    np.testing.assert_allclose(pre.x.array, np.linalg.solve(A_np, b.array), rtol=1e-8)
+    np.testing.assert_allclose(pre.x.value, np.linalg.solve(A_np, b.value), rtol=1e-8)
     assert bool(pre.converged) and int(pre.num_iters) <= 2 < int(plain.num_iters)
-    np.testing.assert_allclose(pre.residual_norm, X._norm_core(b.array - A_np @ pre.x.array), atol=1e-8)
+    np.testing.assert_allclose(pre.residual_norm, X._norm_core(b.value - A_np @ pre.x.value), atol=1e-8)
 
 
 def test_preconditioner_must_live_on_the_domain(ctx):

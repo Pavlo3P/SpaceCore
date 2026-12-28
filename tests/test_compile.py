@@ -37,14 +37,14 @@ def traced_level():
 
 CASES = {
     "space operation": lambda H, A, F: lambda a: H.add(a, 2.0 * a),
-    "element arithmetic": lambda H, A, F: lambda a: (2.0 * sc.DenseElement(H, a) - sc.DenseElement(H, a)).array,
+    "element arithmetic": lambda H, A, F: lambda a: (2.0 * sc.DenseElement(H, a) - sc.DenseElement(H, a)).value,
     "lazy operator algebra built in the trace": lambda H, A, F: lambda a: (A + 2.0 * A).apply(a),
     "lazy functional algebra, value and gradient": lambda H, A, F: lambda a: ((F + 2.0 * F)(a), F.grad(a)),
-    "operator applied to an element": lambda H, A, F: lambda a: (A @ sc.DenseElement(H, a)).array,
+    "operator applied to an element": lambda H, A, F: lambda a: (A @ sc.DenseElement(H, a)).value,
     "cg solve with rescaled right-hand side": lambda H, A, F: lambda a: sc.cg(
-        2.0 * sc.IdentityLinOp(H), H.element(a), maxiter=3).x.array,
+        2.0 * sc.IdentityLinOp(H), H.element(a), maxiter=3).x.value,
     "exponential action with time-scaled Lanczos": lambda H, A, F: lambda a: sc.expm_multiply(
-        2.0 * sc.IdentityLinOp(H), H.element(a), t=0.25, max_iter=3).x.array,
+        2.0 * sc.IdentityLinOp(H), H.element(a), t=0.25, max_iter=3).x.value,
 }
 
 def _torch_version() -> tuple[int, int]:

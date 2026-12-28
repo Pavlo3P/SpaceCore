@@ -26,9 +26,9 @@ def test_dense_arithmetic_matches_numpy(H):
     a, b = herm(), herm()
     x, y = sc.DenseElement(H, a), sc.DenseElement(H, b)
     assert isinstance(x - 2.0 * y, sc.DenseElement)
-    np.testing.assert_allclose((x - 2.0 * y).array, a - 2.0 * b)
-    np.testing.assert_allclose((-x).array, -a)
-    np.testing.assert_allclose(sum([x, y]).array, a + b)
+    np.testing.assert_allclose((x - 2.0 * y).value, a - 2.0 * b)
+    np.testing.assert_allclose((-x).value, -a)
+    np.testing.assert_allclose(sum([x, y]).value, a + b)
 
 
 def test_low_rank_stays_factored(H):
@@ -44,7 +44,7 @@ def test_mixed_representations_fall_back_to_dense(H):
     a, p = herm(), sc.LowRankElement(H, *factors(2))
     for s in (sc.DenseElement(H, a) + p, p + sc.DenseElement(H, a)):
         assert isinstance(s, sc.DenseElement)
-        np.testing.assert_allclose(s.array, a + p.densify())
+        np.testing.assert_allclose(s.value, a + p.densify())
 
 
 def test_scalar_field_guard_and_numpy_scalars(H):
@@ -86,7 +86,7 @@ def test_operator_application(H):
     p = sc.LowRankElement(H, *factors(2))
     y = A @ p
     assert isinstance(y, sc.DenseElement) and y.space == H
-    np.testing.assert_allclose(y.array, 2.0 * p.densify())
+    np.testing.assert_allclose(y.value, 2.0 * p.densify())
 
 
 def test_jit_sees_through_elements():
@@ -98,7 +98,7 @@ def test_jit_sees_through_elements():
     a = jnp.asarray(rng.standard_normal((3, 3)), dtype=jnp.float32)
     y = jax.jit(lambda u, v: (u + v) * 2.0)(sc.DenseElement(S, a), sc.DenseElement(S, a))
     assert isinstance(y, sc.DenseElement)
-    np.testing.assert_allclose(np.asarray(y.array), 4.0 * np.asarray(a), rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(y.value), 4.0 * np.asarray(a), rtol=1e-6)
 
 
 @pytest.mark.parametrize("shape", [(3,), (2, 3, 1)])

@@ -37,7 +37,7 @@ class TestSolves:
         result = sc.lsqr(A, codomain.element(b), tol=1e-7, maxiter=10)
 
         assert result.x.space == domain
-        x = to_numpy(result.x.array)
+        x = to_numpy(result.x.value)
         expected, *_ = np.linalg.lstsq(matrix, to_numpy(b), rcond=None)
         np.testing.assert_allclose(x, expected, rtol=1e-5, atol=1e-5)
         np.testing.assert_allclose(matrix.T @ (matrix @ x - to_numpy(b)), [0.0, 0.0], atol=1e-5)
@@ -49,14 +49,14 @@ class TestSolves:
         Y = sc.DenseCoordinateSpace((3,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[1., 0.], [0., 1.], [1., 1.]]), X, Y, ctx)
         x0 = X.element(ctx.asarray([1., 2.]))
-        b = Y.element(A.A @ x0.array)
+        b = Y.element(A.A @ x0.value)
         result = sc.lsqr(A, b, x0=x0, maxiter=0)
         assert result.x.space == X and bool(result.converged)
-        np.testing.assert_array_equal(result.x.array, x0.array)
-        for invalid in (b.array, x0):
+        np.testing.assert_array_equal(result.x.value, x0.value)
+        for invalid in (b.value, x0):
             with pytest.raises(sc.SpaceValidationError):
                 sc.lsqr(A, invalid)
-        for invalid in (x0.array, b):
+        for invalid in (x0.value, b):
             with pytest.raises(sc.SpaceValidationError):
                 sc.lsqr(A, b, x0=invalid)
         with pytest.raises(ValueError, match="NaN or infinite"):
@@ -89,10 +89,10 @@ class TestSolves:
 
         result = sc.lsqr(operator, b_backend, tol=1e-12, maxiter=20, check_every=1)
         expected, *_ = np.linalg.lstsq(matrix, b, rcond=None)
-        residual = matrix @ result.x.array - b
+        residual = matrix @ result.x.value - b
         normal_residual = matrix.T @ residual
 
-        np.testing.assert_allclose(result.x.array, expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(result.x.value, expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(
             result.residual_norm, np.linalg.norm(residual), rtol=1e-10, atol=1e-10
         )
@@ -112,7 +112,7 @@ class TestSolves:
         result = sc.lsqr(A, codomain.element(b), tol=1e-10, maxiter=20)
 
         expected, *_ = np.linalg.lstsq(matrix, to_numpy(b), rcond=None)
-        np.testing.assert_allclose(result.x.array, expected, rtol=1e-7, atol=1e-7)
+        np.testing.assert_allclose(result.x.value, expected, rtol=1e-7, atol=1e-7)
         assert bool(to_numpy(result.converged))
 
 
@@ -138,7 +138,7 @@ class TestMatrixFree:
         b = codomain.element(ctx.asarray([1.0, 2.0, 3.0]))
         result = sc.lsqr(A, b, tol=1e-8, maxiter=10)
 
-        np.testing.assert_allclose(result.x.array, [1.0, 2.0], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(result.x.value, [1.0, 2.0], rtol=1e-6, atol=1e-6)
         assert calls["rapply"] > 0
 
 
@@ -189,7 +189,7 @@ class TestResidualMode:
         exact = sc.lsqr(A, b, tol=1e-12, maxiter=10, check_every=1, residual_mode="exact")
         recurrence = sc.lsqr(A, b, tol=1e-12, maxiter=10, check_every=1, residual_mode="recurrence")
 
-        np.testing.assert_allclose(recurrence.x.array, exact.x.array, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(recurrence.x.value, exact.x.value, rtol=1e-12, atol=1e-12)
         np.testing.assert_allclose(
             to_numpy(recurrence.residual_norm), to_numpy(exact.residual_norm), rtol=1e-12, atol=1e-12
         )
@@ -226,9 +226,9 @@ class TestWeightedGeometry:
         result = sc.lsqr(operator, codomain.element(b), tol=1e-12, maxiter=10, check_every=1)
         weighted_normal = matrix.T @ np.diag(to_numpy(codomain_weights))
         expected = np.linalg.solve(weighted_normal @ matrix, weighted_normal @ to_numpy(b))
-        residual = matrix @ result.x.array - b
+        residual = matrix @ result.x.value - b
 
-        np.testing.assert_allclose(result.x.array, expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(result.x.value, expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(operator._rapply_core(residual), 0.0, atol=1e-9)
         # The metric adjoint is genuinely different from the coordinate transpose.
         y_probe = ctx.asarray([1.0, -0.5, 2.0])
@@ -252,4 +252,4 @@ def test_lsqr_jit_compiles_with_operator_argument():
     x = solve(op, codomain.element(ctx.asarray([1.0, 2.0, 4.0])))
 
     assert x.space == domain
-    np.testing.assert_allclose(to_numpy(x.array), [1.33333333, 2.33333333], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(to_numpy(x.value), [1.33333333, 2.33333333], rtol=1e-5, atol=1e-5)

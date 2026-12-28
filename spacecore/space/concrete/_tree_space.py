@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from itertools import accumulate, pairwise
 from typing import Any, Callable, Sequence
 
@@ -12,14 +11,13 @@ from ...contextual import Context
 from ...backend import CheckLevel
 from ...backend import PyTreeNode
 from ...backend._container import _TreeLayout
-from ...mapping import Algebraic, Scalar, register
 from ...types import DenseArray
 from ..base import (
     CoordinateSpace,
     Space,
     SpaceTree,
 )
-from ..checks import SpaceCheck, SpaceValidationError, _run_checks
+from ..checks import SpaceCheck, _run_checks
 
 from .._capabilities import (
     CapabilitySet, registry_key,
@@ -70,108 +68,8 @@ def _format_path(path: tuple[Any, ...]) -> str:
     return result
 
 
-@dataclass(frozen=True, eq=False)
-class TreeElement(Algebraic, PyTreeNode):
-    r"""
-    Leaves bound to a :class:`TreeSpace`; plain trees of the right structure work too.
-
-    Leaves are not coerced; the leaf spaces check them.
-
-    Parameters
-    ----------
-    space : TreeSpace
-        The space fixing leaf order and structure.
-    leaves : sequence
-        Leaf values in ``space.leaf_paths`` order.
-
-    Raises
-    ------
-    TypeError
-        If ``space`` is not a TreeSpace.
-    ValueError
-        If the leaf count differs from ``space.arity``.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import spacecore as sc
-    >>> ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
-    >>> X = sc.DenseCoordinateSpace((1,), ctx)
-    >>> T = sc.TreeSpace((0, 0), (X, X), ctx=ctx)
-    >>> element = sc.TreeElement(T, (ctx.asarray([1.0]), ctx.asarray([2.0])))
-    >>> element.value
-    (array([1.]), array([2.]))
-    """
-
-    space: "TreeSpace"
-    leaves: tuple[Any, ...]
-
-    def __init__(self, space: "TreeSpace", leaves: Sequence[Any]) -> None:
-        # Leaves must match the space's arity; the fields are frozen.
-        if not isinstance(space, TreeSpace):
-            raise TypeError(f"TreeElement space must be a TreeSpace, got {type(space).__name__}.")
-        leaves_tuple = tuple(leaves)
-        if len(leaves_tuple) != space.arity:
-            raise ValueError(
-                f"TreeElement expected {space.arity} leaves, got {len(leaves_tuple)}."
-            )
-        object.__setattr__(self, "space", space)
-        object.__setattr__(self, "leaves", leaves_tuple)
-
-    @property
-    def value(self) -> Any:
-        """Reconstruct the Python tree value represented by this element."""
-        return self.space.unflatten_tree(self.leaves)
-
-    def __repr__(self) -> str:
-        """Summarize leaves rather than dumping their full array contents."""
-        from ..._repr import summarize_value
-
-        return f"TreeElement({self.space._short_repr()}, leaves={summarize_value(self.leaves)})"
-
-    def __getitem__(self, key: Any) -> Any:
-        """Return the subtree at ``key`` of the represented value, e.g. ``x["u"]``."""
-        return self.value[key]
-
-    def __truediv__(self, s: Any) -> "TreeElement":
-        """Return ``(1 / s) * self``."""
-        return (1 / s) * self
-
-    @classmethod
-    def _make(cls, space: "TreeSpace", leaves: tuple[Any, ...]) -> "TreeElement":
-        """Build without the arity check: for results of the space's own leafwise maps."""
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "space", space)
-        object.__setattr__(obj, "leaves", leaves)
-        return obj
-
-    def tree_flatten(self):
-        """Expose element leaves as JAX pytree children."""
-        return self.leaves, self.space
-
-    @classmethod
-    def tree_unflatten(cls, space: "TreeSpace", children: Sequence[Any]) -> "TreeElement":
-        """Rebuild an element from JAX pytree children; transforms pass placeholders."""
-        return cls._make(space, tuple(children))
-
-
-def _same_tree_space(a: TreeElement, b: TreeElement) -> None:
-    if a.space is not b.space and a.space != b.space:
-        raise TypeError(f"Cannot combine elements of {a.space!r} and {b.space!r}.")
-
-
-def _add_tree(a: TreeElement, b: TreeElement) -> TreeElement:
-    _same_tree_space(a, b)
-    return a.space.add(a, b)
-
-
-register("add", TreeElement, TreeElement, _add_tree)
-register("mul", Scalar, TreeElement, lambda s, x: x.space.scale(s, x))
-register("mul", TreeElement, Scalar, lambda x, s: x.space.scale(s, x))
-
-
 class _TreeStructureCheck(SpaceCheck):
-    """Validate TreeElement ownership and leaf arity."""
+    """Validate the tree structure and leaf arity."""
 
     name = "tree_structure"
     minimum_level = "cheap"
@@ -192,7 +90,7 @@ class _TreeStructureCheck(SpaceCheck):
 
 
 class _TreeLeafCheck(SpaceCheck):
-    """Validate each TreeElement leaf against its corresponding space."""
+    """Validate each leaf against its corresponding space."""
 
     name = "tree_leaves"
     minimum_level = "cheap"
@@ -208,15 +106,12 @@ class _TreeLeafCheck(SpaceCheck):
             return str(exc)
         from ..._batching import _leading_shape
 
-        # A declared stack fixes the copy count as well as each member's trailing shape.
-        bound_stack = allow_leading and isinstance(x, TreeElement) and space._is_stack_of(x.space)
-        owners = x.space.leaf_spaces if bound_stack else space.leaf_spaces
         batch_axes = None
-        for path, base, owner, leaf in zip(space.leaf_paths, space.leaf_spaces, owners, leaves):
+        for path, owner, leaf in zip(space.leaf_paths, space.leaf_spaces, leaves):
             try:
-                _run_checks(owner, leaf, allow_leading=allow_leading and not bound_stack)
+                _run_checks(owner, leaf, allow_leading=allow_leading)
                 if allow_leading:
-                    axes = _leading_shape(base, leaf)
+                    axes = _leading_shape(owner, leaf)
                     if batch_axes is not None and axes != batch_axes:
                         return f"Expected batch axes {batch_axes} at {_format_path(path)}, got {axes}."
                     batch_axes = axes
@@ -320,6 +215,8 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def _init_leaves(self, spaces: tuple[CoordinateSpace, ...], ctx: Context, check_level: CheckLevel | None) -> None:
         self.leaf_spaces = spaces
+        # Whether some leaf stores members in more than one form, as a Hermitian leaf stores factors.
+        self._leaf_forms = any(type(s)._payload is not Space._payload for s in spaces)
         offsets = (0, *accumulate(space.size for space in spaces))
         self._slices = tuple(slice(a, b) for a, b in pairwise(offsets))
         if check_level is None:
@@ -406,19 +303,18 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def flatten_tree(self, value: Any) -> tuple[Any, ...]:
         """Flatten a matching Python tree value into ordered leaves."""
-        # A bound TreeElement already holds ordered leaves; a plain tree must match the structure.
-        if isinstance(value, TreeElement):
-            # A block bound to this tree's stack also flattens, so batched calls accept it.
-            if value.space != self and not self._is_stack_of(value.space):
-                raise TypeError("TreeElement is bound to a different TreeSpace.")
-            return value.leaves
         return self._layout.flatten(value)
 
     def _is_stack_of(self, other: Any) -> bool:
-        """Whether ``other`` stacks this tree's leaf spaces, in order; compared without building a stack."""
+        """Whether ``other`` stacks this tree's leaf spaces, in order, with one count on every leaf."""
         return (isinstance(other, TreeSpace) and other._layout == self._layout
-                and all(s._is_stack_of(o) if isinstance(s, TreeSpace) else getattr(o, "base", None) == s
-                        for o, s in zip(other.leaf_spaces, self.leaf_spaces)))
+                and all(s._is_stack_of(o) for o, s in zip(other.leaf_spaces, self.leaf_spaces))
+                and len(other._stack_counts()) == 1)
+
+    def _stack_counts(self) -> set[int]:
+        """Copy counts of the stacked leaves of this tree, subtrees included."""
+        return {count for leaf in self.leaf_spaces
+                for count in (leaf._stack_counts() if isinstance(leaf, TreeSpace) else (leaf.count,))}
 
     def unflatten_tree(self, leaves: Sequence[Any]) -> Any:
         """Rebuild the configured Python tree from ordered leaves."""
@@ -431,43 +327,21 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         # Already flattened at construction: no optree call, so this also runs inside a trace.
         return SpaceTree(self.leaf_spaces, self._layout.spec)
 
-    def _element(self, value: Any) -> TreeElement:
-        """Bind a matching Python tree value to this space, checking each leaf."""
-        self.check_member(value)
-        return TreeElement(self, self.flatten_tree(value))
+    # The payload of an element is the user's own tree: cores, the user's included, see the
+    # structure the space was built with.
 
-    def _wrap(self, payload: Any) -> TreeElement:
-        return TreeElement._make(self, self.flatten_tree(payload))
+    def _payload(self, data: Any) -> Any:
+        return self._map(lambda s, leaf: s._payload(leaf), data) if self._leaf_forms else data
 
-    def _unwrap(self, x: Any) -> Any:
-        if self.check_level != "none" and not (isinstance(x, TreeElement) and x.space == self):
-            raise SpaceValidationError(f"Expected an element of {self!r}, got {x!r}.")
-        return x.value
+    def _components(self, x: Any) -> tuple[Any, ...]:
+        return self._layout.flatten(x)
 
-    def _components(self, x: TreeElement) -> tuple[Any, ...]:
-        return self.flatten_tree(x)
-
-    def _from_components(self, parts: tuple[Any, ...], like: Any = None, *, batch_source: Any = None) -> Any:
-        # A result stays bound when its input was, so element arithmetic chains through
-        # space operations, proxes and block operators; plain trees stay plain.
-        if isinstance(like, TreeElement):
-            target = self
-            if isinstance(batch_source, TreeSpace) and batch_source._is_stack_of(like.space):
-                from ..._batching import _leading_batch_size
-
-                # Keep an existing binding when the endpoints agree. Rectangular maps need the target's stack.
-                if self._is_stack_of(like.space):
-                    target = like.space
-                else:
-                    target = self.stacked(_leading_batch_size(batch_source, like))
-            return TreeElement._make(target, tuple(parts))
+    def _from_components(self, parts: tuple[Any, ...]) -> Any:
         return self.unflatten_tree(parts)
 
     def _map(self, fn: Callable[..., Any], *xs: Any) -> Any:
-        """Apply ``fn(leaf_space, *leaves)`` leafwise; bound when any input is bound."""
-        # Bound if any operand is bound: axpy(-t, raw_grad, bound_x) must stay bound.
-        like = next((x for x in xs if isinstance(x, TreeElement)), None)
-        return self._from_components(self._leafwise(fn, *xs), like=like)
+        """Apply ``fn(leaf_space, *leaves)`` leafwise and rebuild the tree."""
+        return self._from_components(self._leafwise(fn, *xs))
 
     def zero(self) -> Any:
         """Return the additive identity."""
@@ -475,7 +349,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
 
     def _zeros_core(self) -> Any:
         """Return the leafwise additive identity."""
-        return self._from_components(tuple(space.zeros() for space in self.leaf_spaces))
+        return self._from_components(tuple(space._zeros_core() for space in self.leaf_spaces))
 
     def ones(self) -> Any:
         """Return a leafwise all-ones element when leaf spaces support it."""
@@ -528,8 +402,8 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             return parts[0]
         return self.ops.concatenate(parts, axis=0)
 
-    def _unflatten_core(self, v: DenseArray, like: Any = None) -> Any:
-        """Split dense coordinates into a tree element; bound like ``like`` (see _from_components)."""
+    def _unflatten_core(self, v: DenseArray) -> Any:
+        """Split dense coordinates into a tree."""
         # Slice the flat vector back into leaves and rebuild the tree.
         if self._checks_at_least("cheap"):
             v = self.ctx.assert_dense(v)
@@ -538,7 +412,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
             space._unflatten_core(v[leaf_slice])
             for space, leaf_slice in zip(self.leaf_spaces, self._slices)
         )
-        return self._from_components(leaves, like=like)
+        return self._from_components(leaves)
 
     def _flatten_batch_core(self, xs: Any) -> DenseArray:
         """Concatenate batched leaf coordinates into shape ``(N, size)``."""
@@ -574,7 +448,7 @@ class TreeSpace(PyTreeNode, CoordinateSpace):
         ):
             coordinates = source_space._flatten_core(leaf)
             converted.append(target_space._unflatten_core(target.ctx.asarray(coordinates)))
-        return target._from_components(tuple(converted), like=x)
+        return target._from_components(tuple(converted))
 
 
 # Imported last: the capability subclasses derive from TreeSpace and fill _TREE_REGISTRY.
@@ -582,7 +456,6 @@ from ._tree_capabilities import TreeSpectralDecomposition  # noqa: E402
 
 
 __all__ = [
-    "TreeElement",
     "TreeSpace",
     "TreeSpectralDecomposition",
     "_space_capabilities",

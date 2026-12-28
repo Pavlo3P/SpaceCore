@@ -37,7 +37,7 @@ def _checked_pair(method: _Method) -> _Method:
             self.codomain._check_member(value)
             if pair_with_grad:
                 self.domain._check_member(second)
-        return value, second
+        return value, (self.domain._wrap(second) if pair_with_grad else second)
 
     checked = checked_method(in_space="domain")(outputs_checked)
     mark_checked(checked, f"_{method.__name__}_core")
@@ -280,7 +280,7 @@ class Functional(Mapping, Generic[Domain]):
 
     def assert_domain(self, x: Any) -> None:
         """Raise if ``x`` is not in the domain."""
-        self.dom.check_member(x)
+        self.dom._unwrap(x, True)
 
     # tree_flatten / tree_unflatten are inherited from PyTreeNode, which owns the
     # flatten contract for every SpaceCore container and auto-registers concrete

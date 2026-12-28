@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Tuple
+from typing import Any, Callable, NamedTuple, Tuple
 
 from ..checks import HermitianCheck, SpaceValidationError, SquareMatrixCheck
 from ..base import EuclideanJordanAlgebraSpace, StarSpace
@@ -9,6 +9,26 @@ from ..._checks import CheckLevel
 from ..._checks import checked_method
 from ...types import DenseArray
 from ...contextual import Context
+
+
+class Factors(NamedTuple):
+    """
+    A Hermitian matrix ``U diag(d) U*`` stored as its factors.
+
+    Pass ``(U, d)`` to ``HermitianSpace.element`` to get an element in this representation.
+    Inner products, norms and traces weight each factor before multiplying, as in
+    ``(U1 D1)* U2``, so a huge column with a small weight is fine.
+
+    Parameters
+    ----------
+    U : DenseArray
+        Factor of shape ``(n, r)``.
+    d : DenseArray
+        Real weights of shape ``(r,)``.
+    """
+
+    U: Any
+    d: Any
 
 
 class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpace):
@@ -126,32 +146,68 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         """Reconstruct a Hermitian element from eigenvalues and eigenvectors."""
         return self.eig_to_dense(eigvals, frame)
 
-    # A LowRankElement U diag(d) U* of this space enters membership, inner products, norms and
-    # traces through its factors, never densified: SDP methods keep the factorization. The
-    # Frobenius geometry is fixed, so the factored formulas are exact; d may be indefinite and
-    # U non-orthogonal. Other operations take dense members (call ``densify()``).
+    # A member U diag(d) U* may be stored as its Factors. Membership, sums, scalings, inner
+    # products, norms and traces work on the factors, never densified: SDP methods keep the
+    # factorization. The Frobenius geometry is fixed, so the factored formulas are exact; d may
+    # be indefinite and U non-orthogonal. Nothing forms the matrix unless asked: ``densify`` does,
+    # and so does a sum with a dense member, whose result is dense anyway. A mapping's core
+    # receives the factors as they are.
 
-    def _element(self, data: Any) -> Any:
-        from .._element import LowRankElement  # lazy: _element imports this module
-
+    def _payload(self, data: Any) -> Any:
         # A pair of factors (U, d) asks for the low-rank representation.
-        return LowRankElement(self, *data) if isinstance(data, tuple) else super()._element(data)
+        return Factors(*data) if isinstance(data, tuple) else data
+
+    @checked_method(in_space="self", out_space="self", check_out=False)
+    def densify(self, x: Any) -> Any:
+        """Return the member as a dense matrix; a factored one is formed as ``U diag(d) U*``."""
+        return self._densify_core(x)
+
+    def _densify_core(self, x: Any) -> Any:
+        if isinstance(x, Factors):
+            return self.eig_to_dense(x.d, x.U)  # symmetrizes away the ULP skew
+        return x
 
     def _check_member(self, x: Any) -> None:
-        from .._element import LowRankElement  # lazy: _element imports this module
-
-        if isinstance(x, LowRankElement):
-            # Its factors were checked when it was built; only the space must match.
-            if x.space != self:
-                raise SpaceValidationError(f"LowRankElement of {x.space!r} is not in {self!r}.")
+        if not isinstance(x, Factors):
+            return super()._check_member(x)
+        ops = self.ops
+        if not self._checks_at_least("cheap"):
             return
-        super()._check_member(x)
+        # The space checks each part of the factored member: the shapes fit, and d is real.
+        if not ops.is_dense(x.U) or not ops.is_dense(x.d):
+            raise SpaceValidationError(f"Factors must be dense {ops.family} arrays.")
+        if len(x.U.shape) != 2 or x.U.shape[0] != self.n or tuple(x.d.shape) != (x.U.shape[1],):
+            raise SpaceValidationError(f"Factors U{tuple(x.U.shape)}, d{tuple(x.d.shape)} do not fit {self!r}.")
+        if self.field == "real" and ops.is_complex_dtype(ops.get_dtype(x.U)):
+            raise SpaceValidationError("A real matrix space needs real factors U.")
+        if ops.is_complex_dtype(ops.get_dtype(x.d)):
+            raise SpaceValidationError("The weights d must be real.")
+        # That is the whole test, at every level: real d makes U diag(d) U* Hermitian for any U,
+        # so the factors are checked as they are and the matrix is never formed. U need not be
+        # orthonormal: a sum concatenates columns.
+
+    def _add_core(self, x: Any, y: Any) -> Any:
+        x_low, y_low = isinstance(x, Factors), isinstance(y, Factors)
+        if x_low and y_low:
+            # U1 D1 U1* + U2 D2 U2* = [U1 U2] diag(d1, d2) [U1 U2]*: the rank adds, nothing is formed.
+            cat = self.ops.concatenate
+            return Factors(cat((x.U, y.U), axis=-1), cat((x.d, y.d), axis=-1))
+        # A dense operand makes the sum dense, so the factored one has to be formed for it.
+        return super()._add_core(self._densify_core(x), self._densify_core(y))
+
+    def _scale_core(self, a: Any, x: Any) -> Any:
+        if not isinstance(x, Factors):
+            return super()._scale_core(a, x)
+        d, ops = a * x.d, self.ops
+        # Only a concrete multiplier the scalar check has seen is proven real; drop the
+        # zero imaginary part of its complex dtype. Unchecked or traced ones are not coerced.
+        if self._checks_at_least("cheap") and ops._readable(a) and ops.is_complex_dtype(ops.get_dtype(d)):
+            d = ops.real(d)
+        return Factors(x.U, d)
 
     def _inner_core(self, x: Any, y: Any) -> Any:
-        from .._element import LowRankElement
-
         ops = self.ops
-        x_low, y_low = isinstance(x, LowRankElement), isinstance(y, LowRankElement)
+        x_low, y_low = isinstance(x, Factors), isinstance(y, Factors)
         if not (x_low or y_low):
             return super()._inner_core(x, y)
         if x_low and y_low:
@@ -173,9 +229,7 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         batch axes; ``ops.trace``/``ops.diagonal`` default to the *first* two axes
         and are not batch-safe for ``(..., n, n)`` input.
         """
-        from .._element import LowRankElement
-
-        if isinstance(x, LowRankElement):
+        if isinstance(x, Factors):
             # tr(U D U*) = sum_i d_i ||u_i||^2, weighted before squaring (no overflow).
             return self.ops.sum(self.ops.real(self.ops.conj(x.U * x.d) * x.U))
         self._check_unbatched_member(x)
@@ -255,7 +309,7 @@ def _herm_t(ops: Any, A: Any) -> Any:
 
 
 def _pair_low_rank(ops: Any, x: Any, y: Any, n: int) -> Any:
-    """Frobenius pairing of two LowRankElements without forming an n x n matrix when r < n."""
+    """Frobenius pairing of two factored members without forming an n x n matrix when r < n."""
     def pair(S1, S2):
         return ops.sum(ops.real(ops.conj(S1) * S2))
     r1, r2 = x.d.shape[0], y.d.shape[0]

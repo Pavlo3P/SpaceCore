@@ -73,14 +73,14 @@ def test_cg_in_the_metric_is_preconditioned_cg(ctx):
     A = sc.DenseLinOp(ctx.asarray(Minv @ B), X, X, ctx)
     b = np.arange(1., N + 1)
     result = sc.cg(A, X.element(ctx.asarray(Minv @ b)), tol=1e-12)
-    np.testing.assert_allclose(result.x.array, np.linalg.solve(B, b), rtol=1e-8)
+    np.testing.assert_allclose(result.x.value, np.linalg.solve(B, b), rtol=1e-8)
 
 
 def test_inexact_inverse_through_cg(ctx):
     M_np = _spd()
     E = sc.DenseCoordinateSpace((N,), ctx)
     M = sc.DenseLinOp(ctx.asarray(M_np), E, E, ctx)
-    solve = lambda r: sc.cg(M, E.element(r), tol=1e-12).x.array  # noqa: E731
+    solve = lambda r: sc.cg(M, E.element(r), tol=1e-12).x.value  # noqa: E731
     M_inv = sc.MatrixFreeLinOp(solve, solve, E, E, ctx)
     X = sc.DenseCoordinateSpace((N,), ctx, geometry=sc.OperatorInnerProduct(M, M_inv))
     x = np.arange(1., N + 1)

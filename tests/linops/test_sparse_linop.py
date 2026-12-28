@@ -476,4 +476,4 @@ def test_compiled_sparse_solve_uses_independent_loop_inputs():
         op = sc.SparseLinOp(dense.to_sparse_coo(), space, space)
     rhs = ctx.asarray([2, 1, 3])
     solve = torch.compile(lambda b: sc.cg(op, b, tol=1e-9, maxiter=10).x, fullgraph=True)
-    torch.testing.assert_close(solve(space.element(rhs)).array, torch.linalg.solve(dense, rhs))
+    torch.testing.assert_close(solve(space.element(rhs)).value, torch.linalg.solve(dense, rhs))

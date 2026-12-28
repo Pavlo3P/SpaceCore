@@ -14,6 +14,7 @@ from .checks import (
 from .base import (
     RealField,
     CoordinateSpace,
+    Element,
     EuclideanInnerProduct,
     EuclideanJordanAlgebraSpace,
     InnerProduct,
@@ -31,18 +32,15 @@ from .concrete import (
     DenseVectorSpace,
     ElementwiseJordanSpace,
     EuclideanElementwiseJordanSpace,
+    Factors,
     HermitianSpace,
     StackedSpace,
-    TreeElement,
     TreeSpace,
     TreeSpectralDecomposition,
 )
-from ._element import DenseElement, Element, LowRankElement
 
 __all__ = [
-    "DenseElement",
     "Element",
-    "LowRankElement",
     "BackendCheck",
     "DTypeCheck",
     "FieldCheck",
@@ -62,9 +60,9 @@ __all__ = [
     "DenseVectorSpace",
     "ElementwiseJordanSpace",
     "EuclideanElementwiseJordanSpace",
+    "Factors",
     "HermitianSpace",
     "StackedSpace",
-    "TreeElement",
     "TreeSpace",
     "TreeSpectralDecomposition",
     "Space",

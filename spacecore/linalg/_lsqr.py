@@ -90,7 +90,7 @@ def lsqr(
     >>> A = sc.DenseLinOp(M, X, Y, ctx)
     >>> b = Y.element(ctx.asarray([1.0, 2.0, 3.0]))
     >>> result = sc.lsqr(A, b, tol=1e-10)
-    >>> np.allclose(result.x.array, [1.0, 2.0])
+    >>> np.allclose(result.x.value, [1.0, 2.0])
     True
     """
     # Validate once, up front.

@@ -37,7 +37,7 @@ def test_non_coordinate_space_carries_its_own_geometry():
     ctx, X, A, b, diag = _setup()
     assert X.is_euclidean is False
     np.testing.assert_allclose(as_numpy(X.riesz_inverse(X.riesz(b))), as_numpy(b))
-    x = sc.cg(A, X.element(b), maxiter=10, tol=1e-12).x.array
+    x = sc.cg(A, X.element(b), maxiter=10, tol=1e-12).x.value
     np.testing.assert_allclose(as_numpy(x), as_numpy(b) / diag)
 
 
@@ -67,4 +67,4 @@ def test_element_without_member_form_raises_capability_error():
         A @ e
     # A native member wrapped as-is uses the space's own arithmetic.
     s = sc.DenseElement(X, b) + sc.DenseElement(X, b)
-    np.testing.assert_allclose(as_numpy(s.array), 2 * as_numpy(b))
+    np.testing.assert_allclose(as_numpy(s.value), 2 * as_numpy(b))

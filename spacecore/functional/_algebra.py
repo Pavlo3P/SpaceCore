@@ -155,7 +155,7 @@ class SumFunctional(SumNode, Functional):
         """Return the domain-sum of the term gradients (combined via the domain's add)."""
         # Constant terms have zero gradient and are skipped, so ``F + c`` costs no extra add.
         grads = [term._grad_core(x, *args, **kwargs) for term in self.terms if not isinstance(term, ConstantFunctional)]
-        return reduce(self.domain._add_core, grads) if grads else self.domain.zeros()
+        return reduce(self.domain._add_core, grads) if grads else self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(sum values, domain-sum grads)`` from one fused pass per term."""
@@ -170,7 +170,7 @@ class SumFunctional(SumNode, Functional):
             value, grad = term._value_and_grad_core(x, *args, **kwargs)
             value_total = value if value_total is None else value_total + value
             grad_total = grad if grad_total is None else domain._add_core(grad_total, grad)
-        return value_total, domain.zeros() if grad_total is None else grad_total
+        return value_total, domain._zeros_core() if grad_total is None else grad_total
 
 
     def _derivative_core(self, x: Any, *args: Any, **kwargs: Any) -> LinearFunctional:
@@ -224,11 +224,11 @@ class ZeroFunctional(ZeroNode, Functional):
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Return the domain's zero element."""
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(0, X.zeros())``."""
-        return self._value_core(x, *args, **kwargs), self.domain.zeros()
+        return self._value_core(x, *args, **kwargs), self.domain._zeros_core()
 
 
 class ConstantFunctional(Functional):
@@ -276,11 +276,11 @@ class ConstantFunctional(Functional):
 
     def _grad_core(self, x: Any, *args: Any, **kwargs: Any) -> Any:
         """Return the domain's zero element (a constant has zero derivative)."""
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
     def _value_and_grad_core(self, x: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
         """``(constant, X.zeros())``."""
-        return self._value_core(x, *args, **kwargs), self.domain.zeros()
+        return self._value_core(x, *args, **kwargs), self.domain._zeros_core()
 
 
 class _SubtractedConstant(ConstantFunctional):
@@ -469,7 +469,7 @@ class _ScaledLinearFunctional(ScaledFunctional, LinearFunctional):
 
     @property
     def representer(self) -> Any:
-        return self.domain.scale(self.scalar, self.functional.representer)
+        return self.domain._scale_core(self.scalar, self.functional.representer)
 
 
 class _SumLinearFunctional(SumFunctional, LinearFunctional):
@@ -491,7 +491,7 @@ class _ZeroLinearFunctional(ZeroFunctional, LinearFunctional):
 
     @property
     def representer(self) -> Any:
-        return self.domain.zeros()
+        return self.domain._zeros_core()
 
 
 LinearFunctional._Sum = _SumLinearFunctional
