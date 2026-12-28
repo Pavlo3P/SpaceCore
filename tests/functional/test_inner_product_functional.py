@@ -90,7 +90,31 @@ class TestRepresenter:
         assert g.representer.value.U.dtype == np.complex64
         assert g.representer.value.d.dtype == np.float32
         assert g == f.convert(g.ctx)
+        moved = tree_f.convert(g.ctx)
+        leaf, = moved.representer.value
+        assert isinstance(leaf, sc.Factors)
+        assert leaf.U.dtype == np.complex64 and leaf.d.dtype == np.float32
+        np.testing.assert_allclose(moved(moved.representer), 225., rtol=2e-6)
         np.testing.assert_allclose(g(g.representer), 225., rtol=2e-6)
+
+    def test_scalar_representer_uses_the_requested_context(self, numpy_ctx, numpy_f32_ctx):
+        R = sc.RealField(numpy_ctx)
+        c = R.element(numpy_ctx.asarray(3.))
+        direct = sc.InnerProductFunctional(c, R, numpy_f32_ctx)
+        moved = sc.InnerProductFunctional(c, R).convert(numpy_f32_ctx)
+        assert direct.representer.dtype == moved.representer.dtype == np.float32
+        assert direct(numpy_f32_ctx.asarray(2.)) == 6.
+
+    def test_native_representer_moves_leaf_by_leaf(self, numpy_ctx, numpy_f32_ctx):
+        from tests.linalg.test_native_krylov import Pair, PairSpace
+
+        X = PairSpace(numpy_ctx)
+        c = X.element(Pair(numpy_ctx.asarray(1.), numpy_ctx.asarray([2., 3.])))
+        f = sc.InnerProductFunctional(c, X).convert(numpy_f32_ctx)
+        pair = f.representer.value
+        assert isinstance(pair, Pair)
+        assert pair.head.dtype == pair.tail.dtype == np.float32
+        np.testing.assert_allclose(f(f.representer), 15.)  # 2 * head² + tail · tail
 
     def test_representer_is_converted_to_functional_context(
         self, numpy_f32_ctx, numpy_ctx

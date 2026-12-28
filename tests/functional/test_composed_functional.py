@@ -10,7 +10,7 @@ Contract specified here:
   and a codomain/domain mismatch.
 * ``ComposedFunctional.value(x) == F(A x)``.
 * ``__eq__``, ``tree_flatten`` / ``tree_unflatten`` round-trip, ``_convert``.
-* Private element helpers ``_convert_space_element`` / ``_broadcast_space_element``.
+* Representer conversion and batch broadcasting.
 """
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ import pytest
 import spacecore as sc
 
 from spacecore.functional._composed import make_functional_composed, _require_composable
-from spacecore.functional._linear import _convert_space_element
 from spacecore.functional._linear import _broadcast_space_element
 from tests._helpers import to_numpy
 
@@ -393,22 +392,28 @@ class TestChainRuleComplex:
 
 
 # ===========================================================================
-# Private element helpers
+# Representer conversion and batch broadcasting
 # ===========================================================================
 class TestElementHelpers:
-    def test_convert_space_element_casts_dense_dtype(self, numpy_f32_ctx, numpy_ctx):
+    def test_representer_conversion_casts_dense_dtype(self, numpy_f32_ctx, numpy_ctx):
         space = sc.DenseCoordinateSpace((3,), numpy_ctx)
         value = numpy_f32_ctx.asarray([1.0, 2.0, 3.0])
-        converted = _convert_space_element(space, space.convert(numpy_f32_ctx).element(value))
+        source = space.convert(numpy_f32_ctx)
+        moved = sc.InnerProductFunctional(source.element(value), space).representer
+        assert moved.space == space
+        converted = moved.value
         assert space.ops.get_dtype(converted) == np.dtype(np.float64)
         np.testing.assert_allclose(to_numpy(converted), [1.0, 2.0, 3.0])
 
-    def test_convert_space_element_handles_tree_space(self, numpy_f32_ctx, numpy_ctx):
+    def test_representer_conversion_handles_tree_space(self, numpy_f32_ctx, numpy_ctx):
         left = sc.DenseCoordinateSpace((2,), numpy_ctx)
         right = sc.DenseCoordinateSpace((1,), numpy_ctx)
         space = sc.TreeSpace.from_leaf_spaces((left, right), ctx=numpy_ctx)
         value = (numpy_f32_ctx.asarray([1.0, 2.0]), numpy_f32_ctx.asarray([3.0]))
-        converted = _convert_space_element(space, space.convert(numpy_f32_ctx).element(value))
+        source = space.convert(numpy_f32_ctx)
+        moved = sc.InnerProductFunctional(source.element(value), space).representer
+        assert moved.space == space
+        converted = moved.value
         leaves = space.flatten_tree(converted)
         np.testing.assert_allclose(to_numpy(leaves[0]), [1.0, 2.0])
         np.testing.assert_allclose(to_numpy(leaves[1]), [3.0])

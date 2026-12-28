@@ -9,24 +9,7 @@ from ._base import Domain, Functional
 from .._batching import _batched_real_pairing, _broadcast_space_element, _leading_batch_size
 from .._checks import CheckLevel
 from ..contextual import Context
-from ..space import CapabilityError, CoordinateSpace, Element, Factors, Space, SpaceValidationError
-
-
-def _convert_space_element(space: Space, value: Any, check_bound: bool = True) -> Any:
-    """Move a representer to its domain without discarding its bound space."""
-    if not isinstance(value, Element) or value.space.ctx == space.ctx:
-        return space._unwrap(value, check_bound)
-    source = value.space
-    if check_bound and source.convert(space.ctx) != space:
-        raise SpaceValidationError("Representer is bound to a different space.")
-
-    def move(leaf):
-        if isinstance(leaf, Factors):
-            weights = space.ops.asarray(leaf.d, dtype=space.ops.real_dtype(space.dtype))
-            return Factors(space.ctx.asarray(leaf.U), weights)
-        return space.ctx.asarray(leaf)
-
-    return optree.tree_map(move, value.payload, is_leaf=lambda x: isinstance(x, Factors), namespace="spacecore")
+from ..space import CapabilityError, CoordinateSpace, Element, Factors
 
 
 class LinearFunctional(Functional[Domain]):
@@ -112,8 +95,11 @@ class InnerProductFunctional(LinearFunctional[Domain]):
         check_level: CheckLevel | None = None,
     ) -> None:
         super().__init__(dom, ctx, check_level=check_level)
-        # Store the representer on the functional's backend, and check it belongs.
-        self._c = _convert_space_element(self.domain, c, self.check_level != "none")
+        # A scalar field supplies the source context for its unwrapped scalar.
+        source = c.space if isinstance(c, Element) else dom
+        if source.ctx != self.domain.ctx:
+            c = source.convert_element(c, self.domain.ctx)
+        self._c = self.domain._unwrap(c, self.check_level != "none")
 
     @property
     def representer(self) -> Any:
