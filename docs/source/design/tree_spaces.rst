@@ -1,10 +1,10 @@
 Tree-structured spaces
 ======================
 
-A ``TreeSpace`` is a finite direct product of coordinate spaces. Each member
-is one ``Element``. Its ``value`` has the structure of the product, with a
-payload at each leaf. For example, a linear model can keep its coefficients
-and bias in separate fields.
+Pass a tree of coordinate spaces to ``TreeSpace`` to form their finite
+direct product. Each member is one ``Element``. Its ``value`` has the
+structure of the product, with a payload at each leaf. A linear model
+can keep its coefficients and bias in separate fields.
 
 .. code-block:: python
 
@@ -14,7 +14,7 @@ and bias in separate fields.
    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
    X = sc.DenseCoordinateSpace((2,), ctx)
    S = sc.DenseCoordinateSpace((1,), ctx)
-   T = sc.TreeSpace.from_template({"bias": 0, "weights": 0}, (S, X))
+   T = sc.TreeSpace({"weights": X, "bias": S})
    x = T.element({"weights": ctx.asarray([1., 2.]), "bias": ctx.asarray([3.])})
    y = 2 * x
    assert y.space == T
@@ -31,7 +31,11 @@ Leaf spaces and representations
 -------------------------------
 
 Each space owns a ``SpaceTree`` describing its structure. An atomic space
-has one leaf. A product takes the capabilities common to its leaves.
+has one leaf. You can also pass a ``SpaceTree`` to the constructor. If you
+already have a template and an ordered sequence of spaces, use
+``TreeSpace.from_template(template, spaces)``.
+
+A product takes the capabilities common to its leaves.
 When each leaf has an inner product, the product inner product is their sum.
 The leaves share one context. Unless specified, the product takes the least
 strict check level of its leaves.
@@ -43,7 +47,7 @@ can scale the weights without forming a matrix.
 .. code-block:: python
 
    H = sc.HermitianSpace(2, ctx=ctx)
-   P = sc.TreeSpace.from_leaf_spaces((X, H))
+   P = sc.TreeSpace((X, H))
    U, d = ctx.asarray([[1.], [2.]]), ctx.asarray([-3.])
    p = P.element((ctx.asarray([1., 0.]), (U, d)))
    vector, factors = (2 * p).value
@@ -75,7 +79,7 @@ raises a structure error.
        v: object
 
    V = sc.DenseCoordinateSpace((3,), ctx)
-   Q = sc.TreeSpace.from_template(UV(0, 0), (X, V))
+   Q = sc.TreeSpace(UV(X, V))
    z = Q.zeros()
    assert isinstance(z.value, UV)
    assert z.value.u.shape == (2,) and z.value.v.shape == (3,)

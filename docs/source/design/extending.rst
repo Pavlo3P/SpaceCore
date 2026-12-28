@@ -33,8 +33,15 @@ Base class                  Public (checked, inherited)                     Core
                             ``riesz``, ``riesz_inverse``                    ``_riesz_core``, ``_riesz_inverse_core``
 ==========================  ==============================================  ===========================================
 
-A ``VectorSpace`` also implements ``_zeros_core``. The inherited ``zeros()``
-wraps its result as an element of the space.
+A ``VectorSpace`` implements ``_zeros_core``. Supply ``_ones_core`` if
+the space has an all-ones element. A Jordan algebra supplies ``_unit_core``
+for its multiplicative identity. The public methods ``zeros()``, ``ones()``
+and ``unit()`` bind the result to the space.
+
+To preserve a custom representation across contexts, implement
+``_convert_payload(self, payload, target)``. Return the data for the target
+space. The public method ``convert_element`` wraps that data. The default
+converts the array leaves of a registered pytree to the target context.
 
 A functional implements ``_value_core`` and, when differentiable,
 ``_grad_core``. The default ``_value_and_grad_core`` calls both. The

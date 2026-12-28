@@ -109,6 +109,7 @@ def test_rule_lookup_is_most_specific_on_both_operands():
 
 @pytest.mark.covers("ZeroNode", "ZeroNode.__eq__", "ZeroNode.tree_flatten", "ZeroNode.tree_unflatten",
                    "ScaledLinOp.op", "SumLinOp.ops_tuple", "ScaledFunctional.functional",
+                   "ScaledNode.scalar", "ScaledLinOp.scalar", "ScaledFunctional.scalar",
                    "ProductFunctional.factors", "same_space_for_algebra")
 def test_lazy_nodes_preserve_their_operands_and_space():
     from spacecore.mapping import same_space_for_algebra
@@ -121,6 +122,7 @@ def test_lazy_nodes_preserve_their_operands_and_space():
     f = sc.SquaredL2NormFunctional(X)
     scaled_f = sc.ScaledFunctional(3, f)
     assert scaled_f.functional is f
+    assert scaled.scalar == 2 and scaled_f.scalar == 3
     assert sc.ProductFunctional(f, scaled_f).factors == (f, scaled_f)
     zero = sc.ZeroLinOp(X, Y)
     children, aux = zero.tree_flatten()

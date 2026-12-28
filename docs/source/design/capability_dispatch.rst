@@ -39,8 +39,8 @@ Capability                       Adds
    V = sc.DenseVectorSpace((2,), ctx)
    D = sc.DenseCoordinateSpace((2,), ctx)
 
-   assert isinstance(sc.TreeSpace.from_leaf_spaces((V, V)), sc.StarSpace)
-   assert not isinstance(sc.TreeSpace.from_leaf_spaces((V, D)), sc.StarSpace)
+   assert isinstance(sc.TreeSpace((V, V)), sc.StarSpace)
+   assert not isinstance(sc.TreeSpace((V, D)), sc.StarSpace)
    assert isinstance(sc.ElementwiseJordanSpace((2,), ctx),
                      sc.EuclideanElementwiseJordanSpace)
 

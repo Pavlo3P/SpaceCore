@@ -38,7 +38,7 @@ dictionary of price arrays. The operator binds their results to ``Y`` and
     X = sc.DenseCoordinateSpace(C.shape, ctx)
     c = X.element(C)
     U, V = sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx)
-    Y = sc.TreeSpace.from_template({"source": 0, "target": 0}, (U, V))
+    Y = sc.TreeSpace({"source": U, "target": V})
     r = Y.element({"source": a, "target": b})
 
     def marginals(p):
@@ -207,8 +207,10 @@ in the timed runs. The solver still passes elements between operations.
 
     def make(ctx):
         plans = sc.DenseCoordinateSpace(C.shape, ctx)
-        parts = (sc.DenseCoordinateSpace(a.shape, ctx), sc.DenseCoordinateSpace(b.shape, ctx))
-        duals = sc.TreeSpace.from_template({"source": 0, "target": 0}, parts)
+        duals = sc.TreeSpace({
+            "source": sc.DenseCoordinateSpace(a.shape, ctx),
+            "target": sc.DenseCoordinateSpace(b.shape, ctx),
+        })
         rhs = duals.element({"source": ctx.asarray(a), "target": ctx.asarray(b)})
 
         operator = sc.MatrixFreeLinOp(marginals, prices, plans, duals)

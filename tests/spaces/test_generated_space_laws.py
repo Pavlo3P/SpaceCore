@@ -50,6 +50,24 @@ ALL_CASES = tuple({case.id: case for case in (*CASES, *jordan_space_cases(check_
 
 
 @pytest.mark.parametrize("case", case_params(ALL_CASES))
+@pytest.mark.covers("Space.element", "Space.convert_element", "VectorSpace.ones")
+def test_element_ownership_and_precision(case):
+    space, raw = case.obj, case.reference["x"]
+    x, ones = space.element(raw), space.ones()
+    coords = _coordinates(raw)
+    dtype = np.complex64 if np.iscomplexobj(coords) else np.float32
+    target = sc.Context(space.ops, dtype)
+    y = space.convert_element(x, target)
+    if isinstance(space, sc.RealField):
+        assert x is raw and ones.shape == y.shape == ()
+    else:
+        assert x.space is space and ones.space is space and y.space == space.convert(target)
+    np.testing.assert_array_equal(_coordinates(x), coords, strict=True)
+    np.testing.assert_array_equal(_coordinates(ones), np.ones_like(coords), strict=True)
+    np.testing.assert_array_equal(_coordinates(y), coords.astype(dtype), strict=True)
+
+
+@pytest.mark.parametrize("case", case_params(ALL_CASES))
 @pytest.mark.covers("VectorSpace.zeros", "VectorSpace.add", "VectorSpace.scale", "VectorSpace.axpy")
 def test_vector_operations_match_coordinate_arithmetic(case):
     space, ref = case.obj, case.reference
