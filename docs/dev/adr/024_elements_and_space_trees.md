@@ -23,8 +23,9 @@ Python tree of spaces.
 
 `checked_method` is the one place where wrapping happens. On the way in it tests
 that each argument is an element of the expected space and passes the payload to
-the core as stored. On the way out it checks membership of the result and wraps
-it. At check level `none` only the unwrap and the wrap run.
+the core as stored. On the way out it wraps the result, and checks its membership
+unless the method declares the result needs no check, as `zeros`, `unit`, `add`
+and `scale` do. At check level `none` only the unwrap and the wrap run.
 
 ## Decision
 
@@ -33,10 +34,13 @@ it. At check level `none` only the unwrap and the wrap run.
 2. `X.element(data)` checks membership once. A public method tests ownership of
    its inputs and membership of its outputs.
 3. The space holds every operation. An element only refers to them.
-4. A payload is never converted on the way into a core. A factored Hermitian
-   member stays `Factors(U, d)`; its membership is checked on the factors; only
-   `HermitianSpace.densify` forms the matrix. An operation that cannot take
-   factors raises `CapabilityError`.
+4. The wrapper passes the stored representation to the core unchanged. A
+   factored Hermitian member stays `Factors(U, d)` and its membership is checked
+   on the factors. `HermitianSpace.densify` forms the matrix on request. Two
+   cores form dense data on their own: the sum of a factored and a dense member
+   is dense, and the pairing of two factored members uses dense temporaries once
+   their columns together reach the matrix size. An operation without a factored
+   formula (coordinates, spectrum, Jordan product) raises `CapabilityError`.
 5. A batch is an element of `X.stacked(N)`. Batched arguments of one call belong
    to one stack.
 6. Scalars, flat coordinates, covectors and members of `RealField` stay backend

@@ -127,19 +127,27 @@ class HermitianSpace(DenseCoordinateSpace, StarSpace, EuclideanJordanAlgebraSpac
         """Return the canonical star operation for Hermitian elements: identity."""
         return x
 
+    def _dense_only(self, *xs: Any) -> None:
+        # Nothing densifies on its own: an operation without a factored formula says so.
+        if any(isinstance(x, Factors) for x in xs):
+            raise CapabilityError("This operation needs a dense member; call densify first.")
+
     def _jordan_core(self, x: DenseArray, y: DenseArray) -> DenseArray:
         """Return the Hermitian Jordan product ``(xy + yx) / 2``."""
+        self._dense_only(x, y)
         xy = self.ops.matmul(x, y)
         yx = self.ops.matmul(y, x)
         return self.symmetrize((xy + yx) * 0.5)
 
     def _spectrum_core(self, x: DenseArray) -> DenseArray:
         """Return the Hermitian eigenvalue spectrum of ``x``."""
+        self._dense_only(x)
         self._check_unbatched_member(x)
         return self.ops.eigh(x)[0]
 
     def _spectral_decompose_core(self, x: DenseArray) -> Tuple[DenseArray, DenseArray]:
         """Return the Hermitian eigendecomposition ``(evals, evecs)``."""
+        self._dense_only(x)
         self._check_unbatched_member(x)
         return self.ops.eigh(x)
 
