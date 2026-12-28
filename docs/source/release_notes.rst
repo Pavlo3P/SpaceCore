@@ -1,6 +1,54 @@
 Release notes
 =============
 
+Version 0.6.0
+-------------
+
+Every member of a space is now an ``Element``: a wrapper that holds its space and
+its data, and asks the space for all mathematics. This release breaks the API.
+Public methods of spaces, operators, functionals and solvers take elements and
+return elements. The cores that subclasses implement still work on backend data.
+
+.. code-block:: python
+
+    X = sc.DenseCoordinateSpace((2,), ctx)
+    x = X.element(ctx.asarray([3.0, 4.0]))   # membership is checked here, once
+    y = A.apply(x)                           # an element of A.codomain
+    y.value                                  # the array
+
+Migrating
+~~~~~~~~~
+
+* Wrap data with ``X.element(data)`` and read it with ``x.value``. With checks on,
+  a raw array passed to a public method raises ``SpaceValidationError``. Scalars,
+  flat coordinates, covectors and members of ``RealField`` stay backend values.
+* ``DenseElement``, ``LowRankElement`` and ``TreeElement`` are removed. ``Element``
+  is the only element class. An element of a ``TreeSpace`` holds the tree you
+  passed, so ``t["point"]`` reads a leaf.
+* A factored Hermitian member is ``H.element((U, d))``. Its sums, scalings, inner
+  products, norms and traces are computed from the factors, and membership is
+  checked on the factors. Only ``H.densify(x)`` forms the matrix, with one
+  exception: the sum of a factored and a dense member is dense. An operator
+  applied to a factored element receives the factors.
+* A batch is an element of ``X.stacked(N)``. ``vapply``, ``vvalue``, ``vgrad`` and
+  the ``*_batch`` methods take one, and all batched arguments of a call belong to
+  the same stack.
+* ``TreeSpace`` takes the leaf spaces in the structure the elements have, for
+  example ``TreeSpace({"point": X, "weight": S})``. The former two-argument call
+  is ``TreeSpace.from_template(template, leaf_spaces)``.
+* A space subclass implements ``_zeros_core``, and ``_ones_core`` and
+  ``_unit_core`` where it has them. ``zeros()``, ``ones()`` and ``unit()`` return
+  elements.
+* Solver results hold elements: ``sc.cg(A, b).x`` belongs to ``A.domain``.
+
+Other changes
+~~~~~~~~~~~~~
+
+* Every space owns a ``SpaceTree``, the tree of its leaf spaces. An atomic space
+  is a tree with one leaf.
+* ``X.convert_element(x, ctx)`` exists on every space. A factored member stays
+  factored, also as a leaf of a tree.
+
 Version 0.5.1
 -------------
 

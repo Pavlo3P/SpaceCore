@@ -7,6 +7,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-28
+
 ### Migration
 
 - Public methods take and return elements. `X.add(x, y)`, `A.apply(x)`, `F.grad(x)`,
@@ -21,21 +23,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   is the only element class. A plain tree is no longer accepted where a `TreeElement` was.
 - A factored Hermitian member is `H.element((U, d))`, stored as `Factors(U, d)`. Read the
   factors from `x.payload`. `x.densify()` is now `H.densify(x)`, and nothing else forms
-  the matrix: an operator applied to a factored element receives the factors, and
+  the matrix except a sum with a dense member: an operator applied to a factored element receives the factors, and
   `H.flatten` of one raises `CapabilityError`.
 - A batch belongs to a stack. `A.vapply`, `F.vvalue`, `F.vgrad`, `X.add_batch` and the
   other batched methods take an element of `X.stacked(N)`, with one leading axis.
   `riesz` and `riesz_inverse` no longer take batches; call them on the stack.
 - A space subclass implements `_zeros_core`; `zeros()` returns an element.
 - Solver results hold elements: `sc.cg(A, b).x` is an element of `A.domain`.
-
-### Added
-
-- `Space.element(data)`, the checked element factory, on every space.
-- `SpaceTree`: every space holds the tree of its leaf spaces, and an atomic space is a
-  tree with one leaf.
-- `HermitianSpace.densify` and `Factors`.
-
+- `ones()` and `unit()` return elements. A space subclass implements `_ones_core` and
+  `_unit_core`, as it implements `_zeros_core`. `psd_proj` returns an element.
+- `TreeSpace(structure)` takes the leaf spaces in the structure the elements have:
+  `TreeSpace({"point": X, "weight": S})`. The two-argument form is
+  `TreeSpace.from_template(template, leaf_spaces)`.
+- `T.convert_element(x, ctx)` takes and returns an element.
 - Subclasses implement cores, never public methods. A class that defines a public
   checked method such as `value`, `grad`, `apply`, `flatten` or `project` raises
   `TypeError` at class creation, naming the core to implement (`_value_core`, ...).
@@ -50,6 +50,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - An array weight is now a live scaling, not a constant: `ctx.asarray(0.) * A` has the
   Hermiticity of `A`, so `LinOpQuadraticForm` rejects it for a non-Hermitian `A`. Use the
   number `0`, or `ZeroLinOp`, for a constant zero.
+
+### Added
+
+- `Space.element(data)`, the checked element factory, on every space.
+- `SpaceTree`: every space holds the tree of its leaf spaces, and an atomic space is a
+  tree with one leaf.
+- `HermitianSpace.densify` and `Factors`.
+- `Space.convert_element(x, ctx)` on every space. A factored member stays factored, also
+  as a leaf of a tree.
 
 ### Fixed
 
