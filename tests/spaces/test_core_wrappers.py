@@ -31,6 +31,27 @@ def test_a_real_space_rejects_a_non_real_multiplier():
             operation()
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_scale_and_axpy_reject_promoted_results_and_vector_multipliers(dtype):
+    ctx = sc.Context(sc.NumpyOps(), dtype=dtype)
+    X = sc.DenseVectorSpace((2,), ctx, check_level="cheap")
+    x = X.ones()
+    for op in (lambda a: X.scale(a, x), lambda a: X.axpy(a, x, x)):
+        with pytest.raises(sc.SpaceValidationError, match="dtype"):
+            op(np.float64(2))
+        with pytest.raises(sc.SpaceValidationError, match="scalar multiplier"):
+            op(ctx.asarray([1., 2.]))
+    assert X.scale(2., x).value.dtype == dtype
+
+
+def test_scaling_cannot_promote_factor_weights_out_of_the_space():
+    ctx = sc.Context(sc.NumpyOps(), dtype=np.float32)
+    H = sc.HermitianSpace(2, ctx, check_level="standard")
+    x = H.element((ctx.asarray([[1.], [0.]]), ctx.asarray([1.])))
+    with pytest.raises(sc.SpaceValidationError, match="dtype"):
+        H.scale(np.float64(2), x)
+
+
 def test_riesz_maps_take_an_element_and_the_stack_takes_a_batch():
     ctx = _ctx()
     X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2.0, 5.0])))

@@ -5,7 +5,7 @@ from typing import Any, ClassVar, Literal
 import optree
 
 from ..._checks import CheckLevel, check_level_at_least, checked_method
-from ...mapping._lazy_algebra import is_recognizably_nonreal
+from ...mapping._lazy_algebra import is_recognizably_nonreal, is_scalar_like
 from ...contextual import ContextBound
 from ..._repr import field_symbol
 from ...contextual import Context
@@ -159,8 +159,11 @@ class Space(ContextBound):
         still be checked during tracing when the trace cap permits it.
         """
         # The level already carries the trace cap; a traced tensor has no value to read.
-        if self.ops._readable(a) and self._checks_at_least("cheap"):
-            self._check_scalar(a)
+        if self._checks_at_least("cheap"):
+            if not is_scalar_like(a):
+                raise SpaceValidationError("Expected a scalar multiplier.")
+            if self.ops._readable(a):
+                self._check_scalar(a)
 
     def __eq__(self, other: Any) -> bool:
         # Tier 1: backend compatibility (type + ops family + dtype, ignoring
