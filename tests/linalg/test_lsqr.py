@@ -4,8 +4,7 @@ Checklist section 8, ``lsqr``:
 
 * Solves over- and under-determined systems and matches ``numpy.linalg.lstsq``
   (real and complex).
-* Uses ``A.H.apply`` (the metric adjoint) for adjoint products; matrix-free
-  operators route through ``rapply``.
+* Uses the metric adjoint for reverse products through ``_rapply_core``.
 * ``residual_mode`` ``"exact"`` vs ``"recurrence"``: matching solutions /
   diagnostics, fewer operator applications, and rejection of unknown modes.
 * Geometry awareness on weighted spaces (metric normal equations).
@@ -35,12 +34,33 @@ class TestSolves:
         A = sc.DenseLinOp(ctx.asarray(matrix), domain, codomain, ctx)
         b = ctx.asarray([1.0, 2.0, 4.0])
 
-        result = sc.lsqr(A, b, tol=1e-7, maxiter=10)
+        result = sc.lsqr(A, codomain.element(b), tol=1e-7, maxiter=10)
 
-        expected, *_ = np.linalg.lstsq(matrix, np.array([1.0, 2.0, 4.0]), rcond=None)
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-5, atol=1e-5)
-        np.testing.assert_allclose(to_numpy(A.H.apply(A.apply(result.x) - b)), [0.0, 0.0], atol=1e-5)
+        assert result.x.space == domain
+        x = to_numpy(result.x.array)
+        expected, *_ = np.linalg.lstsq(matrix, to_numpy(b), rcond=None)
+        np.testing.assert_allclose(x, expected, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(matrix.T @ (matrix @ x - to_numpy(b)), [0.0, 0.0], atol=1e-5)
         assert bool(to_numpy(result.converged))
+
+    def test_warm_start_and_rhs_belong_to_opposite_endpoints(self):
+        ctx = make_ctx(check_level="standard")
+        X = sc.DenseCoordinateSpace((2,), ctx)
+        Y = sc.DenseCoordinateSpace((3,), ctx)
+        A = sc.DenseLinOp(ctx.asarray([[1., 0.], [0., 1.], [1., 1.]]), X, Y, ctx)
+        x0 = X.element(ctx.asarray([1., 2.]))
+        b = Y.element(A.A @ x0.array)
+        result = sc.lsqr(A, b, x0=x0, maxiter=0)
+        assert result.x.space == X and bool(result.converged)
+        np.testing.assert_array_equal(result.x.array, x0.array)
+        for invalid in (b.array, x0):
+            with pytest.raises(sc.SpaceValidationError):
+                sc.lsqr(A, invalid)
+        for invalid in (x0.array, b):
+            with pytest.raises(sc.SpaceValidationError):
+                sc.lsqr(A, b, x0=invalid)
+        with pytest.raises(ValueError, match="NaN or infinite"):
+            sc.lsqr(A, b, x0=X.element(ctx.asarray([np.nan, 0.])))
 
     @pytest.mark.parametrize(
         "matrix,b",
@@ -65,22 +85,19 @@ class TestSolves:
         domain = sc.DenseCoordinateSpace((matrix.shape[1],), ctx)
         codomain = sc.DenseCoordinateSpace((matrix.shape[0],), ctx)
         operator = sc.DenseLinOp(ctx.asarray(matrix), domain, codomain, ctx)
-        b_backend = ctx.asarray(b)
+        b_backend = codomain.element(ctx.asarray(b))
 
         result = sc.lsqr(operator, b_backend, tol=1e-12, maxiter=20, check_every=1)
         expected, *_ = np.linalg.lstsq(matrix, b, rcond=None)
-        residual = operator.apply(result.x) - b_backend
-        normal_residual = operator.H.apply(residual)
+        residual = matrix @ result.x.array - b
+        normal_residual = matrix.T @ residual
 
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(result.x.array, expected, rtol=1e-9, atol=1e-9)
         np.testing.assert_allclose(
-            to_numpy(result.residual_norm), to_numpy(codomain.norm(residual)), rtol=1e-10, atol=1e-10
+            result.residual_norm, np.linalg.norm(residual), rtol=1e-10, atol=1e-10
         )
         np.testing.assert_allclose(
-            to_numpy(result.normal_residual_norm),
-            to_numpy(domain.norm(normal_residual)),
-            rtol=1e-10,
-            atol=1e-10,
+            result.normal_residual_norm, np.linalg.norm(normal_residual), rtol=1e-10, atol=1e-10
         )
         assert bool(to_numpy(result.converged))
 
@@ -92,10 +109,10 @@ class TestSolves:
         A = sc.DenseLinOp(ctx.asarray(matrix), domain, codomain, ctx)
         b = ctx.asarray([1.0 - 1.0j, 2.0 + 0.5j, 3.0j])
 
-        result = sc.lsqr(A, b, tol=1e-10, maxiter=20)
+        result = sc.lsqr(A, codomain.element(b), tol=1e-10, maxiter=20)
 
         expected, *_ = np.linalg.lstsq(matrix, to_numpy(b), rcond=None)
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-7, atol=1e-7)
+        np.testing.assert_allclose(result.x.array, expected, rtol=1e-7, atol=1e-7)
         assert bool(to_numpy(result.converged))
 
 
@@ -118,9 +135,10 @@ class TestMatrixFree:
             return matrix.T @ y
 
         A = sc.MatrixFreeLinOp(apply, rapply, domain, codomain, ctx)
-        result = sc.lsqr(A, ctx.asarray([1.0, 2.0, 3.0]), tol=1e-8, maxiter=10)
+        b = codomain.element(ctx.asarray([1.0, 2.0, 3.0]))
+        result = sc.lsqr(A, b, tol=1e-8, maxiter=10)
 
-        np.testing.assert_allclose(to_numpy(result.x), [1.0, 2.0], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(result.x.array, [1.0, 2.0], rtol=1e-6, atol=1e-6)
         assert calls["rapply"] > 0
 
 
@@ -150,7 +168,7 @@ class TestResidualMode:
         def run(mode):
             calls = {"apply": 0, "rapply": 0}
             A = self._matrix_free(ctx, matrix, calls)
-            sc.lsqr(A, b, tol=0.0, maxiter=1, check_every=1, residual_mode=mode)
+            sc.lsqr(A, A.codomain.element(b), tol=0.0, maxiter=1, check_every=1, residual_mode=mode)
             return calls
 
         exact_calls = run("exact")
@@ -166,12 +184,12 @@ class TestResidualMode:
         codomain = sc.DenseCoordinateSpace((3,), ctx)
         matrix = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
         A = sc.DenseLinOp(ctx.asarray(matrix), domain, codomain, ctx)
-        b = ctx.asarray([1.0, 2.0, 4.0])
+        b = codomain.element(ctx.asarray([1.0, 2.0, 4.0]))
 
         exact = sc.lsqr(A, b, tol=1e-12, maxiter=10, check_every=1, residual_mode="exact")
         recurrence = sc.lsqr(A, b, tol=1e-12, maxiter=10, check_every=1, residual_mode="recurrence")
 
-        np.testing.assert_allclose(to_numpy(recurrence.x), to_numpy(exact.x), rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(recurrence.x.array, exact.x.array, rtol=1e-12, atol=1e-12)
         np.testing.assert_allclose(
             to_numpy(recurrence.residual_norm), to_numpy(exact.residual_norm), rtol=1e-12, atol=1e-12
         )
@@ -186,7 +204,7 @@ class TestResidualMode:
         codomain = sc.DenseCoordinateSpace((3,), ctx)
         A = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), domain, codomain, ctx)
         with pytest.raises(ValueError, match="residual_mode"):
-            sc.lsqr(A, ctx.asarray([1.0, 2.0, 3.0]), residual_mode="cheap")
+            sc.lsqr(A, codomain.element(ctx.asarray([1.0, 2.0, 3.0])), residual_mode="cheap")
 
 
 # ===========================================================================
@@ -205,16 +223,16 @@ class TestWeightedGeometry:
         operator = sc.DenseLinOp(ctx.asarray(matrix), domain, codomain, ctx)
         b = ctx.asarray([1.0, -2.0, 0.75])
 
-        result = sc.lsqr(operator, b, tol=1e-12, maxiter=10, check_every=1)
+        result = sc.lsqr(operator, codomain.element(b), tol=1e-12, maxiter=10, check_every=1)
         weighted_normal = matrix.T @ np.diag(to_numpy(codomain_weights))
         expected = np.linalg.solve(weighted_normal @ matrix, weighted_normal @ to_numpy(b))
-        residual = operator.apply(result.x) - b
+        residual = matrix @ result.x.array - b
 
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-9, atol=1e-9)
-        np.testing.assert_allclose(to_numpy(operator.H.apply(residual)), 0.0, atol=1e-9)
+        np.testing.assert_allclose(result.x.array, expected, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(operator._rapply_core(residual), 0.0, atol=1e-9)
         # The metric adjoint is genuinely different from the coordinate transpose.
         y_probe = ctx.asarray([1.0, -0.5, 2.0])
-        assert not np.allclose(to_numpy(operator.rapply(y_probe)), matrix.T @ to_numpy(y_probe))
+        assert not np.allclose(operator._rapply_core(y_probe), matrix.T @ y_probe)
         assert bool(to_numpy(result.converged))
 
 
@@ -231,6 +249,7 @@ def test_lsqr_jit_compiles_with_operator_argument():
     op = sc.DenseLinOp(ctx.asarray([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), domain, codomain, ctx)
 
     solve = jax.jit(lambda A, b: sc.lsqr(A, b, maxiter=10).x)
-    x = solve(op, ctx.asarray([1.0, 2.0, 4.0]))
+    x = solve(op, codomain.element(ctx.asarray([1.0, 2.0, 4.0])))
 
-    np.testing.assert_allclose(to_numpy(x), [1.33333333, 2.33333333], rtol=1e-5, atol=1e-5)
+    assert x.space == domain
+    np.testing.assert_allclose(to_numpy(x.array), [1.33333333, 2.33333333], rtol=1e-5, atol=1e-5)

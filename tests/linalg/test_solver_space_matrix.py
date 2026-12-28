@@ -91,7 +91,7 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
         torch.compiler.reset()
         solve = torch.compile(solve, fullgraph=True)
 
-    if solver == "cg":
+    if solver in ("cg", "lsqr"):
         result = solve(A.codomain.element(rhs))
         assert result.x.space == A.domain
         actual = coords(A.domain._unwrap(result.x))
@@ -117,8 +117,8 @@ def test_solver_space_contract(backend_name, dtype, compiled, kind, solver):
 
 
 def _run(solver, A, x, **kwargs):
-    if solver == "cg" and isinstance(A, sc.LinOp):
-        x = A.domain.element(x)
+    if solver in ("cg", "lsqr") and isinstance(A, sc.LinOp):
+        x = (A.codomain if solver == "lsqr" else A.domain).element(x)
     if solver == "power_iteration":
         return sc.power_iteration(A, x0=x, **kwargs)
     return getattr(sc, solver)(A, x, **kwargs)
@@ -177,7 +177,7 @@ def test_lsqr_mode_and_cg_preconditioner_errors():
     X = sc.DenseCoordinateSpace((2,), ctx)
     A, x = sc.IdentityLinOp(X), ctx.asarray([1., 2.])
     with pytest.raises(ValueError, match="residual_mode"):
-        sc.lsqr(A, x, residual_mode="unrecognized")
+        sc.lsqr(A, X.element(x), residual_mode="unrecognized")
     wrong = sc.IdentityLinOp(sc.DenseCoordinateSpace((3,), ctx))
     with pytest.raises(ValueError, match="preconditioner"):
         sc.cg(A, X.element(x), preconditioner=wrong)

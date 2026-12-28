@@ -40,7 +40,7 @@ def test_every_solver_returns_linalg_result():
     b = ctx.asarray([1.0, 1.0, 1.0])
     results = {
         "cg": sc.cg(A, V.element(b)),
-        "lsqr": sc.lsqr(A, b),
+        "lsqr": sc.lsqr(A, V.element(b)),
         "power_iteration": sc.power_iteration(A),
         "lanczos_smallest": sc.lanczos_smallest(A, b, max_iter=3),
         "expm_multiply": sc.expm_multiply(A, b, max_iter=3),

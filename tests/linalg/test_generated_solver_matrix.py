@@ -78,13 +78,13 @@ class TestLSQRCheckLevels:
         operator = sc.DenseLinOp(ctx.asarray(_RECT), domain, codomain, ctx)
         b = ctx.asarray([1.0, 2.0, 3.0, 6.0])
 
-        result = sc.lsqr(operator, b, tol=1e-12, maxiter=50, check_every=1)
+        result = sc.lsqr(operator, codomain.element(b), tol=1e-12, maxiter=50, check_every=1)
 
         expected, *_ = np.linalg.lstsq(
             _RECT, np.array([1.0, 2.0, 3.0, 6.0]), rcond=None
         )
         assert bool(to_numpy(result.converged))
-        np.testing.assert_allclose(to_numpy(result.x), expected, rtol=1e-8, atol=1e-8)
+        np.testing.assert_allclose(to_numpy(result.x.array), expected, rtol=1e-8, atol=1e-8)
         np.testing.assert_allclose(
             to_numpy(result.normal_residual_norm), 0.0, atol=1e-7
         )
