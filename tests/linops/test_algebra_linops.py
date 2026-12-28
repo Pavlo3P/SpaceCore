@@ -557,9 +557,7 @@ class TestMatrixFreeFromCoordinateAdjoint:
                 self.geometry = BrokenInnerProduct()
 
         space = BrokenSpace((2,), numpy_ctx)
-        # The Riesz-map requirement moved into ``__init__`` behind
-        # ``euclidean_adjoint=True``, which this classmethod delegates to, so the
-        # message now names both entry points rather than only the classmethod.
+        # The factory and the constructor share the same Riesz-map check.
         with pytest.raises(ValueError, match="from_coordinate_adjoint"):
             sc.MatrixFreeLinOp.from_coordinate_adjoint(
                 lambda x: x, lambda y: y, space, space, numpy_ctx

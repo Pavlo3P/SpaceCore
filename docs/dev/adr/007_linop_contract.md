@@ -10,7 +10,7 @@ Linear operators are the central abstraction connecting spaces, geometry, batchi
 
 ## Current design
 
-`LinOp` owns a domain space, codomain space, and context. Construction resolves one context and converts both endpoint spaces to it. Subclasses implement `apply(x)` and `rapply(y)`. `rapply` is the Hermitian adjoint with respect to the declared space geometries. `.H` returns a cached adjoint view. Algebraic operations build lazy sums, scalar multiples, differences, and compositions. `to_dense` and `to_matrix` are explicit materialization helpers for small problems and tests.
+`LinOp` owns a domain space, codomain space, and context. Construction resolves one context and converts both endpoint spaces to it. Subclasses implement `_apply_core` and can supply a metric or Euclidean adjoint hook. `rapply` is the Hermitian adjoint with respect to the declared space geometries. `.H` returns a cached adjoint view. Algebraic operations build lazy sums, scalar multiples, differences, and compositions. `to_dense` and `to_matrix` are explicit materialization helpers for small problems and tests.
 
 Validation uses `checked_method` and endpoint membership checks at the operator's `check_level` (ADR-014). Conversion rebuilds spaces and owned data or operands in a target context.
 
@@ -28,7 +28,7 @@ A matrix-only operator API was rejected because matrix-free and structured opera
 
 ## Consequences
 
-New LinOp subclasses must implement true `rapply`, batching when they can improve on `ops.vmap`, conversion, and pytree flattening where applicable. See [ADR-009](009_metric_adjoint.md) for metric adjoints and [ADR-008](008_linop_subclasses.md) for implemented families.
+LinOp subclasses can provide a metric or coordinate adjoint and override the default `ops.vmap` batching. They implement conversion and pytree flattening where applicable. See [ADR-009](009_metric_adjoint.md) for metric adjoints and [ADR-008](008_linop_subclasses.md) for implemented families.
 
 ## Contributor invariants
 

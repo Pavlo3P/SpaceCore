@@ -249,7 +249,7 @@ class TestWeightedFusedMode:
         np.testing.assert_allclose(
             to_numpy(op.rapply(codomain.element(y)).value),
             to_numpy(metric_rapply(
-                op.domain, op.codomain, op._euclidean_rapply_core, y
+                op.domain, op.codomain, op._matrix_rapply, y
             )),
         )
 

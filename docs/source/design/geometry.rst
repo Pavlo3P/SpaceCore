@@ -70,14 +70,37 @@ Adjoints
   :math:`A^\dagger` (Trefethen & Bau, *Numerical Linear Algebra*, Lecture 2).
   Their constructors raise ``TypeError`` if a non-Euclidean space lacks the
   necessary Riesz maps.
-* ``MatrixFreeLinOp(apply, rapply, dom, cod)`` treats ``rapply`` as
-  :math:`A^\sharp`. Both callbacks take and return payloads.
-  For a coordinate adjoint ``rapply``, set
-  ``euclidean_adjoint=True`` or call ``MatrixFreeLinOp.from_coordinate_adjoint``.
-  The wrapper then applies the Riesz maps. On a non-Euclidean space, omitting
-  the flag emits a warning. Pass ``euclidean_adjoint=False`` when ``rapply``
-  already computes the metric adjoint. At ``strict``, construction includes a
-  dot test of the adjoint identity.
+* A custom ``LinOp`` implements ``_rapply_core`` for the declared inner products
+  or ``_euclidean_rapply_core`` for a coordinate adjoint. The latter gets the
+  same Riesz maps as a matrix-backed operator. The corresponding batch hooks
+  are ``_rvapply_core`` and ``_euclidean_rvapply_core``.
+* ``MatrixFreeLinOp(apply, rapply, X, Y)`` takes a metric adjoint.
+  ``MatrixFreeLinOp(apply, None, X, Y, euclidean_rapply=reverse)`` takes a
+  coordinate adjoint. All callbacks act on payloads. Supply a batch callback
+  as ``rvapply`` or ``euclidean_rvapply``. Each action accepts only one form.
+  Without a batch callback, SpaceCore maps the resolved scalar adjoint over rows.
+
+For example, the same coordinate map can have different endpoint weights.
+Here the identity in coordinates has a nontrivial metric adjoint.
+
+.. code-block:: python
+
+    import numpy as np
+    import spacecore as sc
+
+    ctx = sc.Context(sc.NumpyOps(), dtype=np.float64)
+    X = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([2., 4.])))
+    Y = sc.DenseCoordinateSpace((2,), ctx, geometry=sc.WeightedInnerProduct(ctx.asarray([6., 2.])))
+    A = sc.MatrixFreeLinOp(lambda x: x, None, X, Y, euclidean_rapply=lambda y: y)
+    y = Y.element(ctx.asarray([1., 2.]))
+    np.testing.assert_allclose(A.rapply(y).value, [3., 1.])
+
+Existing calls with ``euclidean_adjoint=True`` or ``from_coordinate_adjoint``
+still accept coordinate adjoints. On weighted coordinate spaces, confirm a
+metric callback with ``euclidean_adjoint=False`` to silence the advisory.
+The ``strict`` level probes the scalar adjoint identity when available.
+Conversion and pytree reconstruction keep the original callbacks and use
+the rebuilt operator's spaces.
 
 Built-in geometries
 -------------------
